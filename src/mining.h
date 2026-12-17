@@ -17,7 +17,7 @@ typedef enum {
 typedef struct {
     int         hit;        // something blocks the beam
     BeamHitKind kind;
-    int         index;      // into asteroids[] or enemies[], per `kind`
+    int         index;      // into asteroids[], enemies[], or the ports, per `kind`
     float       end_x, end_y;  // impact point, or the far end of the beam's reach
 } MiningBeam;
 

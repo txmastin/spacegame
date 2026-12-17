@@ -23,7 +23,8 @@ typedef enum {
     HANGAR_ACTION_CHANGED,
     HANGAR_ACTION_LAUNCH,
     HANGAR_ACTION_BOUGHT,  // a part was bought that could be fitted now
-    HANGAR_ACTION_HULL     // a new hull was bought
+    HANGAR_ACTION_HULL,    // a new hull was bought
+    HANGAR_ACTION_COURSE   // fly yourself to another port, see hangar_last_course
 } HangarAction;
 
 typedef struct {
@@ -41,6 +42,10 @@ typedef struct {
 void hangar_build_loadout(void);
 void hangar_build_store(void);
 void hangar_build_shipyard(void);
+
+// Where a set course goes, valid after HANGAR_ACTION_COURSE: the station
+// and the in-game minutes the trip takes.
+void hangar_last_course(int* station, int* minutes);
 
 // The store row a purchase came from, valid after HANGAR_ACTION_BOUGHT.
 int  hangar_last_purchase(void);                       // refresh rows from ship/credit state

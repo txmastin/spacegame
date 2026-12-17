@@ -45,11 +45,6 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
 #define STATION_COLUMN_X    60
 #define STATION_COLUMN_W   460   // wide enough for a full contract or ore row
 
-// Draws the station's vertical destination tabs down the left.
-void draw_station_tabs(SDL_Renderer* renderer, TTF_Font* font,
-                       const char* const names[], int count,
-                       int selected, int focused);
-
 // Draws a hangar-style row panel under the given title.
 void draw_hangar_screen(SDL_Renderer* renderer, TTF_Font* font,
                         const char* title, int selected);
@@ -72,6 +67,15 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
 
 // Draws the lounge roster with `selected` highlighted.
 void draw_lounge_screen(SDL_Renderer* renderer, TTF_Font* font, int selected);
+
+// A plain titled list in the station panel style, for the smaller screens
+// (travel, conversation). `intro` lines are plain text above the choices.
+// `selected` -1 shows no cursor; `footer` may be NULL.
+#define UI_LIST_MAX 16
+void draw_list_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                      const char* const intro[], int intro_count,
+                      const char* const lines[], int count, int selected,
+                      const char* footer);
 
 // Draws a centred pause menu over the frozen scene.
 void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,

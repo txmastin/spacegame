@@ -16,6 +16,12 @@
 #include "bounty.h"
 #include "reputation.h"
 #include "station.h"
+#include "station_map.h"
+#include "save.h"
+#include "world.h"
+#include "people.h"
+#include "clock.h"
+#include <string.h>
 #include "mission.h"
 #include "credits.h"
 #include "ship.h"
@@ -23,7 +29,7 @@
 
 #define DEBUG_CREDIT_GRANT 10000   // DEBUG: handed out by Select / F1
 
-int main(void) {
+int main(int argc, char** argv) {
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
     if (TTF_Init() < 0) {
         fprintf(stderr, "TTF_Init failed: %s\n", TTF_GetError());
@@ -52,6 +58,20 @@ int main(void) {
     difficulty_init();
     ship_init();
     missions_init();
+    station_map_init();
+    people_generate();
+    clock_start();
+    world.player.station = 0;
+
+    // A fresh world is built above either way; a save simply replaces it.
+    // --new ignores the save (it is overwritten at the next autosave).
+    int fresh = (argc > 1 && strcmp(argv[1], "--new") == 0);
+    if (!fresh && save_load()) {
+        SDL_Log("Loaded %s", save_path());
+        station_mode_restore();
+    } else {
+        station_mode_reset();
+    }
 
     GameMode current_mode = MODE_STATION;
     int running = 1;
@@ -72,6 +92,12 @@ int main(void) {
 
         input_update();
         const InputState* input = input_get();
+
+        // One clock for both modes. A long stall (a dragged window) is not
+        // counted, so the world never lurches forward by hours.
+        Uint32 frame_start = SDL_GetTicks();
+        float frame_seconds = (frame_start - last_time) / 1000.0f;
+        clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
 
         // DEBUG: instant cash for trying out equipment. Delete this block, the
         // `debug_credits` field, and its bindings in input.c when done testing.
@@ -98,15 +124,20 @@ int main(void) {
                 input_consume_edges();
             }
         } else if (current_mode == MODE_SPACE) {
-            // With the port gone there is nothing to return to, so the run
+            // With every port gone there is nothing to return to, so the run
             // simply never ends. That is the whole joke.
-            if (player.destroyed && station_is_alive()) {
-                // Ship destroyed: contracts and hull are both forfeit.
+            if (player.destroyed && station_any_alive()) {
+                // Ship destroyed: contracts and hull are both forfeit. You are
+                // towed to the nearest port still standing.
+                float wx = player.x + player.width / 2.0f;
+                float wy = player.y + player.height / 2.0f;
+                world.player.station = station_nearest(wx, wy);
                 mission_abandon_all();
                 ship_destroy();
                 mission_board_generate();
                 station_mode_reset();
                 current_mode = MODE_STATION;
+                save_write();
             }
             else {
                 SpaceAction action = update_space_mode(&player, renderer, input, font);
@@ -115,6 +146,7 @@ int main(void) {
                     mission_board_generate();
                     station_mode_reset();
                     current_mode = MODE_STATION;
+                    save_write();
                 } else if (action == SPACE_ACTION_EXIT) {
                     running = 0;
                 }
@@ -127,6 +159,9 @@ int main(void) {
         if (frame_time < 16) SDL_Delay(16 - frame_time);
         last_time = SDL_GetTicks();
     }
+
+    // Docked is the only safe place to stop; a run in flight is not banked.
+    if (current_mode == MODE_STATION) save_write();
 
     input_shutdown();
     render_shutdown();          // the pinned camera's offscreen target

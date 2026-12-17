@@ -1,21 +1,20 @@
 #include "credits.h"
-
-static int balance = 0;
+#include "world.h"
 
 void credits_init(int starting_amount) {
-    balance = starting_amount;
+    world.player.credits = starting_amount;
 }
 
 int credits_get(void) {
-    return balance;
+    return world.player.credits;
 }
 
 void credits_add(int amount) {
-    if (amount > 0) balance += amount;
+    if (amount > 0) world.player.credits += amount;
 }
 
 int credits_spend(int amount) {
-    if (amount < 0 || amount > balance) return 0;
-    balance -= amount;
+    if (amount < 0 || amount > world.player.credits) return 0;
+    world.player.credits -= amount;
     return 1;
 }

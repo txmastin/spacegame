@@ -1,0 +1,31 @@
+#ifndef STATION_DRAW_H
+#define STATION_DRAW_H
+
+#include <SDL.h>
+#include <SDL_ttf.h>
+#include "walker.h"
+
+/* Drawing for the walkable stations. Placeholder art for now: flat colored
+   tiles and little block people, laid out in 16-pixel "art pixels" so real
+   sprites can drop in at the same scale. */
+
+#define TILE_PX      16
+#define TILE_SCALE    4
+#define TILE_SCREEN  (TILE_PX * TILE_SCALE)   // one tile's size on screen
+
+// The current station around the player, its people, and the night tint.
+void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player);
+
+// The strip across the top: wallet, warrant, where you are, and the time.
+void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location);
+
+// A highlighted line near the bottom of the screen, e.g. what E would do.
+void station_draw_prompt(SDL_Renderer* r, TTF_Font* font, const char* text, int y);
+
+// Small dim text in the bottom-left corner.
+void station_draw_hint(SDL_Renderer* r, TTF_Font* font, const char* text);
+
+// Darkens everything drawn so far, under an open screen.
+void station_draw_dim(SDL_Renderer* r);
+
+#endif // STATION_DRAW_H

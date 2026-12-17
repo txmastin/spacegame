@@ -433,7 +433,7 @@ void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], in
 /* Which line a ship belongs to, from what it is rather than what it looks like:
    pirates raid in Nairan hulls, the Port Authority patrols in Nautolan ones,
    and a prospector that fought back is still local traffic. */
-static FleetArt fleet_of(Faction faction) {
+static FleetArt fleet_of(ShipFaction faction) {
     switch (faction) {
         case FACTION_PIRATE:   return FLEET_NAIRAN;
         case FACTION_POLICE:   return FLEET_NAUTOLAN;
@@ -690,11 +690,14 @@ void draw_limpets(SDL_Renderer* renderer, const Limpet limpets[], int count, int
     }
 }
 
-void draw_station(SDL_Renderer* renderer, const PlayerShip* player) {
-    float cx = STATION_X - camera_x();
-    float cy = STATION_Y - camera_y();
+static void draw_port(SDL_Renderer* renderer, const PlayerShip* player, int s) {
+    float cx = station_x(s) - camera_x();
+    float cy = station_y(s) - camera_y();
 
-    if (!station_is_alive()) {
+    // Far off screen: nothing to draw.
+    if (cx < -400 || cy < -400 || cx > VIEW_WIDTH + 400 || cy > VIEW_HEIGHT + 400) return;
+
+    if (!station_is_alive(s)) {
         // All that is left: a cold ring of wreckage where the port used to be.
         SDL_SetRenderDrawColor(renderer, 90, 80, 75, 160);
         for (int i = 0; i < 14; i++) {
@@ -708,8 +711,8 @@ void draw_station(SDL_Renderer* renderer, const PlayerShip* player) {
 
     // Green once you are close enough to dock, so the prompt is never a
     // surprise; amber while you are still on approach. A damaged port reddens.
-    int docking = station_in_dock_range(player);
-    int wounded = station_hull() < STATION_MAX_HULL;
+    int docking = station_dock_target(player) == s;
+    int wounded = station_hull(s) < STATION_MAX_HULL;
     if (wounded)      SDL_SetRenderDrawColor(renderer, 235, 110,  90, 255);
     else if (docking) SDL_SetRenderDrawColor(renderer, 150, 255, 150, 255);
     else              SDL_SetRenderDrawColor(renderer, 235, 190,  80, 255);
@@ -746,6 +749,10 @@ void draw_station(SDL_Renderer* renderer, const PlayerShip* player) {
             cx + cosf(a1) * STATION_DOCK_RANGE, cy + sinf(a1) * STATION_DOCK_RANGE,
             cx + cosf(a2) * STATION_DOCK_RANGE, cy + sinf(a2) * STATION_DOCK_RANGE);
     }
+}
+
+void draw_station(SDL_Renderer* renderer, const PlayerShip* player) {
+    for (int s = 0; s < station_count(); s++) draw_port(renderer, player, s);
 }
 
 /* How long the hull/shield bars stay up after a hit, then how long they take to

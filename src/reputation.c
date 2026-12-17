@@ -1,4 +1,5 @@
 #include "reputation.h"
+#include "world.h"
 
 #include <string.h>
 
@@ -11,10 +12,8 @@ static const char* RANK_NAME[REPUTATION_MAX_RANK + 1] = {
     "Stranger", "Registered", "Associate", "Trusted", "Preferred", "Partner"
 };
 
-static int standing[MFACTION_COUNT];
-
 void reputation_init(void) {
-    memset(standing, 0, sizeof(standing));
+    memset(world.player.reputation, 0, sizeof(world.player.reputation));
 }
 
 static int valid(MissionFaction faction) {
@@ -22,19 +21,19 @@ static int valid(MissionFaction faction) {
 }
 
 int reputation_get(MissionFaction faction) {
-    return valid(faction) ? standing[faction] : 0;
+    return valid(faction) ? world.player.reputation[faction] : 0;
 }
 
 void reputation_add(MissionFaction faction, int amount) {
     if (!valid(faction) || amount <= 0) return;
-    standing[faction] += amount;
+    world.player.reputation[faction] += amount;
 }
 
 void reputation_lose(MissionFaction faction, int amount) {
     if (!valid(faction) || amount <= 0) return;
 
-    standing[faction] -= amount;
-    if (standing[faction] < 0) standing[faction] = 0;
+    world.player.reputation[faction] -= amount;
+    if (world.player.reputation[faction] < 0) world.player.reputation[faction] = 0;
 }
 
 int reputation_rank(MissionFaction faction) {

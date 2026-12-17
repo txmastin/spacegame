@@ -114,16 +114,19 @@ void handle_collisions(
             }
         }
     
-        // Projectile hits the spaceport itself
-        if (projectiles[i].alive && projectiles[i].owner == 0 && station_is_alive()) {
-            float dx = STATION_X - projectiles[i].x;
-            float dy = STATION_Y - projectiles[i].y;
+        // Projectile hits a port itself
+        int hit_port = 0;
+        for (int s = 0; s < station_count() && projectiles[i].alive && projectiles[i].owner == 0; s++) {
+            if (!station_is_alive(s)) continue;
+            float dx = station_x(s) - projectiles[i].x;
+            float dy = station_y(s) - projectiles[i].y;
             if (dx * dx + dy * dy < STATION_RADIUS * STATION_RADIUS) {
                 projectiles[i].alive = 0;
-                station_take_damage(CANNON_DAMAGE, fragments, fcount, current_time);
-                continue;
+                station_take_damage(s, CANNON_DAMAGE, fragments, fcount, current_time);
+                hit_port = 1;
             }
         }
+        if (hit_port) continue;
 
         // Projectile hits a civilian prospector
         if (projectiles[i].alive && projectiles[i].owner == 0) {
@@ -217,7 +220,7 @@ void handle_collisions(
                 static Uint32 last_station_burn = 0;
                 if (current_time - last_station_burn >= MINING_BEAM_TICK_MS) {
                     last_station_burn = current_time;
-                    station_take_damage(MINING_BEAM_DAMAGE, fragments, fcount, current_time);
+                    station_take_damage(beam.index, MINING_BEAM_DAMAGE, fragments, fcount, current_time);
                 }
             } else if (beam.hit && beam.kind == BEAM_HIT_NPC) {
                 static Uint32 last_civilian_burn = 0;

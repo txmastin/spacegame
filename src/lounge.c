@@ -1,25 +1,11 @@
 #include "lounge.h"
+#include "people.h"
 
 #include <stdio.h>
 #include <string.h>
 
 static LoungeRow rows[LOUNGE_MAX_ROWS];
 static int row_count = 0;
-
-/* Placeholder regulars. They stand in for the cast until there is dialogue to
-   hang on them, so nothing here reads any game state yet. */
-static const struct {
-    const char* name;
-    const char* trade;
-    const char* doing;
-} REGULARS[] = {
-    { "Vale Ordonez",   "Freight broker",    "waiting"  },
-    { "Sgt. Imre Koss", "Port Authority",    "off duty" },
-    { "Nine of Cups",   "Prospector",        "drinking" },
-    { "Tam Bellweather","Salvage rat",       "talking"  },
-    { "Dr. Ferrous",    "Refinery chemist",  "reading"  }
-};
-#define REGULAR_COUNT ((int)(sizeof(REGULARS) / sizeof(REGULARS[0])))
 
 static LoungeRow* push_row(LoungeRowKind kind, int selectable) {
     if (row_count >= LOUNGE_MAX_ROWS) return NULL;
@@ -28,22 +14,39 @@ static LoungeRow* push_row(LoungeRowKind kind, int selectable) {
     memset(row, 0, sizeof(*row));
     row->kind = kind;
     row->selectable = selectable;
+    row->person = -1;
     return row;
 }
 
-void lounge_build(void) {
+static const char* mood(int liking) {
+    if (liking < 25) return "cold";
+    if (liking < 50) return "neutral";
+    if (liking < 75) return "friendly";
+    return "warm";
+}
+
+void lounge_build(int station, int building) {
     row_count = 0;
 
     LoungeRow* header = push_row(LOUNGE_ROW_HEADER, 0);
     if (!header) return;
     snprintf(header->label, sizeof(header->label), "AT THE BAR");
 
-    for (int i = 0; i < REGULAR_COUNT; i++) {
+    int present[LOUNGE_MAX_ROWS];
+    int n = people_in_building(station, building, present, LOUNGE_MAX_ROWS - 1);
+    for (int i = 0; i < n; i++) {
+        const Person* p = people_get(present[i]);
         LoungeRow* row = push_row(LOUNGE_ROW_PERSON, 1);
         if (!row) return;
-        snprintf(row->label,  sizeof(row->label),  "%s", REGULARS[i].name);
-        snprintf(row->value,  sizeof(row->value),  "%s", REGULARS[i].trade);
-        snprintf(row->status, sizeof(row->status), "%s", REGULARS[i].doing);
+        row->person = present[i];
+        snprintf(row->label,  sizeof(row->label),  "%s", p->name);
+        snprintf(row->value,  sizeof(row->value),  "%s", p->title);
+        snprintf(row->status, sizeof(row->status), "%s", mood(p->liking));
+    }
+
+    if (n == 0) {
+        LoungeRow* empty = push_row(LOUNGE_ROW_HEADER, 0);
+        if (empty) snprintf(empty->label, sizeof(empty->label), "  nobody in tonight");
     }
 }
 
@@ -57,8 +60,8 @@ const LoungeRow* lounge_get_row(int index) {
 }
 
 int lounge_activate(int index) {
-    (void)index;   // no one has anything to say yet
-    return 0;
+    const LoungeRow* row = lounge_get_row(index);
+    return (row && row->selectable) ? row->person : -1;
 }
 
 int lounge_next_selectable(int index, int dir) {
@@ -76,4 +79,10 @@ int lounge_first_selectable(void) {
     for (int i = 0; i < row_count; i++)
         if (rows[i].selectable) return i;
     return 0;
+}
+
+int lounge_row_for_person(int person) {
+    for (int i = 0; i < row_count; i++)
+        if (rows[i].person == person) return i;
+    return lounge_first_selectable();
 }

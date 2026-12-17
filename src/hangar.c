@@ -1,4 +1,7 @@
 #include "hangar.h"
+#include "world.h"
+#include "station.h"
+#include <math.h>
 #include "ship.h"
 #include "credits.h"
 #include "cargo.h"
@@ -14,6 +17,8 @@ static int row_count = 0;
 static int row_slot_index[HANGAR_MAX_ROWS];   // hardpoint index, or -1
 static int row_is_repair[HANGAR_MAX_ROWS];
 static int row_is_launch[HANGAR_MAX_ROWS];
+static int row_course[HANGAR_MAX_ROWS];       // destination station, or -1
+static int last_course = -1;
 static int row_hull_index[HANGAR_MAX_ROWS];
 static int last_purchase = -1;
 static int row_aux_index[HANGAR_MAX_ROWS];    // aux slot index, or -1
@@ -41,9 +46,17 @@ static HangarRow* push_row(HangarRowKind kind, int selectable) {
     row_store_index[row_count] = -1;
     row_is_repair[row_count]   = 0;
     row_is_launch[row_count]   = 0;
+    row_course[row_count]      = -1;
     row_hull_index[row_count]  = -1;
     row_count++;
     return row;
+}
+
+// Your own ship is quicker than the shuttle: an hour per 3000 units.
+static int course_minutes(int to) {
+    float dx = station_x(to) - station_x(world.player.station);
+    float dy = station_y(to) - station_y(world.player.station);
+    return (int)(sqrtf(dx * dx + dy * dy) / 50.0f);
 }
 
 void hangar_build_loadout(void) {
@@ -118,6 +131,25 @@ void hangar_build_loadout(void) {
     if (!launch) return;
     snprintf(launch->label, sizeof(launch->label), "LAUNCH");
     row_is_launch[row_count - 1] = 1;
+
+    // Skipping the trip: any other port you have docked at before, as long as
+    // it is still there. Time passes as if you had flown it.
+    if (!ship_is_owned()) return;
+    for (int s = 0; s < station_count(); s++) {
+        if (s == world.player.station || !station_is_alive(s)) continue;
+        if (!(world.player.visited & (1u << s))) continue;
+
+        HangarRow* course = push_row(HANGAR_ROW_LAUNCH, 1);
+        if (!course) return;
+        snprintf(course->label, sizeof(course->label), "SET COURSE: %s", station_name(s));
+        snprintf(course->value, sizeof(course->value), "%d h", course_minutes(s) / 60);
+        row_course[row_count - 1] = s;
+    }
+}
+
+void hangar_last_course(int* station, int* minutes) {
+    *station = last_course;
+    *minutes = (last_course >= 0) ? course_minutes(last_course) : 0;
 }
 
 void hangar_build_store(void) {
@@ -199,6 +231,10 @@ HangarAction hangar_activate(int index) {
     HangarAction action = HANGAR_ACTION_NONE;
     int store_view = 0;
 
+    if (row_course[index] >= 0) {
+        last_course = row_course[index];
+        return HANGAR_ACTION_COURSE;
+    }
     if (row_is_launch[index]) {
         return ship_is_owned() ? HANGAR_ACTION_LAUNCH : HANGAR_ACTION_NONE;
     }

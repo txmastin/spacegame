@@ -62,9 +62,7 @@ static float frand(void) {
 
 // Threat where this rock sits, which decides how rich it is allowed to be.
 static int threat_here(float x, float y) {
-    float dx = x - STATION_X;
-    float dy = y - STATION_Y;
-    return difficulty_level_at(sqrtf(dx * dx + dy * dy));
+    return difficulty_level_at(station_range_from(x, y));
 }
 
 // Fills in the size, shape and drift shared by every rock.
@@ -182,10 +180,12 @@ void spawn_enemy(Enemy* e) {
 void spawn_police(Enemy* e, float px, float py) {
     memset(e, 0, sizeof(*e));
 
-    // They set out from the port. If the player is far from it, they arrive
-    // from that direction rather than from an unreachable start.
-    float dx = STATION_X - px;
-    float dy = STATION_Y - py;
+    // They set out from the nearest port. If the player is far from it, they
+    // arrive from that direction rather than from an unreachable start.
+    int home = station_nearest(px, py);
+    if (home < 0) home = 0;
+    float dx = station_x(home) - px;
+    float dy = station_y(home) - py;
     float distance = sqrtf(dx * dx + dy * dy);
     if (distance < 1.0f) { dx = 0.0f; dy = -1.0f; distance = 1.0f; }
 

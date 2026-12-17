@@ -580,6 +580,58 @@ void draw_lounge_screen(SDL_Renderer* renderer, TTF_Font* font, int selected) {
     }
 }
 
+void draw_list_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                      const char* const intro[], int intro_count,
+                      const char* const lines[], int count, int selected,
+                      const char* footer) {
+    char shown[UI_LIST_MAX][128];
+    if (count > UI_LIST_MAX) count = UI_LIST_MAX;
+    for (int i = 0; i < count; i++)
+        snprintf(shown[i], sizeof(shown[i]), "%s %s",
+                 (selected >= 0 && i == selected) ? ">" : " ", lines[i]);
+
+    int max_width = text_width(font, title);
+    for (int i = 0; i < intro_count; i++) {
+        int w = text_width(font, intro[i]);
+        if (w > max_width) max_width = w;
+    }
+    for (int i = 0; i < count; i++) {
+        int w = text_width(font, shown[i]);
+        if (w > max_width) max_width = w;
+    }
+    if (footer) {
+        int w = text_width(font, footer);
+        if (w > max_width) max_width = w;
+    }
+
+    int body = count + (intro_count ? intro_count + 1 : 0) + (footer ? 2 : 0);
+    SDL_Rect bg_rect = station_frame(renderer, font, STATION_PANEL_X, STATION_PANEL_Y,
+                                     max_width, body + 2, STATION_PANEL_MIN_W);
+    int pitch = station_pitch(font);
+    int text_x = bg_rect.x + STATION_PAD;
+    int text_y = bg_rect.y + STATION_PAD;
+
+    draw_text(renderer, font, title, text_x, text_y, COLOR_ACCENT, 0);
+    text_y += pitch;
+
+    for (int i = 0; i < intro_count; i++) {
+        draw_text(renderer, font, intro[i], text_x, text_y, COLOR_WHITE, 0);
+        text_y += pitch;
+    }
+    if (intro_count) text_y += pitch;
+
+    for (int i = 0; i < count; i++) {
+        draw_text(renderer, font, shown[i], text_x, text_y,
+                  (i == selected) ? COLOR_WHITE : COLOR_DIM, 0);
+        text_y += pitch;
+    }
+
+    if (footer) {
+        text_y += pitch;
+        draw_text(renderer, font, footer, text_x, text_y, COLOR_DIM, 0);
+    }
+}
+
 void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
                      const char* const options[], int count, int selected) {
     int line_height = TTF_FontHeight(font);
@@ -633,15 +685,14 @@ void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
 }
 
 void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player) {
-    // Through the camera, so the mark follows the port when the view is pinned.
-    float sx, sy;
-    camera_world_to_screen(player->angle, STATION_X, STATION_Y, &sx, &sy);
-    float distance = station_distance(player);
+    // Points at the nearest port still standing.
+    int port = station_nearest(player->x + player->width / 2.0f,
+                               player->y + player->height / 2.0f);
 
-    if (!station_is_alive()) {
+    if (port < 0) {
         // There is no way back and no way on. That was the point.
         SDL_Color red = { 220, 90, 90, 255 };
-        const char* line1 = "THE SPACEPORT IS GONE";
+        const char* line1 = "EVERY PORT IS GONE";
         const char* line2 = "nowhere left to dock, refit, or sell";
 
         int w1 = text_width(font, line1);
@@ -651,10 +702,15 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
         return;
     }
 
+    // Through the camera, so the mark follows the port when the view is pinned.
+    float sx, sy;
+    camera_world_to_screen(player->angle, station_x(port), station_y(port), &sx, &sy);
+    float distance = station_distance(player);
+
     if (station_in_dock_range(player)) {
         char prompt[96];
-        snprintf(prompt, sizeof(prompt), "%s  DOCK",
-                 input_controller_connected() ? "A" : "E");
+        snprintf(prompt, sizeof(prompt), "%s  DOCK AT %s",
+                 input_controller_connected() ? "A" : "E", station_name(port));
 
         int w = text_width(font, prompt);
         draw_text(renderer, font, prompt,
@@ -666,7 +722,7 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
     const int edge = 60;
     if (sx > edge && sx < VIEW_WIDTH - edge && sy > edge && sy < VIEW_HEIGHT - edge) {
         char label[64];
-        snprintf(label, sizeof(label), "PORT  %dm", (int)distance);
+        snprintf(label, sizeof(label), "%s  %dm", station_name(port), (int)distance);
         int w = text_width(font, label);
         draw_text(renderer, font, label, (int)sx - w / 2,
                   (int)(sy - STATION_RADIUS) - 34, COLOR_DIM, 0);
@@ -701,39 +757,6 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
     int w = text_width(font, range);
     draw_text(renderer, font, range, (int)ax - w / 2, (int)ay + 20, COLOR_DIM, 0);
 }
-
-void draw_station_tabs(SDL_Renderer* renderer, TTF_Font* font,
-                       const char* const names[], int count,
-                       int selected, int focused) {
-    int row_height = TTF_FontHeight(font) + STATION_PAD * 2;
-
-    SDL_Rect column = {
-        STATION_COLUMN_X, STATION_PANEL_Y,
-        STATION_COLUMN_W, row_height * count + STATION_ROW_GAP * (count - 1)
-    };
-
-    for (int i = 0; i < count; i++) {
-        SDL_Rect row = { column.x, column.y + i * (row_height + STATION_ROW_GAP),
-                         column.w, row_height };
-
-        // The selected destination stays highlighted even when the focus has
-        // moved into its panel, so you never lose track of where you are.
-        if (i == selected) {
-            SDL_SetRenderDrawColor(renderer, focused ? 60 : 34,
-                                             focused ? 78 : 42,
-                                             focused ? 60 : 40, 235);
-            SDL_RenderFillRect(renderer, &row);
-        }
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, (i == selected) ? 255 : 70);
-        SDL_RenderDrawRect(renderer, &row);
-
-        SDL_Color color = (i == selected) ? COLOR_ACCENT : COLOR_DIM;
-        draw_text(renderer, font, names[i],
-                  row.x + STATION_PAD, row.y + STATION_PAD, color, 0);
-    }
-}
-
-
 
 /* A compact reference box for the left column: title, then rows. */
 static int station_box(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int w,

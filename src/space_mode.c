@@ -15,6 +15,7 @@
 #include "cargo.h"
 #include "fabricator.h"
 #include "station.h"
+#include "world.h"
 #include "npc.h"
 #include "bounty.h"
 
@@ -80,11 +81,15 @@ void init_space_mode(PlayerShip* player) {
     // hull being flown rather than being the same 25x15 for everyone.
     int hit = ship_hit_size();
 
+    // Out of whichever port you are docked at.
+    float port_x = station_x(world.player.station);
+    float port_y = station_y(world.player.station);
+
     *player = (PlayerShip){
         .width = hit, .height = hit,
         // Undocked and clear of the ring, with the port still in view behind.
-        .x = STATION_X - hit / 2.0f,
-        .y = STATION_Y + STATION_LAUNCH_OFFSET - hit / 2.0f,
+        .x = port_x - hit / 2.0f,
+        .y = port_y + STATION_LAUNCH_OFFSET - hit / 2.0f,
         .vx = 0, .vy = 0, .ax = 0, .ay = 0,
         .thrust = 0.1f,
         .damping = 0.95f,
@@ -100,7 +105,7 @@ void init_space_mode(PlayerShip* player) {
         .mining_range = ship_mining_range()
     };
 
-    camera_reset(STATION_X, STATION_Y + STATION_LAUNCH_OFFSET);
+    camera_reset(port_x, port_y + STATION_LAUNCH_OFFSET);
 
     // Clear the field: enemies and shots from the last trip must not survive it.
     SDL_memset(enemies, 0, sizeof(enemies));
@@ -121,8 +126,7 @@ void init_space_mode(PlayerShip* player) {
     int opening = (int)(ASTEROID_COUNT *
                         difficulty_asteroid_density_at(
                             difficulty_level_at(STATION_LAUNCH_OFFSET)) + 0.5f);
-    spawn_asteroids(asteroids, opening,
-                    STATION_X, STATION_Y + STATION_LAUNCH_OFFSET);
+    spawn_asteroids(asteroids, opening, port_x, port_y + STATION_LAUNCH_OFFSET);
     spawn_stars(stars, STAR_COUNT);
     spawn_streak_stars(streak_stars, STREAK_STAR_COUNT);
 }
@@ -189,12 +193,18 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     if (input->toggle_contracts) ui_toggle_contracts_panel();
     if (input->toggle_hold)      ui_toggle_hold_panel();
 
-    // Docking: fly into the ring and use the interact control.
-    if (station_in_dock_range(player) && input->interact)
+    // Docking: fly into any port's ring and use the interact control. That
+    // port is where you will step off.
+    int dock = station_dock_target(player);
+    if (dock >= 0 && input->interact) {
+        world.player.station = dock;
         action = SPACE_ACTION_REDOCK;
+    }
 
-    // Threat is where you are, not how long you have played.
-    difficulty_set_player_distance(station_distance(player));
+    // Threat is where you are, not how long you have played: the range to
+    // the nearest port, living or not.
+    difficulty_set_player_distance(station_range_from(player->x + player->width / 2.0f,
+                                                      player->y + player->height / 2.0f));
 
     float cx = player->x + player->width / 2.0f;
     float cy = player->y + player->height / 2.0f;

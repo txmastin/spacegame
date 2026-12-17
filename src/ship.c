@@ -1,4 +1,5 @@
 #include "ship.h"
+#include "world.h"
 #include "credits.h"
 
 #include <stdio.h>
@@ -7,14 +8,9 @@
 #define AUX_MAX_LEVEL 3
 #define SHIP_AMMO_CAPACITY 400
 
-/* The fleet. Hulls are bought at the shipyard and fitted individually, so a
-   module bolted to one ship is not available to another. */
-static Ship fleet[FLEET_MAX];
-static int active_ship = -1;
-
-// Parts owned, mounted anywhere in the fleet or sitting in storage.
-static int owned_modules[MODULE_COUNT];
-static int owned_aux_level[AUX_COUNT];
+/* The fleet and the parts you own live in world.ships, so they are saved.
+   Hulls are bought at the shipyard and fitted individually, so a module bolted
+   to one ship is not available to another. */
 
 static Uint32 last_damage_time = 0;
 static Uint32 last_regen_tick = 0;
@@ -139,17 +135,17 @@ const ShipClassDef* ship_class_def(ShipClass cls) {
 
 Ship* ship_get(void) {
     static Ship none;   // a zeroed hull, so callers never dereference null
-    if (active_ship < 0) { memset(&none, 0, sizeof(none)); return &none; }
-    return &fleet[active_ship];
+    if (world.ships.active < 0) { memset(&none, 0, sizeof(none)); return &none; }
+    return &world.ships.fleet[world.ships.active];
 }
 
 int ship_is_owned(void) {
-    return active_ship >= 0 && fleet[active_ship].owned;
+    return world.ships.active >= 0 && world.ships.fleet[world.ships.active].owned;
 }
 
 int ship_fleet_count(void) {
     int n = 0;
-    for (int i = 0; i < FLEET_MAX; i++) if (fleet[i].owned) n++;
+    for (int i = 0; i < FLEET_MAX; i++) if (world.ships.fleet[i].owned) n++;
     return n;
 }
 
@@ -157,7 +153,7 @@ int ship_fleet_count(void) {
 static int slot_of(int index) {
     int seen = 0;
     for (int i = 0; i < FLEET_MAX; i++) {
-        if (!fleet[i].owned) continue;
+        if (!world.ships.fleet[i].owned) continue;
         if (seen == index) return i;
         seen++;
     }
@@ -166,16 +162,16 @@ static int slot_of(int index) {
 
 Ship* ship_fleet_get(int index) {
     int slot = slot_of(index);
-    return (slot < 0) ? NULL : &fleet[slot];
+    return (slot < 0) ? NULL : &world.ships.fleet[slot];
 }
 
 int ship_fleet_active(void) {
-    if (active_ship < 0) return -1;
+    if (world.ships.active < 0) return -1;
 
     int seen = 0;
     for (int i = 0; i < FLEET_MAX; i++) {
-        if (!fleet[i].owned) continue;
-        if (i == active_ship) return seen;
+        if (!world.ships.fleet[i].owned) continue;
+        if (i == world.ships.active) return seen;
         seen++;
     }
     return -1;
@@ -183,7 +179,7 @@ int ship_fleet_active(void) {
 
 void ship_fleet_set_active(int index) {
     int slot = slot_of(index);
-    if (slot >= 0) active_ship = slot;
+    if (slot >= 0) world.ships.active = slot;
 }
 
 const char* ship_fleet_name(int index) {
@@ -209,9 +205,9 @@ int ship_aux_slot_count(void)  { return ship_is_owned() ? ship_get()->aux_slot_c
 static int equipped_count(ModuleType type) {
     int count = 0;
     for (int s = 0; s < FLEET_MAX; s++) {
-        if (!fleet[s].owned) continue;
-        for (int i = 0; i < fleet[s].hardpoint_count; i++)
-            if (fleet[s].hardpoint[i] == type) count++;
+        if (!world.ships.fleet[s].owned) continue;
+        for (int i = 0; i < world.ships.fleet[s].hardpoint_count; i++)
+            if (world.ships.fleet[s].hardpoint[i] == type) count++;
     }
     return count;
 }
@@ -219,16 +215,16 @@ static int equipped_count(ModuleType type) {
 // A module can go on a hardpoint only if a spare is sitting in storage.
 static int module_available(ModuleType type) {
     if (type == MODULE_NONE) return 1;
-    return owned_modules[type] - equipped_count(type) > 0;
+    return world.ships.owned_modules[type] - equipped_count(type) > 0;
 }
 
 // An auxiliary is a single unit: fitted to one ship at a time, fleet-wide.
 static int aux_fitted_elsewhere(AuxType type, const Ship* except, int except_slot) {
     for (int s = 0; s < FLEET_MAX; s++) {
-        if (!fleet[s].owned) continue;
-        for (int i = 0; i < fleet[s].aux_slot_count; i++) {
-            if (&fleet[s] == except && i == except_slot) continue;
-            if (fleet[s].aux[i] == type) return 1;
+        if (!world.ships.fleet[s].owned) continue;
+        for (int i = 0; i < world.ships.fleet[s].aux_slot_count; i++) {
+            if (&world.ships.fleet[s] == except && i == except_slot) continue;
+            if (world.ships.fleet[s].aux[i] == type) return 1;
         }
     }
     return 0;
@@ -259,18 +255,18 @@ static void refit_from_storage(Ship* ship) {
         }
     }
     for (int type = AUX_NONE + 1; type < AUX_COUNT; type++)
-        if (owned_aux_level[type] > 0 && !aux_fitted_elsewhere((AuxType)type, NULL, -1))
-            fit_aux_to(ship, (AuxType)type, owned_aux_level[type]);
+        if (world.ships.owned_aux_level[type] > 0 && !aux_fitted_elsewhere((AuxType)type, NULL, -1))
+            fit_aux_to(ship, (AuxType)type, world.ships.owned_aux_level[type]);
 }
 
 // Adds a bare hull of `cls` to the fleet and makes it active. -1 if full.
 static int commission(ShipClass cls) {
     int slot = -1;
-    for (int i = 0; i < FLEET_MAX; i++) if (!fleet[i].owned) { slot = i; break; }
+    for (int i = 0; i < FLEET_MAX; i++) if (!world.ships.fleet[i].owned) { slot = i; break; }
     if (slot < 0) return -1;
 
     const ShipClassDef* def = ship_class_def(cls);
-    Ship* ship = &fleet[slot];
+    Ship* ship = &world.ships.fleet[slot];
 
     memset(ship, 0, sizeof(*ship));
     ship->owned = 1;
@@ -281,16 +277,16 @@ static int commission(ShipClass cls) {
     ship->aux_slot_count = def->aux_slots;
 
     refit_from_storage(ship);
-    active_ship = slot;
+    world.ships.active = slot;
     last_damage_time = 0;
     return slot;
 }
 
 void ship_init(void) {
-    memset(fleet, 0, sizeof(fleet));
-    memset(owned_modules, 0, sizeof(owned_modules));
-    memset(owned_aux_level, 0, sizeof(owned_aux_level));
-    active_ship = -1;
+    memset(world.ships.fleet, 0, sizeof(world.ships.fleet));
+    memset(world.ships.owned_modules, 0, sizeof(world.ships.owned_modules));
+    memset(world.ships.owned_aux_level, 0, sizeof(world.ships.owned_aux_level));
+    world.ships.active = -1;
     last_damage_time = 0;
     ship_claim_base();
 }
@@ -299,8 +295,8 @@ void ship_claim_base(void) {
     if (ship_fleet_count() > 0) return;   // only when you have nothing left
 
     // The starter hull is a gift, and comes with a laser if you own none.
-    if (owned_modules[MODULE_MINING_LASER] < 1)
-        owned_modules[MODULE_MINING_LASER] = 1;
+    if (world.ships.owned_modules[MODULE_MINING_LASER] < 1)
+        world.ships.owned_modules[MODULE_MINING_LASER] = 1;
 
     commission(SHIP_CLASS_SCOUT);
 }
@@ -308,23 +304,23 @@ void ship_claim_base(void) {
 void ship_destroy(void) {
     if (!ship_is_owned()) return;
 
-    Ship* ship = &fleet[active_ship];
+    Ship* ship = &world.ships.fleet[world.ships.active];
 
     // Everything bolted to this hull goes down with it; the rest of the fleet
     // and anything in storage is untouched.
     for (int i = 0; i < ship->hardpoint_count; i++) {
         ModuleType type = ship->hardpoint[i];
-        if (type != MODULE_NONE && owned_modules[type] > 0) owned_modules[type]--;
+        if (type != MODULE_NONE && world.ships.owned_modules[type] > 0) world.ships.owned_modules[type]--;
     }
     for (int i = 0; i < ship->aux_slot_count; i++)
-        if (ship->aux[i] != AUX_NONE) owned_aux_level[ship->aux[i]] = 0;
+        if (ship->aux[i] != AUX_NONE) world.ships.owned_aux_level[ship->aux[i]] = 0;
 
     memset(ship, 0, sizeof(*ship));
-    active_ship = -1;
+    world.ships.active = -1;
 
     // Fall back to another hull if you have one; otherwise start over.
-    for (int i = 0; i < FLEET_MAX; i++) if (fleet[i].owned) { active_ship = i; break; }
-    if (active_ship < 0) ship_claim_base();
+    for (int i = 0; i < FLEET_MAX; i++) if (world.ships.fleet[i].owned) { world.ships.active = i; break; }
+    if (world.ships.active < 0) ship_claim_base();
 }
 
 /* ---------- derived stats for the active hull ---------- */
@@ -474,9 +470,9 @@ int ship_store_is_owned(int index) {
 
     switch (item->kind) {
         case STORE_AMMO: return 0;   // a consumable is never "owned"
-        case STORE_AUX:  return owned_aux_level[item->aux] >= item->aux_level;
+        case STORE_AUX:  return world.ships.owned_aux_level[item->aux] >= item->aux_level;
         case STORE_MODULE:
-        default:         return owned_modules[item->module] > 0;
+        default:         return world.ships.owned_modules[item->module] > 0;
     }
 }
 
@@ -492,23 +488,23 @@ int ship_store_buy(int index) {
     }
 
     if (item->kind == STORE_AUX) {
-        if (owned_aux_level[item->aux] >= item->aux_level) return 0;
+        if (world.ships.owned_aux_level[item->aux] >= item->aux_level) return 0;
         if (!credits_spend(item->price)) return 0;
 
-        owned_aux_level[item->aux] = item->aux_level;
+        world.ships.owned_aux_level[item->aux] = item->aux_level;
 
         // A unit already fitted anywhere is upgraded in place; a new one waits
         // in storage until the outfitter asks whether to fit it.
         for (int s = 0; s < FLEET_MAX; s++) {
-            if (!fleet[s].owned) continue;
-            for (int i = 0; i < fleet[s].aux_slot_count; i++)
-                if (fleet[s].aux[i] == item->aux) fleet[s].aux_level[i] = item->aux_level;
+            if (!world.ships.fleet[s].owned) continue;
+            for (int i = 0; i < world.ships.fleet[s].aux_slot_count; i++)
+                if (world.ships.fleet[s].aux[i] == item->aux) world.ships.fleet[s].aux_level[i] = item->aux_level;
         }
         return 1;
     }
 
     if (!credits_spend(item->price)) return 0;
-    owned_modules[item->module]++;
+    world.ships.owned_modules[item->module]++;
     return 1;
 }
 
@@ -524,7 +520,7 @@ int ship_can_install(const StoreItem* item) {
     }
 
     if (item->kind == STORE_AUX) {
-        if (owned_aux_level[item->aux] <= 0) return 0;
+        if (world.ships.owned_aux_level[item->aux] <= 0) return 0;
         if (aux_fitted_elsewhere(item->aux, NULL, -1)) return 0;
         for (int i = 0; i < ship->aux_slot_count; i++)
             if (ship->aux[i] == AUX_NONE) return 1;
@@ -543,7 +539,7 @@ int ship_install(const StoreItem* item) {
         }
         return 0;
     }
-    return fit_aux_to(ship, item->aux, owned_aux_level[item->aux]);
+    return fit_aux_to(ship, item->aux, world.ships.owned_aux_level[item->aux]);
 }
 
 /* ---------- loadout cycling on the active hull ---------- */
@@ -575,12 +571,12 @@ int ship_cycle_aux(int index) {
         AuxType candidate = (AuxType)((current + step) % AUX_COUNT);
 
         if (candidate != AUX_NONE) {
-            if (owned_aux_level[candidate] <= 0) continue;
+            if (world.ships.owned_aux_level[candidate] <= 0) continue;
             if (aux_fitted_elsewhere(candidate, ship, index)) continue;
         }
 
         ship->aux[index] = candidate;
-        ship->aux_level[index] = (candidate == AUX_NONE) ? 0 : owned_aux_level[candidate];
+        ship->aux_level[index] = (candidate == AUX_NONE) ? 0 : world.ships.owned_aux_level[candidate];
         return 1;
     }
     return 0;

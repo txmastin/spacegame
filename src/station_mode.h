@@ -8,19 +8,18 @@
 void update_station_mode(const InputState* input);
 void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font);
 
-// Non-zero while a terminal screen is open.
+// Non-zero while a counter screen is open over the room.
 int station_board_is_open(void);
 
 // Returns 1 once after the player uses the hangar to launch, then clears.
 int station_take_launch_request(void);
 
-// Returns the station to how it looks on arrival: the mission board highlighted
-// but not opened. Called whenever the player docks or loses a ship.
+// Returns the station to how it looks on arrival: you stand in the hangar with
+// nothing open. Called at startup and whenever the player docks or loses a ship.
 void station_mode_reset(void);
 
-// Which destination is selected, and how many there are.
-int station_current_tab(void);
-int station_tab_count(void);
-const char* station_tab_name(int index);
+// Like station_mode_reset, but puts the player where the loaded world record
+// says they were standing.
+void station_mode_restore(void);
 
 #endif

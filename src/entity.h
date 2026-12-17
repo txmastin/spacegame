@@ -135,7 +135,7 @@ typedef enum {
     FACTION_PIRATE,      // out for you from the start
     FACTION_CIVILIAN,    // a prospector you shot at, now defending itself
     FACTION_POLICE       // sent from the port to collect on your bounty
-} Faction;
+} ShipFaction;
 
 typedef struct {
     float x, y;
@@ -148,7 +148,7 @@ typedef struct {
     EnemyType type;
     int health;
     int max_health;
-    Faction faction;
+    ShipFaction faction;
     SDL_Color color;
     int art;             // which hull of its faction's line it flies
 } Enemy;

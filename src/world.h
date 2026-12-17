@@ -1,0 +1,70 @@
+#ifndef WORLD_H
+#define WORLD_H
+
+/* The world record: everything that has to outlive a session. Both modes read
+   and write it through their usual module APIs (credits_get, ship_get, ...),
+   and the save file is this struct and nothing else.
+
+   Keep it plain data -- no pointers, no SDL handles, no textures -- so it can be
+   written straight to disk and so the world can be run headless. Changing its
+   layout means bumping WORLD_VERSION, which retires older saves. */
+
+#include "ore.h"
+#include "mission.h"
+#include "ship.h"
+#include "walker.h"
+#include "people.h"
+#include "geo.h"
+
+#define WORLD_VERSION 3
+
+typedef struct {
+    int credits;
+    int bounty;
+    int cargo[ORE_COUNT];
+    int reputation[MFACTION_COUNT];
+
+    int      station;        // the station you are on, or last left
+    unsigned visited;        // bit per station you have docked at
+
+    /* Where you stand when docked, so a reload puts you back there. */
+    int    foot_x, foot_y;
+    Facing foot_facing;
+    int    foot_valid;   // 0 until the player has stood somewhere
+} PlayerRecord;
+
+typedef struct {
+    Ship fleet[FLEET_MAX];
+    int  active;                       // index into fleet, -1 if none
+    int  owned_modules[MODULE_COUNT];  // parts owned, fitted or in storage
+    int  owned_aux_level[AUX_COUNT];
+} FleetRecord;
+
+typedef struct {
+    Mission board[MFACTION_COUNT][MISSION_BOARD_SIZE];
+    Mission active[MAX_ACTIVE_MISSIONS];
+    int     active_count;
+} MissionRecord;
+
+typedef struct {
+    int hull[GEO_STATION_COUNT];   // each station's port, in open space
+} PortRecord;
+
+typedef struct {
+    unsigned minutes;        // game minutes since the start of day 1
+    float    carry;          // fraction of a minute not yet counted
+} TimeRecord;
+
+typedef struct {
+    TimeRecord    time;
+    PlayerRecord  player;
+    FleetRecord   ships;
+    MissionRecord missions;
+    PortRecord    port;
+    Person        people[PEOPLE_MAX];
+    int           people_count;
+} World;
+
+extern World world;
+
+#endif // WORLD_H

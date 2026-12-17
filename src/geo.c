@@ -1,0 +1,117 @@
+#include "geo.h"
+
+#define SHOP(d) (1u << (d))
+
+static const StationDef STATIONS[GEO_STATION_COUNT] = {
+    { "Kestrel Port",       0.0f,      0.0f },
+    { "Meridian",       16000.0f,  -6000.0f },
+    { "Halcyon",        -9000.0f,  15000.0f },
+};
+
+/* Listed per station in walking order: the hub first, outposts at the far end.
+   The first district of each station is its port. */
+static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
+    { "The Hub", 0, DSIZE_LARGE, FACTION_PORT_AUTHORITY,
+      "ship work", "psionic teaching", "Crowded docks and petty theft",
+      SHOP(DEST_MISSIONS) | SHOP(DEST_SHIPYARD) | SHOP(DEST_OUTFITTER) |
+      SHOP(DEST_TRADER) | SHOP(DEST_LOUNGE) },
+
+    { "Foundry Row", 0, DSIZE_MEDIUM, FACTION_PORT_DEVELOPMENT,
+      "refining", "a hangar", "A strike brewing at the smelters",
+      SHOP(DEST_TRADER) | SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) },
+
+    { "Far Reach", 0, DSIZE_OUTPOST, FACTION_BLACK_MARKET,
+      "no questions asked", "almost everything", "A sealed deck nobody talks about",
+      SHOP(DEST_LOUNGE) },
+
+    { "Exchange", 1, DSIZE_MEDIUM, FACTION_HELION,
+      "trade goods", "a shipyard", "Helion buying out the old shops",
+      SHOP(DEST_MISSIONS) | SHOP(DEST_OUTFITTER) | SHOP(DEST_TRADER) |
+      SHOP(DEST_LOUNGE) },
+
+    { "Old Spire", 1, DSIZE_MEDIUM, FACTION_PSIONIC_ORDER,
+      "psionic teaching", "an ore trader", "Visions troubling the novices",
+      SHOP(DEST_MISSIONS) | SHOP(DEST_LOUNGE) },
+
+    { "Lantern Deck", 1, DSIZE_MEDIUM, FACTION_MERCENARY_GUILD,
+      "weapons and armor", "a shuttle", "A gang war spilling into the passages",
+      SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) },
+
+    { "Gate Ward", 2, DSIZE_MEDIUM, FACTION_GOVERNOR,
+      "law and records", "cheap goods", "The Governor's failing health",
+      SHOP(DEST_MISSIONS) | SHOP(DEST_SHIPYARD) | SHOP(DEST_TRADER) |
+      SHOP(DEST_LOUNGE) },
+
+    { "Drift End", 2, DSIZE_OUTPOST, FACTION_PIRATES,
+      "salvage", "the law", "Pirates using it as a fence",
+      SHOP(DEST_TRADER) | SHOP(DEST_LOUNGE) },
+};
+
+/* Routes, as in the design doc's example layout: trams A-B, D-E, E-F; ships
+   A-D, D-G. Outposts are on no network, so the far corners take a walk. */
+static const int TRAM_LINKS[][2]    = { { 0, 1 }, { 3, 4 }, { 4, 5 } };
+static const int SHUTTLE_LINKS[][2] = { { 0, 1 }, { 1, 2 } };   // stations
+
+#define TRAM_LINK_COUNT    ((int)(sizeof(TRAM_LINKS) / sizeof(TRAM_LINKS[0])))
+#define SHUTTLE_LINK_COUNT ((int)(sizeof(SHUTTLE_LINKS) / sizeof(SHUTTLE_LINKS[0])))
+
+const StationDef* geo_station(int station) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return &STATIONS[0];
+    return &STATIONS[station];
+}
+
+const DistrictDef* geo_district(int district) {
+    if (district < 0 || district >= GEO_DISTRICT_COUNT) return &DISTRICTS[0];
+    return &DISTRICTS[district];
+}
+
+int geo_station_districts(int station, int out[], int max) {
+    int n = 0;
+    for (int d = 0; d < GEO_DISTRICT_COUNT && n < max; d++)
+        if (DISTRICTS[d].station == station) out[n++] = d;
+    return n;
+}
+
+int geo_port_district(int station) {
+    int first[1];
+    return geo_station_districts(station, first, 1) ? first[0] : 0;
+}
+
+static int linked(const int links[][2], int count, int node, int out[], int max) {
+    int n = 0;
+    for (int i = 0; i < count && n < max; i++) {
+        if (links[i][0] == node) out[n++] = links[i][1];
+        else if (links[i][1] == node) out[n++] = links[i][0];
+    }
+    return n;
+}
+
+int geo_tram_links(int district, int out[], int max) {
+    return linked(TRAM_LINKS, TRAM_LINK_COUNT, district, out, max);
+}
+
+int geo_shuttle_links(int station, int out[], int max) {
+    return linked(SHUTTLE_LINKS, SHUTTLE_LINK_COUNT, station, out, max);
+}
+
+int geo_district_has(int district, StationDest dest) {
+    if (district < 0 || district >= GEO_DISTRICT_COUNT || dest < 0) return 0;
+    int links[GEO_MAX_LINKS];
+    int is_port = geo_port_district(DISTRICTS[district].station) == district;
+
+    switch (dest) {
+        case DEST_TRAM:    return geo_tram_links(district, links, GEO_MAX_LINKS) > 0;
+        case DEST_HANGAR:
+        case DEST_SHUTTLE: return is_port;
+        default:           return (DISTRICTS[district].shops & SHOP(dest)) != 0;
+    }
+}
+
+const char* station_dest_name(StationDest dest) {
+    static const char* const NAMES[DEST_COUNT] = {
+        "Mission Board", "Shipyard", "Ship Outfitter", "Ore Trader",
+        "Bar", "Hangar", "Tram Stop", "Shuttle Terminal"
+    };
+    if (dest < 0 || dest >= DEST_COUNT) return "";
+    return NAMES[dest];
+}

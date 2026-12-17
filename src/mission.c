@@ -1,4 +1,5 @@
 #include "mission.h"
+#include "world.h"
 #include "credits.h"
 #include "cargo.h"
 #include "difficulty.h"
@@ -8,10 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-
-static Mission board[MFACTION_COUNT][MISSION_BOARD_SIZE];
-static Mission active[MAX_ACTIVE_MISSIONS];
-static int active_count = 0;
 
 /* Which minerals each commercial faction deals in. */
 static const int DEVELOPMENT_ORES[ORE_COUNT] = { 1, 1, 1, 0, 0, 0 };
@@ -86,8 +83,8 @@ static void generate_mission(Mission* m, MissionFaction faction) {
 }
 
 void missions_init(void) {
-    active_count = 0;
-    memset(active, 0, sizeof(active));
+    world.missions.active_count = 0;
+    memset(world.missions.active, 0, sizeof(world.missions.active));
     mission_board_generate();
 }
 
@@ -95,14 +92,14 @@ void mission_board_generate(void) {
     for (int f = 0; f < MFACTION_COUNT; f++) {
         if (!mission_faction_is_open((MissionFaction)f)) continue;
         for (int i = 0; i < MISSION_BOARD_SIZE; i++)
-            generate_mission(&board[f][i], (MissionFaction)f);
+            generate_mission(&world.missions.board[f][i], (MissionFaction)f);
     }
 }
 
 Mission* mission_board_get(MissionFaction faction, int index) {
     if (faction < 0 || faction >= MFACTION_COUNT) return NULL;
     if (index < 0 || index >= mission_board_count(faction)) return NULL;
-    return &board[faction][index];
+    return &world.missions.board[faction][index];
 }
 
 int mission_board_count(MissionFaction faction) {
@@ -113,39 +110,39 @@ int mission_board_count(MissionFaction faction) {
 int mission_accept(MissionFaction faction, int index) {
     Mission* m = mission_board_get(faction, index);
     if (!m || m->taken) return 0;
-    if (active_count >= MAX_ACTIVE_MISSIONS) return 0;
+    if (world.missions.active_count >= MAX_ACTIVE_MISSIONS) return 0;
 
-    active[active_count] = *m;
-    active[active_count].taken = 1;
-    active_count++;
+    world.missions.active[world.missions.active_count] = *m;
+    world.missions.active[world.missions.active_count].taken = 1;
+    world.missions.active_count++;
     m->taken = 1;
     return 1;
 }
 
 Mission* mission_active_get(int index) {
-    if (index < 0 || index >= active_count) return NULL;
-    return &active[index];
+    if (index < 0 || index >= world.missions.active_count) return NULL;
+    return &world.missions.active[index];
 }
 
 int mission_active_count(void) {
-    return active_count;
+    return world.missions.active_count;
 }
 
 int mission_turn_in_completed(void) {
     int paid = 0;
     int kept = 0;
 
-    for (int i = 0; i < active_count; i++) {
-        if (active[i].complete) {
-            paid += active[i].reward;
-            reputation_add(active[i].faction,
-                           reputation_award_for(active[i].difficulty));
+    for (int i = 0; i < world.missions.active_count; i++) {
+        if (world.missions.active[i].complete) {
+            paid += world.missions.active[i].reward;
+            reputation_add(world.missions.active[i].faction,
+                           reputation_award_for(world.missions.active[i].difficulty));
             continue;
         }
-        active[kept++] = active[i];
+        world.missions.active[kept++] = world.missions.active[i];
     }
 
-    active_count = kept;
+    world.missions.active_count = kept;
     credits_add(paid);
     return paid;
 }
@@ -153,7 +150,7 @@ int mission_turn_in_completed(void) {
 void mission_abandon_all(void) {
     // Losing the ship means losing the contracts with it -- nothing is paid,
     // including quotas that were already filled.
-    active_count = 0;
+    world.missions.active_count = 0;
 }
 
 // Credits work against matching contracts one at a time, oldest first. Holding
@@ -163,8 +160,8 @@ void mission_abandon_all(void) {
 static void report_progress(MissionType type, OreType ore, int amount) {
     if (amount <= 0) return;
 
-    for (int i = 0; i < active_count && amount > 0; i++) {
-        Mission* m = &active[i];
+    for (int i = 0; i < world.missions.active_count && amount > 0; i++) {
+        Mission* m = &world.missions.active[i];
         if (m->complete || m->type != type) continue;
         if (type == MISSION_MINE && m->ore != ore) continue;
 
@@ -187,9 +184,9 @@ void mission_report_kill(int amount) {
 
 // Drops a finished contract off the active list once it has been paid.
 static void retire_mission(int index) {
-    for (int i = index; i < active_count - 1; i++)
-        active[i] = active[i + 1];
-    active_count--;
+    for (int i = index; i < world.missions.active_count - 1; i++)
+        world.missions.active[i] = world.missions.active[i + 1];
+    world.missions.active_count--;
 }
 
 int mission_deliverable(int index) {
@@ -223,8 +220,8 @@ int mission_deliver(int index) {
 
 int mission_pending_reward(void) {
     int pending = 0;
-    for (int i = 0; i < active_count; i++)
-        if (active[i].complete) pending += active[i].reward;
+    for (int i = 0; i < world.missions.active_count; i++)
+        if (world.missions.active[i].complete) pending += world.missions.active[i].reward;
     return pending;
 }
 

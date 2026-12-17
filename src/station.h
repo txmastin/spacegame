@@ -4,10 +4,9 @@
 #include "entity.h"
 #include "fragment.h"
 
-// The spaceport sits at the world origin. Runs begin just outside it and end by
-// flying back and docking, so it is the one fixed landmark in open space.
-#define STATION_X            0.0f
-#define STATION_Y            0.0f
+// The ports of the stations in geo.h, at fixed points in open space. Runs
+// begin just outside the one you launched from and end by docking at any of
+// them. Threat is measured from the nearest.
 #define STATION_RADIUS      90.0f
 #define STATION_DOCK_RANGE 190.0f   // how close the hull must be to dock
 
@@ -19,14 +18,31 @@
 // down ends the game: there is nowhere left to dock, sell, refit or take work.
 #define STATION_MAX_HULL 20000
 
-void station_init(void);
-int  station_is_alive(void);
-int  station_hull(void);
+void  station_init(void);   // every port at full hull
+
+int         station_count(void);
+float       station_x(int s);
+float       station_y(int s);
+const char* station_name(int s);
+int         station_is_alive(int s);
+int         station_any_alive(void);
+int         station_hull(int s);
 
 // Returns 1 if this blow destroyed the port, scattering its stores as ore.
-int  station_take_damage(int amount, Fragment fragments[], int fcount, Uint32 now);
+int  station_take_damage(int s, int amount, Fragment fragments[], int fcount, Uint32 now);
 
+// The nearest living port to a point, or -1 if none is left.
+int   station_nearest(float x, float y);
+
+// Range from a point to the nearest port, living or dead: how far from
+// civilization it is, which is what sets the threat there.
+float station_range_from(float x, float y);
+
+// Range from the ship to the nearest living port.
 float station_distance(const PlayerShip* player);
+
+// The port the ship is close enough to dock at, or -1.
+int   station_dock_target(const PlayerShip* player);
 int   station_in_dock_range(const PlayerShip* player);
 
 #endif // STATION_H

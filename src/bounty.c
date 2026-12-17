@@ -1,4 +1,5 @@
 #include "bounty.h"
+#include "world.h"
 #include "credits.h"
 #include "reputation.h"
 
@@ -10,20 +11,18 @@
 #define PATROL_MAX_ON_STATION       5
 #define PATROL_BOUNTY_PER_SHIP   1000
 
-static int bounty = 0;
-
 void bounty_init(void) {
-    bounty = 0;
+    world.player.bounty = 0;
 }
 
 int bounty_get(void) {
-    return bounty;
+    return world.player.bounty;
 }
 
 void bounty_add(int amount) {
     if (amount <= 0) return;
 
-    bounty += amount;
+    world.player.bounty += amount;
 
     // The Port Authority keeps the warrant, so it is their good opinion you are
     // spending. Paying the fine later clears the warrant, not the grudge.
@@ -33,30 +32,30 @@ void bounty_add(int amount) {
 }
 
 int bounty_pay_cost(void) {
-    return bounty;
+    return world.player.bounty;
 }
 
 int bounty_pay(void) {
-    if (bounty <= 0) return 0;
-    if (!credits_spend(bounty)) return 0;
+    if (world.player.bounty <= 0) return 0;
+    if (!credits_spend(world.player.bounty)) return 0;
 
-    int settled = bounty;
-    bounty = 0;
+    int settled = world.player.bounty;
+    world.player.bounty = 0;
     return settled;
 }
 
 Uint32 bounty_police_interval_ms(void) {
-    if (bounty <= 0) return 0;   // nothing to answer for
+    if (world.player.bounty <= 0) return 0;   // nothing to answer for
 
-    Uint32 interval = PATROL_BASE_INTERVAL_MS / (1 + bounty / PATROL_BOUNTY_PER_STEP);
+    Uint32 interval = PATROL_BASE_INTERVAL_MS / (1 + world.player.bounty / PATROL_BOUNTY_PER_STEP);
     if (interval < PATROL_MIN_INTERVAL_MS) interval = PATROL_MIN_INTERVAL_MS;
     return interval;
 }
 
 int bounty_police_cap(void) {
-    if (bounty <= 0) return 0;
+    if (world.player.bounty <= 0) return 0;
 
-    int cap = 1 + bounty / PATROL_BOUNTY_PER_SHIP;
+    int cap = 1 + world.player.bounty / PATROL_BOUNTY_PER_SHIP;
     if (cap > PATROL_MAX_ON_STATION) cap = PATROL_MAX_ON_STATION;
     return cap;
 }

@@ -116,10 +116,11 @@ MiningBeam mining_trace_aimed(const PlayerShip* player,
                                  ENEMY_HIT_RADIUS),
                  BEAM_HIT_NPC, i);
     }
-    if (station_is_alive())
-        consider(&beam, &nearest,
-                 ray_hits_circle(ox, oy, dx, dy, STATION_X, STATION_Y, STATION_RADIUS),
-                 BEAM_HIT_STATION, 0);
+    for (int s = 0; s < station_count(); s++)
+        if (station_is_alive(s))
+            consider(&beam, &nearest,
+                     ray_hits_circle(ox, oy, dx, dy, station_x(s), station_y(s), STATION_RADIUS),
+                     BEAM_HIT_STATION, s);
 
     if (beam.hit) {
         beam.end_x = ox + dx * nearest;
