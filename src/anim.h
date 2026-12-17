@@ -19,6 +19,14 @@
 #define ENEMY_EVADE_BURST     1.2f  // ceiling on a single frame's dodge
 #define ENEMY_THRUST_LIMIT    1.6f  // ceiling on cruise thrust
 
+// A crippled ship (see ENEMY_CRIPPLE_FRACTION): how it tumbles and fires.
+#define CRIPPLED_SPIN_MIN     0.025f // radians a frame: a lazy tumble
+#define CRIPPLED_SPIN_MAX     0.055f
+#define CRIPPLED_DRAG         0.99f  // momentum kept each frame
+#define CRIPPLED_KICK         0.006f // random thruster sputter, per frame
+#define CRIPPLED_SHOT_MIN_MS  80     // gap between rounds, picked at random
+#define CRIPPLED_SHOT_MAX_MS  420
+
 /* Newtonian handling. Torque accumulates into a spin the same way thrust
    accumulates into a velocity, so a turn has to be stopped as deliberately as
    it was started; the brake is a retro burst that bleeds off both at once. */

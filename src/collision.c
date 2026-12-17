@@ -47,7 +47,10 @@ static void hostile_destroyed(Enemy* enemy, PlayerShip* player,
         case FACTION_PIRATE:
         default:
             player->pirates_eliminated += 1;
+            // What was aboard, or on their heads: more the deeper out they ran.
+            credits_add(40 + threat_level * 30 + rand() % (20 + threat_level * 10));
             mission_report_kill(1);
+            mission_report_bounty(enemy->bounty_id);
             // The crews working these lanes may have had something aboard.
             {
                 int near = station_nearest(enemy->x, enemy->y);

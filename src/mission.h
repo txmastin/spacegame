@@ -8,6 +8,14 @@
 #define MISSION_BOARD_SIZE   4
 #define MAX_ACTIVE_MISSIONS  4
 
+// Bounties: a share of the Port Authority's postings, each one named pirate.
+#define BOUNTY_SHARE          40       // percent of their board
+#define BOUNTY_SPAWN_RANGE  2200.0f    // the pirate shows up when you come this close
+#define BOUNTY_HEALTH_BASE   220       // tougher than the rank and file,
+#define BOUNTY_HEALTH_PER_THREAT 30    // and tougher the deeper they work
+#define BOUNTY_HIDEOUT_SHARE  45       // percent of bounties holed up in a hollow rock (cave.h)
+#define BOUNTY_HIDEOUT_BONUS 250       // going in on foot pays better
+
 // Who is hiring. Each keeps its own board and only posts work of its own kind.
 typedef enum {
     MFACTION_DEVELOPMENT,      // bulk construction ore
@@ -24,6 +32,7 @@ int         mission_faction_is_open(MissionFaction faction);
 typedef enum {
     MISSION_KILL,
     MISSION_MINE,
+    MISSION_BOUNTY,   // one named pirate, out at a known spot
     MISSION_TYPE_COUNT
 } MissionType;
 
@@ -37,6 +46,14 @@ typedef struct {
     int difficulty;  // 1..5, drives target size and reward
     int taken;       // board slot has been accepted already
     int complete;    // objective met (and reward paid)
+    int threat;      // a bounty: the threat level its pirate works in
+
+    // A bounty: who, and where they were last seen. The spot follows the
+    // pirate once it is out flying, so it is where to look for them.
+    char     name[28];
+    float    x, y;
+    unsigned id;     // ties the contract to the ship carrying the pirate
+    int holed_up;    // a bounty: not flying but dug into a hollow rock at (x, y), crew and all
 } Mission;
 
 void missions_init(void);
@@ -55,6 +72,7 @@ void     mission_abandon_all(void);        // ship lost: drop every active missi
 
 /* Progress hooks, called from gameplay code */
 void mission_report_kill(int amount);
+void mission_report_bounty(unsigned id);   // the named pirate is dead
 
 // Hands ore from the hold to active contract `index`. Delivers as much as the
 // hold can cover, up to what the contract still needs, so partial deliveries

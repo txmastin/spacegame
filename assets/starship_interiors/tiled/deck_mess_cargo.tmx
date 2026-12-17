@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" renderorder="right-down" width="28" height="14" tilewidth="16" tileheight="16" infinite="0" nextlayerid="11" nextobjectid="39">
+ <tileset firstgid="1" source="starship_interiors_tiles.tsx"/>
+ <tileset firstgid="301" source="starship_interiors_props.tsx"/>
+ <layer id="1" name="ground" width="28" height="14"><data encoding="csv">
+139,123,123,123,123,123,123,123,123,123,123,123,123,123,123,137,123,123,123,123,123,123,123,123,123,123,123,141,
+117,157,158,159,158,159,158,159,158,159,158,159,158,159,160,113,205,207,206,207,206,207,206,207,206,207,208,127,
+117,162,163,164,163,164,163,164,163,164,163,164,163,164,165,113,210,212,211,212,211,212,211,212,211,212,213,127,
+117,40,39,40,39,40,39,40,39,40,39,40,39,40,39,113,19,20,19,20,19,20,19,20,19,20,19,127,
+117,38,37,38,37,38,37,38,37,38,37,38,37,38,37,113,17,18,17,18,17,18,17,18,17,18,17,127,
+117,40,39,40,39,40,39,40,39,40,39,40,39,40,39,110,19,20,19,20,19,20,19,20,19,20,19,127,
+117,38,37,38,37,38,37,38,37,38,37,38,37,38,37,161,17,18,17,18,17,18,17,18,17,18,17,127,
+117,40,39,40,39,40,39,40,39,40,39,40,39,40,39,166,19,20,19,20,19,20,19,20,19,20,19,127,
+117,38,37,38,37,38,37,38,37,38,37,38,37,38,37,18,17,18,17,18,17,18,17,18,17,18,17,127,
+117,40,39,40,39,40,39,40,39,40,39,40,39,40,39,20,19,20,19,20,19,20,19,20,19,20,19,127,
+117,38,37,38,37,38,37,38,37,38,37,38,37,38,37,99,17,18,17,18,17,18,17,18,17,18,17,127,
+117,40,39,40,39,40,39,40,39,40,39,40,39,40,39,113,19,20,19,20,19,20,19,20,19,20,19,127,
+117,38,37,38,37,38,37,38,37,38,37,38,37,38,37,113,17,18,17,18,17,18,17,18,17,18,17,127,
+135,109,109,109,109,109,109,109,109,109,109,109,109,109,109,134,109,109,109,109,109,109,109,109,109,109,109,142
+</data></layer>
+ <layer id="2" name="overlay" width="28" height="14"><data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,219,0,0,0,0,0,0,219,0,0,0,0,0,0,0,0,233,233,0,0,0,0,0,0,
+0,0,0,0,220,0,0,0,0,0,0,220,0,0,0,0,0,0,0,0,234,234,0,0,0,0,0,0,
+0,292,289,289,289,289,289,289,289,289,289,289,289,289,293,0,292,289,289,253,254,254,255,289,289,289,293,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,291,0,290,0,0,256,257,257,258,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,291,0,290,0,0,259,260,260,261,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,289,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,291,0,290,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,291,0,290,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,291,0,290,0,0,0,0,0,0,0,0,0,291,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data></layer>
+ <layer id="3" name="overlay2" width="28" height="14"><data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,289,289,289,289,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data></layer>
+ <objectgroup id="7" name="props_floor" draworder="index">
+  <object id="1" name="cargo_net" gid="321" x="308" y="208" width="30" height="16"/>
+ </objectgroup>
+ <objectgroup id="4" name="props" draworder="index">
+  <object id="2" name="fridge" gid="368" x="18" y="66" width="18" height="38"/>
+  <object id="3" name="kitchen_counter" gid="386" x="38" y="66" width="34" height="24"/>
+  <object id="4" name="stove_cooking" gid="511" x="80" y="66" width="18" height="34"/>
+  <object id="5" name="kitchen_sink" gid="387" x="100" y="66" width="18" height="24"/>
+  <object id="6" name="coffee_brew" gid="478" x="128" y="66" width="14" height="30"/>
+  <object id="7" name="food_dispenser" gid="367" x="192" y="66" width="24" height="38"/>
+  <object id="8" name="container" gid="343" x="260" y="96" width="62" height="42"/>
+  <object id="9" name="crate_stack" gid="354" x="368" y="96" width="26" height="44"/>
+  <object id="10" name="crate_large" gid="348" x="402" y="96" width="32" height="30"/>
+  <object id="11" name="bench" gid="315" x="32" y="119" width="46" height="12"/>
+  <object id="12" name="bench" gid="315" x="128" y="119" width="46" height="12"/>
+  <object id="13" name="robot_butler" gid="501" x="208" y="128" width="18" height="34"/>
+  <object id="14" name="table_mess" gid="453" x="32" y="144" width="46" height="28"/>
+  <object id="15" name="table_mess" gid="453" x="128" y="144" width="46" height="28"/>
+  <object id="16" name="bench" gid="315" x="32" y="150" width="46" height="12"/>
+  <object id="17" name="bench" gid="315" x="128" y="150" width="46" height="12"/>
+  <object id="18" name="crate_orange" gid="351" x="260" y="160" width="24" height="24"/>
+  <object id="19" name="crate_green" gid="347" x="288" y="160" width="24" height="24"/>
+  <object id="20" name="bench" gid="315" x="32" y="167" width="46" height="12"/>
+  <object id="21" name="bench" gid="315" x="128" y="167" width="46" height="12"/>
+  <object id="22" name="crate_blue" gid="346" x="340" y="184" width="24" height="24"/>
+  <object id="23" name="table_mess" gid="453" x="32" y="192" width="46" height="28"/>
+  <object id="24" name="table_mess" gid="453" x="128" y="192" width="46" height="28"/>
+  <object id="25" name="recycler" gid="430" x="212" y="192" width="18" height="24"/>
+  <object id="26" name="pallet" gid="403" x="336" y="192" width="30" height="12"/>
+  <object id="27" name="loader_mech" gid="391" x="368" y="192" width="40" height="46"/>
+  <object id="28" name="fuel_pump" gid="369" x="416" y="192" width="18" height="34"/>
+  <object id="29" name="bench" gid="315" x="32" y="198" width="46" height="12"/>
+  <object id="30" name="bench" gid="315" x="128" y="198" width="46" height="12"/>
+  <object id="31" name="trash_bin" gid="459" x="220" y="208" width="12" height="16"/>
+  <object id="32" name="hand_cart" gid="379" x="276" y="208" width="24" height="20"/>
+ </objectgroup>
+ <objectgroup id="5" name="characters">
+  <object id="33" name="cook" type="npc" x="64" y="81"><properties><property name="sprite" value="../characters/cook_idle_down_strip.png"/><property name="facing" value="down"/></properties><point/></object>
+  <object id="34" name="pilot" type="npc" x="60" y="153"><properties><property name="sprite" value="../characters/pilot_idle_up_strip.png"/><property name="facing" value="up"/></properties><point/></object>
+  <object id="35" name="alien_blue" type="npc" x="156" y="119"><properties><property name="sprite" value="../characters/alien_blue_idle_down_strip.png"/><property name="facing" value="down"/></properties><point/></object>
+  <object id="36" name="engineer" type="npc" x="152" y="201"><properties><property name="sprite" value="../characters/engineer_idle_up_strip.png"/><property name="facing" value="up"/></properties><point/></object>
+  <object id="37" name="spacewalker" type="npc" x="332" y="143"><properties><property name="sprite" value="../characters/spacewalker_idle_down_strip.png"/><property name="facing" value="down"/></properties><point/></object>
+ </objectgroup>
+ <objectgroup id="8" name="props_top" draworder="index">
+  <object id="38" name="drone_cargo" gid="361" x="368" y="138" width="24" height="20"/>
+ </objectgroup>
+</map>

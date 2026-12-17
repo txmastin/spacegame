@@ -8,7 +8,8 @@
 typedef enum {
     SPACE_ACTION_NONE,
     SPACE_ACTION_REDOCK,   // fly home and hand in finished contracts
-    SPACE_ACTION_EXIT      // quit the game
+    SPACE_ACTION_EXIT,     // quit the game
+    SPACE_ACTION_LAND      // down onto a hollow asteroid (cave.h)
 } SpaceAction;
 
 void init_space_mode(PlayerShip* player);

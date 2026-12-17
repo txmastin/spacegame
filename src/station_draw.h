@@ -33,4 +33,9 @@ void station_draw_tile_to_screen(float tx, float ty, int* sx, int* sy);
 // Darkens everything drawn so far, under an open screen.
 void station_draw_dim(SDL_Renderer* r);
 
+/* The camera: where the world's top-left pixel is on screen. Holding it stops
+   it following the player, for decorate mode, which pans it about. */
+void station_draw_hold_camera(int held, int x, int y);
+void station_draw_camera(int* x, int* y);
+
 #endif // STATION_DRAW_H

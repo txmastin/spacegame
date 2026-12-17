@@ -9,6 +9,9 @@
 #include "sprite.h"
 #include "fleetart.h"
 #include "rockart.h"
+#include "cave.h"
+#include "mission.h"
+#include "world.h"
 #include <math.h>
 
 #define M_PI 3.1415926535
@@ -464,9 +467,13 @@ void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy) {
 
     {
         int civilian = (enemy->faction == FACTION_CIVILIAN);
+        const SDL_Color* livery = civilian ? &tint : NULL;
+        // Out of control, the hull flickers with fire.
+        SDL_Color burning = { 255, 150, 90, 255 };
+        if (enemy->type == ENEMY_CRIPPLED && (SDL_GetTicks() / 70) % 3 == 0) livery = &burning;
         if (draw_npc_hull(renderer, fleet_of(enemy->faction), enemy->art,
                           enemy->x - camera_x(), enemy->y - camera_y(),
-                          enemy->angle, civilian ? &tint : NULL))
+                          enemy->angle, livery))
             return;
     }
 
@@ -494,7 +501,8 @@ void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy) {
         return;
     }
 
-    if (enemy->type == ENEMY_SPIRAL) {
+    // Without art: an octagon for the heavy hulls, a triangle for the rest.
+    if (enemy->max_health > ENEMY_BASIC_HEALTH && enemy->faction == FACTION_PIRATE) {
         SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, 255);
 
         const int sides = 8;
@@ -742,6 +750,63 @@ static void draw_port(SDL_Renderer* renderer, const PlayerShip* player, int s) {
         SDL_RenderDrawLineF(renderer,
             cx + cosf(a1) * STATION_DOCK_RANGE, cy + sinf(a1) * STATION_DOCK_RANGE,
             cx + cosf(a2) * STATION_DOCK_RANGE, cy + sinf(a2) * STATION_DOCK_RANGE);
+    }
+}
+
+/* A hollow asteroid: a big slow rock, and while it can be landed on, a
+   blinking beacon at its heart and a dashed ring that turns green in range. */
+static void draw_rock_site(SDL_Renderer* renderer, const PlayerShip* player, float x, float y,
+                           unsigned seed, int landable, SDL_Color beacon_color);
+
+void draw_cave_site(SDL_Renderer* renderer, const PlayerShip* player) {
+    float x, y;
+    int landable;
+    if (cave_site(&x, &y, &landable))
+        draw_rock_site(renderer, player, x, y, world.cave.seed, landable,
+                       world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 120, 230, 255, 255 });
+    // And the hideouts of any pirates you are hunting who have gone to ground.
+    for (int k = 0; k < mission_active_count(); k++) {
+        const Mission* m = mission_active_get(k);
+        if (!m || m->type != MISSION_BOUNTY || !m->holed_up || m->complete) continue;
+        draw_rock_site(renderer, player, m->x, m->y, m->id, 1, (SDL_Color){ 235, 70, 60, 255 });
+    }
+}
+
+static void draw_rock_site(SDL_Renderer* renderer, const PlayerShip* player, float x, float y,
+                           unsigned seed, int landable, SDL_Color beacon_color) {
+    float cx = x - camera_x(), cy = y - camera_y();
+    if (cx < -VIEW_WIDTH || cy < -VIEW_HEIGHT || cx > 2 * VIEW_WIDTH || cy > 2 * VIEW_HEIGHT) return;
+    Asteroid rock;
+    SDL_memset(&rock, 0, sizeof(rock));
+    rock.x = x;
+    rock.y = y;
+    rock.radius = CAVE_RADIUS;
+    rock.dominant_ore = ORE_SILICA;
+    rock.art = (int)(seed % 2u);
+    rock.angle = (float)SDL_GetTicks() / 60000.0f;
+    if (!draw_asteroid_art(renderer, &rock, cx, cy)) {
+        SDL_SetRenderDrawColor(renderer, 140, 120, 100, 255);
+        for (int i = 0; i < 24; i++) {
+            float a1 = 2.0f * (float)M_PI * i / 24.0f, a2 = 2.0f * (float)M_PI * (i + 1) / 24.0f;
+            SDL_RenderDrawLineF(renderer, cx + cosf(a1) * CAVE_RADIUS, cy + sinf(a1) * CAVE_RADIUS,
+                                cx + cosf(a2) * CAVE_RADIUS, cy + sinf(a2) * CAVE_RADIUS);
+        }
+    }
+    if (!landable) return;
+
+    float ship_x = player->x + player->width / 2.0f, ship_y = player->y + player->height / 2.0f;
+    float rx = x - ship_x, ry = y - ship_y;
+    int in_range = rx * rx + ry * ry <= CAVE_LAND_RANGE * CAVE_LAND_RANGE;
+    if ((SDL_GetTicks() / 450) % 2) {
+        SDL_SetRenderDrawColor(renderer, beacon_color.r, beacon_color.g, beacon_color.b, 255);
+        SDL_FRect beacon = { cx - 5.0f, cy - 5.0f, 10.0f, 10.0f };
+        SDL_RenderFillRectF(renderer, &beacon);
+    }
+    SDL_SetRenderDrawColor(renderer, in_range ? 150 : 120, in_range ? 255 : 200, in_range ? 150 : 230, in_range ? 200 : 80);
+    for (int i = 0; i < 48; i += 2) {
+        float a1 = 2.0f * (float)M_PI * i / 48.0f, a2 = 2.0f * (float)M_PI * (i + 1) / 48.0f;
+        SDL_RenderDrawLineF(renderer, cx + cosf(a1) * CAVE_LAND_RANGE, cy + sinf(a1) * CAVE_LAND_RANGE,
+                            cx + cosf(a2) * CAVE_LAND_RANGE, cy + sinf(a2) * CAVE_LAND_RANGE);
     }
 }
 

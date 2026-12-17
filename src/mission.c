@@ -4,6 +4,9 @@
 #include "cargo.h"
 #include "difficulty.h"
 #include "reputation.h"
+#include "station.h"
+#include "people.h"
+#include "difficulty.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,9 +45,43 @@ int mission_faction_is_open(MissionFaction faction) {
     return faction != MFACTION_BLACKMARKET;
 }
 
+// A pirate with a name worth putting on a notice.
+static void pirate_name(char* out, size_t size) {
+    static const char* const EPITHETS[] = {
+        "Red", "Mad", "Black", "Cinder", "Old", "Hollow", "Quiet", "Iron", "Lucky",
+        "Grim", "Gutter", "Velvet", "Ashen", "Long", "Crooked", "Sly",
+    };
+    char who[24];
+    people_random_name(who, sizeof(who));
+    snprintf(out, size, "%s %s", EPITHETS[rand() % (int)(sizeof(EPITHETS) / sizeof(EPITHETS[0]))], who);
+}
+
+/* Somewhere inside the threat band the bounty is worth: out from one of the
+   ports, checked against whichever port is nearest the spot, since that is
+   what sets the threat there. */
+static void bounty_lair(Mission* m) {
+    float best_x = 0.0f, best_y = 0.0f;
+    int best_miss = 1 << 30;
+    for (int tries = 0; tries < 40; tries++) {
+        int port = rand() % station_count();
+        float into_band = 0.15f + (rand() % 71) / 100.0f;   // clear of either edge
+        float reach = THREAT_SAFE_RADIUS + (m->threat + into_band) * THREAT_DISTANCE_PER_LEVEL;
+        float angle = (rand() % 6283) / 1000.0f;
+        float x = station_x(port) + cosf(angle) * reach;
+        float y = station_y(port) + sinf(angle) * reach;
+        int miss = abs(difficulty_level_at(station_range_from(x, y)) - m->threat);
+        if (miss < best_miss) { best_miss = miss; best_x = x; best_y = y; }
+        if (miss == 0) break;
+    }
+    m->x = best_x;
+    m->y = best_y;
+}
+
 static void generate_mission(Mission* m, MissionFaction faction) {
+    memset(m, 0, sizeof(*m));
     m->faction    = faction;
     m->type       = (faction == MFACTION_PORT_AUTHORITY) ? MISSION_KILL : MISSION_MINE;
+    if (faction == MFACTION_PORT_AUTHORITY && rand() % 100 < BOUNTY_SHARE) m->type = MISSION_BOUNTY;
 
     // What they are willing to trust you with depends on your standing.
     int lowest, highest;
@@ -59,6 +96,21 @@ static void generate_mission(Mission* m, MissionFaction faction) {
             m->target = 2 + m->difficulty * 2;             // 4 .. 12
             m->reward = m->target * 120 + m->difficulty * 100;
             break;
+        case MISSION_BOUNTY: {
+            static unsigned next_id = 0;
+            // The same ladder as the ore contracts: threat 1, 3, 5, 7, 9.
+            m->threat = 1 + (m->difficulty - 1) * 2;
+            m->target = 1;
+            m->reward = 300 + m->threat * 220;
+            pirate_name(m->name, sizeof(m->name));
+            bounty_lair(m);
+            m->id = (++next_id) ^ ((unsigned)rand() << 8);
+            if (m->id == 0) m->id = 1;
+            // Some have gone to ground, and have to be dug out on foot.
+            m->holed_up = rand() % 100 < BOUNTY_HIDEOUT_SHARE;
+            if (m->holed_up) m->reward += BOUNTY_HIDEOUT_BONUS;
+            break;
+        }
         case MISSION_MINE:
         default: {
             // A harder contract wants ore from deeper space, so pick against
@@ -182,6 +234,16 @@ void mission_report_kill(int amount) {
     report_progress(MISSION_KILL, ORE_COUNT, amount);
 }
 
+void mission_report_bounty(unsigned id) {
+    if (id == 0) return;
+    for (int i = 0; i < world.missions.active_count; i++) {
+        Mission* m = &world.missions.active[i];
+        if (m->type != MISSION_BOUNTY || m->id != id || m->complete) continue;
+        m->progress = m->target;
+        m->complete = 1;   // paid at the station, like the rest
+    }
+}
+
 // Drops a finished contract off the active list once it has been paid.
 static void retire_mission(int index) {
     for (int i = index; i < world.missions.active_count - 1; i++)
@@ -230,6 +292,9 @@ void mission_describe(const Mission* m, char* out, size_t out_size) {
 
     if (m->type == MISSION_KILL)
         snprintf(out, out_size, "Kill %d pirates", m->target);
+    else if (m->type == MISSION_BOUNTY)
+        snprintf(out, out_size, m->holed_up ? "Clear out %s's hideout (threat %d)" : "Hunt %s (threat %d)",
+                 m->name, m->threat);
     else
         snprintf(out, out_size, "Mine %d %s", m->target, ore_name(m->ore));
 }

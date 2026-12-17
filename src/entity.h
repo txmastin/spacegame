@@ -114,7 +114,12 @@ typedef struct {
 /* Combat balance. The cannon is the weapon; the mining laser can finish a
    pirate but takes long enough that it is a last resort, not a flyby. */
 #define ENEMY_BASIC_HEALTH    100
-#define ENEMY_SPIRAL_HEALTH   170   // the bigger hull soaks more
+#define ENEMY_HEAVY_HEALTH    170   // the bigger hull soaks more
+/* Shot down to this share of its hull, a ship loses control: it tumbles and
+   sprays fire wherever its nose happens to point. A cannon hit is a fixed
+   CANNON_DAMAGE, so this has to sit above one hit's worth (34 of 100) or a
+   light hull would go straight from fine to destroyed. */
+#define ENEMY_CRIPPLE_FRACTION 0.35f
 #define CANNON_DAMAGE          34   // three shots, ~0.45s of sustained fire
 #define MINING_BEAM_DAMAGE      5
 #define MINING_BEAM_TICK_MS   200   // so ~4s of held beam on a basic pirate
@@ -127,8 +132,8 @@ typedef struct {
 #define RAM_DAMAGE_PER_SPEED  3.0f  // hull damage per px/frame above the threshold
 
 typedef enum {
-    ENEMY_BASIC,
-    ENEMY_SPIRAL
+    ENEMY_BASIC,      // flying: closing in, weaving, dodging, aiming
+    ENEMY_CRIPPLED    // out of control: tumbling and firing at random
 } EnemyType;
 
 // Who a hostile ship belongs to. They all fly the same AI; the faction decides
@@ -153,6 +158,8 @@ typedef struct {
     ShipFaction faction;
     SDL_Color color;
     int art;             // which hull of its faction's line it flies
+    float spin;          // radians a frame, once crippled
+    unsigned bounty_id;  // a named pirate's contract (Mission.id); 0 for anyone else
 } Enemy;
 
 #endif

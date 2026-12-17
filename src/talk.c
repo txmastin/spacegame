@@ -7,6 +7,8 @@
 #include "artifact.h"
 #include "influence.h"
 #include "clock.h"
+#include "job.h"
+#include "credits.h"
 
 #include <stdio.h>
 
@@ -16,6 +18,9 @@ typedef enum {
     ASK_TROUBLE,
     ASK_NEWS,
     ASK_ARTIFACT,    // only when they hold one
+    ASK_JOB_STEP,    // hand over, pick up, or report in, for a job of yours
+    ASK_WORK,        // when they have something posted
+    ASK_TAKE,        // once they have told you about it
     ASK_GOODBYE,
     ASK_COUNT
 } Ask;
@@ -26,6 +31,9 @@ static const char* const ASK_TEXT[ASK_COUNT] = {
     "Any trouble lately?",
     "Heard anything interesting?",
     "",              // built per person: "What's that you've got?"
+    "",              // built per job
+    "Got any work?",
+    "I'll take it.",
     "Goodbye."
 };
 
@@ -47,10 +55,19 @@ static int shown_count = 0;
 static int told[TOLD_MAX];
 static int told_count = 0;
 
+static int work_pitched = 0;   // they have told you about their job
+
 static void build_options(void) {
     shown_count = 0;
+    int step = job_step_with(person);
+    int offer = job_offered_by(person);
+    // Business first: a job step goes at the top.
+    if (step >= 0) shown[shown_count++] = ASK_JOB_STEP;
     for (int a = 0; a < ASK_COUNT; a++) {
+        if (a == ASK_JOB_STEP) continue;
         if (a == ASK_ARTIFACT && artifact_of_person(person) < 0) continue;
+        if (a == ASK_WORK && (offer < 0 || work_pitched)) continue;
+        if (a == ASK_TAKE && (offer < 0 || !work_pitched)) continue;
         shown[shown_count++] = (Ask)a;
     }
 }
@@ -87,6 +104,7 @@ void talk_begin(int index) {
     if (!p) { person = -1; return; }
     person = index;
     told_count = 0;
+    work_pitched = 0;
     build_options();
 
     // Your name gets around. It changes how they open, not what they think.
@@ -104,6 +122,21 @@ int talk_option_count(void) { return person >= 0 ? shown_count : 0; }
 
 const char* talk_option(int index) {
     if (index < 0 || index >= shown_count) return "";
+    if (shown[index] == ASK_JOB_STEP) {
+        static char line[96];
+        int j = job_step_with(person);
+        const Job* job = job_get(j);
+        if (!job) return "";
+        if (job->state == JOB_READY && job->kind == JOB_FETCH)
+            snprintf(line, sizeof(line), "Here's %s.", job->item);
+        else if (job->state == JOB_READY)
+            snprintf(line, sizeof(line), "It's done. The way is clear.");
+        else if (job->kind == JOB_DELIVER)
+            snprintf(line, sizeof(line), "I've got %s for you.", job->item);
+        else
+            snprintf(line, sizeof(line), "I'm here to collect %s.", job->item);
+        return line;
+    }
     if (shown[index] == ASK_ARTIFACT) {
         static char line[64];
         const ArtifactDef* def = artifact_def(artifact_of_person(person));
@@ -173,6 +206,46 @@ static int choose(int index) {
         case ASK_NEWS:
             tell_news(p);
             return 1;
+
+        case ASK_WORK: {
+            int j = job_offered_by(person);
+            if (j < 0) { snprintf(reply, sizeof(reply), "Not right now."); return 1; }
+            job_pitch(j, reply, sizeof(reply));
+            work_pitched = 1;
+            build_options();
+            return 1;
+        }
+
+        case ASK_TAKE: {
+            int j = job_offered_by(person);
+            if (j < 0) { snprintf(reply, sizeof(reply), "Someone beat you to it."); return 1; }
+            if (!job_accept(j)) {
+                snprintf(reply, sizeof(reply), "You look busy enough already. Come back when you're not.");
+                return 1;
+            }
+            const Job* job = job_get(j);
+            snprintf(reply, sizeof(reply), job->kind == JOB_DELIVER
+                     ? "Good. Here, take it. Careful with that." : "Good. Don't keep me waiting.");
+            work_pitched = 0;
+            build_options();
+            return 1;
+        }
+
+        case ASK_JOB_STEP: {
+            int j = job_step_with(person);
+            const Job* job = job_get(j);
+            if (!job) return 1;
+            int fetch_pickup = job->state == JOB_ACTIVE && job->kind == JOB_FETCH;
+            char item[32];
+            snprintf(item, sizeof(item), "%s", job->item);
+            int paid = job_do_step(j);
+            if (fetch_pickup)
+                snprintf(reply, sizeof(reply), "Ah, you're the one they sent. Here's %s. Mind it.", item);
+            else
+                snprintf(reply, sizeof(reply), "About time. Here, %d for your trouble.", paid);
+            build_options();
+            return 1;
+        }
 
         case ASK_ARTIFACT: {
             int a = artifact_of_person(person);

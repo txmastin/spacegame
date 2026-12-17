@@ -5,6 +5,7 @@
 #include "people.h"
 #include "clock.h"
 #include "world.h"
+#include "job.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,9 +14,15 @@
 #define STEP_SECONDS    0.15f   // one tile of walking
 #define ATTACK_SECONDS  0.45f   // an attack playing out
 #define END_DELAY       0.9f    // let the last blow land before it is over
+#define HIT_BASE_YOU 0.65f   // chance to hit at skill 0, before evasion
+#define HIT_BASE_FOE 0.55f   // enemies are a little less sure of themselves
+#define HIT_PER_SKILL 0.003f  // +0.3% a skill level: 92% at 90
 #define FLEE_DISTANCE   12      // tiles from every foe and you got away
 #define JOIN_DISTANCE   8       // other foes this close join in
 #define AI_SEARCH       30      // how far a foe looks for a way to you
+// A turn that ends early starts the next one this far along.
+#define HELD_ATTACK     0.30f   // no attack made
+#define HELD_MOVE       0.20f   // no move made
 
 #define GRID_W 256
 #define GRID_H 64
@@ -27,6 +34,7 @@ static CombatResult result = COMBAT_NONE;
 static CombatResult pending = COMBAT_NONE;
 static float   end_delay = 0.0f;
 static int     credits_won = 0;
+static int     pay_percent = 100;   // what a kill pays here, against a foe's own range
 
 static Effect effects[EFFECT_MAX];
 static int    effect_count = 0;
@@ -171,8 +179,19 @@ static int trace(int x, int y, int out_x[], int out_y[], int max) {
 
 static void refresh_reach(void) {
     if (reach_version == board_version) return;
-    flood_into(&your_reach, fighters[0].x, fighters[0].y, fighters[0].move);
+    flood_into(&your_reach, fighters[0].x, fighters[0].y, fighters[0].moved ? 0 : fighters[0].move);
     reach_version = board_version;
+}
+
+/* ---- turns ---- */
+
+static void end_turn(Fighter* f) {
+    f->state = FIGHTER_FILLING;
+    f->timer = (f->attacked ? 0.0f : HELD_ATTACK) + (f->moved ? 0.0f : HELD_MOVE);
+    f->moved = f->attacked = 0;
+    f->queued = -1;
+    f->path_len = f->path_at = 0;
+    if (f == &fighters[0]) moved();   // your reach is a new turn's
 }
 
 /* ---- starting and ending ---- */
@@ -193,9 +212,10 @@ static void add_player(int x, int y, Facing facing) {
     f->protection = armor_def(gear_armor())->protection;
     f->move = gear_move_range();
     // Athletics: you recover sooner.
-    f->turn_seconds = 2.2f - skill_level(SKILL_ATHLETICS) * 0.008f;
+    f->turn_seconds = 1.9f - skill_level(SKILL_ATHLETICS) * 0.008f;
     f->timer = 0.5f;
     f->state = FIGHTER_FILLING;
+    f->queued = -1;
 }
 
 static void add_foe(int index) {
@@ -217,6 +237,7 @@ static void add_foe(int index) {
     f->turn_seconds = d->turn_seconds;
     f->timer = frand() * 0.4f;
     f->state = FIGHTER_FILLING;
+    f->queued = -1;
 }
 
 int combat_try_start(int x, int y, Facing facing) {
@@ -260,6 +281,7 @@ int combat_try_start(int x, int y, Facing facing) {
 int combat_active(void) { return active; }
 CombatResult combat_result(void) { return active ? result : COMBAT_NONE; }
 int combat_credits_won(void) { return credits_won; }
+void combat_set_pay_percent(int percent) { pay_percent = percent > 0 ? percent : 100; }
 
 void combat_end(void) {
     if (!active) return;
@@ -318,12 +340,13 @@ static void fell(Fighter* t, int knocked_out) {
     const FoeDef* d = foe_def((FoeKind)foe->kind);
     foe->alive = 0;
     foe->down_day = clock_day();
-    credits_won += irand(d->credits_min, d->credits_max);
+    job_foe_down(t->foe);
+    credits_won += irand(d->credits_min, d->credits_max) * pay_percent / 100;
 }
 
 static void strike(Fighter* a, Fighter* t) {
     const WeaponDef* w = weapon_def(a->weapon);
-    float chance = 0.40f + a->skill * 0.005f - evasion(t);
+    float chance = (a->foe < 0 ? HIT_BASE_YOU : HIT_BASE_FOE) + a->skill * HIT_PER_SKILL - evasion(t);
     if (chance < 0.10f) chance = 0.10f;
     if (chance > 0.95f) chance = 0.95f;
 
@@ -392,7 +415,7 @@ static void attack(int ai, int ti) {
 /* ---- moving ---- */
 
 static void begin_path(Fighter* f, const int px[], const int py[], int n) {
-    if (n <= 0) { f->state = FIGHTER_FILLING; f->timer = 0.0f; return; }
+    if (n <= 0) { end_turn(f); return; }
     if (n > COMBAT_PATH_MAX) n = COMBAT_PATH_MAX;
     memcpy(f->path_x, px, sizeof(int) * (size_t)n);
     memcpy(f->path_y, py, sizeof(int) * (size_t)n);
@@ -437,6 +460,7 @@ static void think(int i) {
         attack(i, 0);
         return;
     }
+    f->queued = -1;
 
     // Somewhere it could hit you from, as few steps away as possible.
     flood(f->x, f->y, AI_SEARCH);
@@ -459,11 +483,36 @@ static void think(int i) {
     int px[AI_SEARCH], py[AI_SEARCH], n = 0;
     if (best_x >= 0)          n = trace(best_x, best_y, px, py, AI_SEARCH);
     else if (fallback_x >= 0) n = trace(fallback_x, fallback_y, px, py, AI_SEARCH);
+    // Close enough to get there and strike, all in this turn?
+    if (best_x >= 0 && n <= f->move) f->queued = 0;
     if (n > f->move) n = f->move;
     begin_path(f, px, py, n);   // nothing to do is a wait
 }
 
 /* ---- the clock ---- */
+
+// What comes after a walk: the attack it was for, more orders, or the end.
+static void after_walk(int i) {
+    Fighter* f = &fighters[i];
+    f->moved = 1;
+    f->path_len = f->path_at = 0;
+    int t = f->queued;
+    f->queued = -1;
+    if (t >= 0 && t < fighter_count && up(&fighters[t]) &&
+        can_hit_from(f->weapon, f->x, f->y, fighters[t].x, fighters[t].y)) {
+        attack(i, t);
+        return;
+    }
+    if (i == 0 && !f->attacked) { f->state = FIGHTER_READY; moved(); return; }
+    end_turn(f);
+}
+
+static void after_attack(int i) {
+    Fighter* f = &fighters[i];
+    f->attacked = 1;
+    if (i == 0 && !f->moved) { f->state = FIGHTER_READY; return; }
+    end_turn(f);
+}
 
 void combat_update(float dt) {
     if (!active) return;
@@ -481,6 +530,9 @@ void combat_update(float dt) {
         if (end_delay <= 0.0f) result = pending;
         return;
     }
+
+    // Time stands still while you choose.
+    if (fighters[0].state == FIGHTER_READY && up(&fighters[0])) return;
 
     for (int i = 0; i < fighter_count; i++) {
         Fighter* f = &fighters[i];
@@ -501,19 +553,19 @@ void combat_update(float dt) {
                 if (f->step >= 1.0f) {
                     f->step = 1.0f;
                     if (!next_step(f)) {
-                        f->state = FIGHTER_FILLING;
-                        f->timer = 0.0f;
-                        f->path_len = f->path_at = 0;
                         if (i == 0 && far_from_everyone()) {
+                            end_turn(f);
                             pending = COMBAT_FLED;
                             end_delay = 0.2f;
+                        } else {
+                            after_walk(i);
                         }
                     }
                 }
                 break;
             case FIGHTER_ATTACKING:
                 f->busy -= dt;
-                if (f->busy <= 0.0f) { f->state = FIGHTER_FILLING; f->timer = 0.0f; }
+                if (f->busy <= 0.0f) after_attack(i);
                 break;
         }
     }
@@ -551,39 +603,80 @@ int combat_in_reach(int x, int y) {
     return can_hit_from(fighters[0].weapon, fighters[0].x, fighters[0].y, x, y);
 }
 
+int combat_player_moved(void)    { return active && fighters[0].moved; }
+int combat_player_attacked(void) { return active && fighters[0].attacked; }
+
+/* The fewest steps to somewhere you could hit this fighter from, and where:
+   0 from where you stand, -1 if not this turn. */
+static int approach(int target, int* ax, int* ay) {
+    if (!active || target <= 0 || target >= fighter_count || !up(&fighters[target])) return -1;
+    if (fighters[0].attacked) return -1;
+    const Fighter* you = &fighters[0];
+    const Fighter* t = &fighters[target];
+    if (can_hit_from(you->weapon, you->x, you->y, t->x, t->y)) { *ax = you->x; *ay = you->y; return 0; }
+    if (you->moved) return -1;
+    refresh_reach();
+    int best = -1;
+    for (int y = you->y - you->move; y <= you->y + you->move; y++)
+        for (int x = you->x - you->move; x <= you->x + you->move; x++) {
+            if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) continue;
+            int d = your_reach.dist[y][x];
+            if (d <= 0 || (best >= 0 && d >= best)) continue;
+            if (!can_hit_from(you->weapon, x, y, t->x, t->y)) continue;
+            best = d; *ax = x; *ay = y;
+        }
+    return best;
+}
+
 int combat_targets(int out[], int max) {
-    int n = 0;
+    int n = 0, ax, ay;
     for (int i = 1; i < fighter_count && n < max; i++)
-        if (up(&fighters[i]) && combat_in_reach(fighters[i].x, fighters[i].y)) out[n++] = i;
+        if (approach(i, &ax, &ay) >= 0) out[n++] = i;
     return n;
 }
 
+int combat_attack_path(int target, int out_x[], int out_y[], int max) {
+    int ax, ay;
+    int d = approach(target, &ax, &ay);
+    if (d <= 0) return d;
+    return trace_in(&your_reach, ax, ay, out_x, out_y, max);
+}
+
+// Running about under fire is how athletics grows.
+static void walked_under_fire(int steps) {
+    if (steps < 2) return;
+    for (int i = 1; i < fighter_count; i++)
+        if (up(&fighters[i]) && threatening(&fighters[i])) {
+            if (skill_use(SKILL_ATHLETICS))
+                fighters[0].turn_seconds = 1.9f - skill_level(SKILL_ATHLETICS) * 0.008f;
+            return;
+        }
+}
+
 void combat_player_move(int x, int y) {
-    if (!combat_player_ready()) return;
+    if (!combat_player_ready() || fighters[0].moved) return;
     int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
     int n = combat_path_to(x, y, px, py, COMBAT_PATH_MAX);
     if (n <= 0) return;
-    // Running about under fire is how athletics grows.
-    if (n >= 2)
-        for (int i = 1; i < fighter_count; i++)
-            if (up(&fighters[i]) && threatening(&fighters[i])) {
-                if (skill_use(SKILL_ATHLETICS))
-                    fighters[0].turn_seconds = 2.2f - skill_level(SKILL_ATHLETICS) * 0.008f;
-                break;
-            }
+    walked_under_fire(n);
+    fighters[0].queued = -1;
     begin_path(&fighters[0], px, py, n);
 }
 
 void combat_player_attack(int target) {
-    if (!combat_player_ready() || target <= 0 || target >= fighter_count) return;
-    if (!up(&fighters[target]) || !combat_in_reach(fighters[target].x, fighters[target].y)) return;
-    attack(0, target);
+    if (!combat_player_ready()) return;
+    int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
+    int n = combat_attack_path(target, px, py, COMBAT_PATH_MAX);
+    if (n < 0) return;
+    if (n == 0) { attack(0, target); return; }
+    walked_under_fire(n);
+    fighters[0].queued = target;
+    begin_path(&fighters[0], px, py, n);
 }
 
 void combat_player_wait(void) {
     if (!combat_player_ready()) return;
-    fighters[0].state = FIGHTER_FILLING;
-    fighters[0].timer = 0.0f;
+    end_turn(&fighters[0]);
 }
 
 void combat_player_switch_weapon(void) {

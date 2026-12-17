@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <time.h>
 
+#include "decorate_mode.h"
+#include "cave.h"
 #include "game_mode.h"
 #include "station_mode.h"
 #include "space_mode.h"
@@ -30,30 +32,12 @@
 #include "credits.h"
 #include "ship.h"
 #include "difficulty.h"
+#include "start_menu.h"
 
 #define DEBUG_CREDIT_GRANT 10000   // DEBUG: handed out by Select / F1
 
-int main(int argc, char** argv) {
-    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
-    if (TTF_Init() < 0) {
-        fprintf(stderr, "TTF_Init failed: %s\n", TTF_GetError());
-        return 1;
-    }
-
-    SDL_Window* window = SDL_CreateWindow("Space Game",
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        VIEW_WIDTH, VIEW_HEIGHT, SDL_WINDOW_SHOWN);
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-
-    TTF_Font* font = TTF_OpenFont("assets/fonts/VCR_OSD_MONO_1.001.ttf", 24);
-    if (!font) {
-        fprintf(stderr, "Failed to load font: %s\n", TTF_GetError());
-        return 1;
-    }
-
-    srand((unsigned)time(NULL));
-    input_init();
+// A whole new world: everything rebuilt from scratch.
+static void new_world(const char* name, Appearance look) {
     credits_init(0);
     cargo_init();
     bounty_init();
@@ -70,25 +54,66 @@ int main(int argc, char** argv) {
     clock_start();
     daily_start((unsigned)time(NULL));   // each new game unfolds its own way
     world.player.station = 0;
+    snprintf(world.player.name, sizeof(world.player.name), "%s", name);
+    world.player.look = look;
+}
 
-    // A fresh world is built above either way; a save simply replaces it.
-    // --new ignores the save (it is overwritten at the next autosave).
-    int fresh = (argc > 1 && strcmp(argv[1], "--new") == 0);
-    if (!fresh && save_load()) {
-        SDL_Log("Loaded %s", save_path());
+// The chosen slot's save over a fresh world. Returns 0 if it would not load.
+static int load_world(void) {
+    new_world("", appearance_plain(LOOK_PILOT));
+    if (!save_load()) return 0;
+    SDL_Log("Loaded %s", save_path());
 
-        // A save from partway through development can lack whole systems.
-        // Fill in anything missing rather than throw the save away.
-        if (world.foe_count == 0) foes_generate();
-        if (world.player.skill[0] == 0) skills_init();
-        if (world.player.weapons_owned == 0) gear_init();
-        if (world.player.health <= 0) world.player.health = 1;
-        station_mode_restore();
-    } else {
-        station_mode_reset();
+    // A save from partway through development can lack whole systems.
+    // Fill in anything missing rather than throw the save away.
+    if (world.foe_count == 0) foes_generate();
+    if (world.player.skill[0] == 0) skills_init();
+    if (world.player.weapons_owned == 0) gear_init();
+    if (world.player.health <= 0) world.player.health = 1;
+    station_mode_restore();
+    return 1;
+}
+
+int main(int argc, char** argv) {
+    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
+    if (TTF_Init() < 0) {
+        fprintf(stderr, "TTF_Init failed: %s\n", TTF_GetError());
+        return 1;
     }
 
-    GameMode current_mode = MODE_STATION;
+    SDL_Window* window = SDL_CreateWindow("Space Game",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        VIEW_WIDTH, VIEW_HEIGHT, SDL_WINDOW_SHOWN);
+    /* Presented in step with the display, or the picture tears as it scrolls.
+       The game moves a step a frame, so that is right as it stands only on a
+       display of about 60 Hz: anything faster, or no vsync at all, and the
+       loop below keeps time itself. */
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1,
+        SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    int pace_frames = 1;
+    {
+        SDL_RendererInfo info;
+        SDL_DisplayMode mode;
+        int vsync = SDL_GetRendererInfo(renderer, &info) == 0 && (info.flags & SDL_RENDERER_PRESENTVSYNC);
+        int hz = SDL_GetWindowDisplayMode(window, &mode) == 0 ? mode.refresh_rate : 0;
+        pace_frames = !vsync || hz <= 0 || hz > 75;
+    }
+
+    TTF_Font* font = TTF_OpenFont("assets/fonts/VCR_OSD_MONO_1.001.ttf", 24);
+    if (!font) {
+        fprintf(stderr, "Failed to load font: %s\n", TTF_GetError());
+        return 1;
+    }
+
+    srand((unsigned)time(NULL));
+    input_init();
+    (void)argc; (void)argv;
+
+    // Start at the menu: continue a character, or make a new one.
+    start_menu_open();
+    GameMode current_mode = MODE_MENU;
     int running = 1;
 
     // Mode-specific state
@@ -104,6 +129,8 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) running = 0;
             input_handle_event(&event);
+            if (current_mode == MODE_MENU) start_menu_handle_event(&event);
+            if (current_mode == MODE_STATION) decorate_mode_handle_event(&event);
         }
 
         input_update();
@@ -113,14 +140,15 @@ int main(int argc, char** argv) {
         // counted, so the world never lurches forward by hours.
         Uint32 frame_start = SDL_GetTicks();
         float frame_seconds = (frame_start - last_time) / 1000.0f;
-        int paused = (current_mode == MODE_STATION) ? station_mode_is_paused()
-                                                    : space_mode_is_paused();
+        int paused = current_mode == MODE_MENU    ? 1
+                   : current_mode == MODE_STATION ? station_mode_is_paused()
+                                                  : space_mode_is_paused();
         if (!paused) clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
-        daily_catch_up();   // nothing happens until midnight
+        if (current_mode != MODE_MENU) daily_catch_up();   // nothing happens until midnight
 
         // DEBUG: instant cash for trying out equipment. Delete this block, the
         // `debug_credits` field, and its bindings in input.c when done testing.
-        if (input->debug_credits) {
+        if (input->debug_credits && current_mode != MODE_MENU) {
             credits_add(DEBUG_CREDIT_GRANT);
             SDL_Log("DEBUG: +%d credits (balance %d)", DEBUG_CREDIT_GRANT, credits_get());
         }
@@ -129,7 +157,24 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
 
-        if (current_mode == MODE_STATION) {
+        if (current_mode == MODE_MENU) {
+            StartChoice choice = start_menu_update(input);
+            start_menu_draw(renderer, font);
+            if (choice == START_QUIT) running = 0;
+            if (choice == START_CONTINUE) {
+                save_use_slot(start_menu_slot());
+                if (load_world()) current_mode = MODE_STATION;
+            }
+            if (choice == START_NEW) {
+                save_use_slot(start_menu_slot());
+                new_world(start_menu_name(), start_menu_look());
+                station_mode_reset();
+                save_write();
+                current_mode = MODE_STATION;
+            }
+            // The confirm press is spent here, not on whatever is in front of you.
+            if (current_mode != MODE_MENU) input_consume_edges();
+        } else if (current_mode == MODE_STATION) {
             update_station_mode(input);
             draw_station_mode(renderer, font);
 
@@ -179,6 +224,13 @@ int main(int argc, char** argv) {
                     station_mode_reset();
                     current_mode = MODE_STATION;
                     save_write();
+                } else if (action == SPACE_ACTION_LAND) {
+                    // Down onto the rock and in, on foot.
+                    cave_land(player.x + player.width / 2.0f, player.y + player.height / 2.0f);
+                    station_mode_enter_cave();
+                    current_mode = MODE_STATION;
+                    input_consume_edges();
+                    save_write();
                 } else if (action == SPACE_ACTION_EXIT) {
                     running = 0;
                 }
@@ -188,7 +240,7 @@ int main(int argc, char** argv) {
         SDL_RenderPresent(renderer);
 
         Uint32 frame_time = SDL_GetTicks() - last_time;
-        if (frame_time < 16) SDL_Delay(16 - frame_time);
+        if (pace_frames && frame_time < 16) SDL_Delay(16 - frame_time);
         last_time = SDL_GetTicks();
     }
 

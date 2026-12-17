@@ -5,6 +5,7 @@
 #include "clock.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PEOPLE_SEED 0xC0FFEEu
@@ -45,13 +46,28 @@ static const struct { const char* name; const char* title; Faction faction; } RE
 static const char* keeper_title(StationDest dest) {
     switch (dest) {
         case DEST_MISSIONS:  return "Contract clerk";
+        case DEST_AUTHORITY: return "Desk sergeant";
+        case DEST_HELION:    return "Helion buyer";
+        case DEST_BACKROOM:  return "Doorman";
         case DEST_SHIPYARD:  return "Shipwright";
         case DEST_OUTFITTER: return "Outfitter";
-        case DEST_TRADER:    return "Ore buyer";
+        case DEST_TRADER:    return "Ore broker";
         case DEST_LOUNGE:    return "Bartender";
         case DEST_SHUTTLE:   return "Shuttle clerk";
         case DEST_ARMORY:    return "Armorer";
         default:             return "Clerk";
+    }
+}
+
+// An office is staffed by its own people, wherever it is; any other counter
+// by whoever runs the district.
+static Faction keeper_faction(StationDest dest, Faction home) {
+    switch (dest) {
+        case DEST_TRADER:    return FACTION_PORT_DEVELOPMENT;
+        case DEST_AUTHORITY: return FACTION_PORT_AUTHORITY;
+        case DEST_HELION:    return FACTION_HELION;
+        case DEST_BACKROOM:  return FACTION_BLACK_MARKET;
+        default:             return home;
     }
 }
 
@@ -137,6 +153,10 @@ static int find_bar_seat(int station, int district, int phase, int* x, int* y) {
 
 /* ---- generation ---- */
 
+void people_random_name(char* out, int size) {
+    snprintf(out, (size_t)size, "%s %s", FIRST[rand() % COUNT(FIRST)], LAST[rand() % COUNT(LAST)]);
+}
+
 static int name_taken(const char* name) {
     for (int i = 0; i < world.people_count; i++)
         if (strcmp(world.people[i].name, name) == 0) return 1;
@@ -220,7 +240,7 @@ static void generate_district(int station, int district) {
             take_spot(station, 1, keeper->night_x, keeper->night_y);
         }
         keeper->work = (short)b;
-        keeper->faction = (signed char)geo_district(district)->home_faction;
+        keeper->faction = (signed char)keeper_faction(bd->dest, geo_district(district)->home_faction);
         keeper->day_x = (short)bd->keeper_x;
         keeper->day_y = (short)bd->keeper_y;
         snprintf(keeper->title, sizeof(keeper->title), "%s", keeper_title(bd->dest));

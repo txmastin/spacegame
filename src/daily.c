@@ -8,6 +8,7 @@
 #include "geo.h"
 #include "world.h"
 #include "foe.h"
+#include "job.h"
 
 #include <stdio.h>
 
@@ -30,6 +31,8 @@ void daily_start(unsigned seed) {
     influence_init();
     rumor_init();
     artifact_init();
+    job_init();
+    for (int i = 0; i < 3; i++) job_daily(world.daily.last_day);   // work on the boards from day one
 }
 
 /* ---- everyday life ---- */
@@ -88,6 +91,7 @@ static void faction_drift(void) {
 static void run_day(int today) {
     rumor_step(today);     // yesterday's news first, so today's starts fresh
     foes_daily(today);
+    job_daily(today);
     artifact_step(today);
 
     // Busy districts have more going on.

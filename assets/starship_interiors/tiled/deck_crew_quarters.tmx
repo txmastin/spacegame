@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" renderorder="right-down" width="24" height="15" tilewidth="16" tileheight="16" infinite="0" nextlayerid="10" nextobjectid="28">
+ <tileset firstgid="1" source="starship_interiors_tiles.tsx"/>
+ <tileset firstgid="301" source="starship_interiors_props.tsx"/>
+ <layer id="1" name="ground" width="24" height="15"><data encoding="csv">
+139,123,123,123,123,123,123,123,137,123,123,123,123,123,123,123,137,123,123,123,123,123,123,141,
+117,169,170,171,170,171,170,172,113,169,170,171,170,171,170,172,113,169,170,171,170,171,172,127,
+117,174,175,176,175,176,175,177,113,174,175,176,175,176,175,177,113,174,175,176,175,176,177,127,
+117,32,31,32,31,32,31,32,113,32,31,32,31,32,31,32,113,32,31,32,31,32,31,127,
+117,30,29,30,29,30,29,30,113,30,29,30,29,30,29,30,113,30,29,30,29,30,29,127,
+117,32,31,32,31,32,31,32,113,32,31,32,31,32,31,32,113,32,31,32,31,32,31,127,
+117,30,29,30,29,30,29,30,113,30,29,30,29,30,29,30,113,30,29,30,29,30,29,127,
+117,32,31,32,31,32,31,32,113,32,31,32,31,32,31,32,113,32,31,32,31,32,31,127,
+131,103,103,103,103,103,103,103,120,103,103,103,103,103,103,103,120,103,103,103,103,103,103,140,
+117,169,170,171,170,171,170,171,170,171,170,171,170,171,170,171,170,171,170,171,170,171,172,127,
+117,174,175,176,175,176,175,176,175,176,175,176,175,176,175,176,175,176,175,176,175,176,177,127,
+117,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,127,
+117,10,9,10,9,10,9,10,9,10,9,10,9,10,9,10,9,10,9,10,9,10,9,127,
+117,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,12,11,127,
+135,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,109,142
+</data></layer>
+ <layer id="2" name="overlay" width="24" height="15"><data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,221,0,0,0,0,0,0,0,0,221,0,0,0,0,0,0,221,0,0,0,0,
+0,0,0,222,0,0,0,0,0,0,0,0,222,0,0,0,0,0,0,222,0,0,0,0,
+0,292,289,289,289,289,289,293,0,292,289,289,289,289,289,293,0,292,289,289,289,289,293,0,
+0,290,0,0,0,0,0,291,0,290,0,0,0,0,0,291,0,290,0,0,0,0,291,0,
+0,290,0,0,0,0,0,291,0,290,0,0,0,0,0,291,0,290,0,0,0,0,291,0,
+0,290,0,0,0,0,0,291,0,290,0,0,0,0,0,291,0,290,0,0,0,0,291,0,
+0,290,0,0,0,0,0,291,0,290,0,0,0,0,0,291,0,290,0,0,0,0,291,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,231,0,0,0,0,0,0,0,231,0,0,0,0,0,0,0,231,0,0,0,0,
+0,0,0,232,0,0,0,0,0,0,0,232,0,0,0,0,0,0,0,232,0,0,0,0,
+0,292,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,293,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data></layer>
+ <objectgroup id="6" name="props_floor" draworder="index">
+  <object id="1" name="rug_round" gid="432" x="148" y="128" width="34" height="22"/>
+ </objectgroup>
+ <objectgroup id="7" name="props_wall" draworder="index">
+  <object id="2" name="poster_ship" gid="424" x="86" y="40" width="14" height="18"/>
+  <object id="3" name="wall_shelf" gid="464" x="144" y="32" width="30" height="12"/>
+  <object id="4" name="sign_deck_2" gid="437" x="80" y="156" width="18" height="8"/>
+  <object id="5" name="sign_deck_2" gid="437" x="256" y="156" width="18" height="8"/>
+ </objectgroup>
+ <objectgroup id="3" name="props" draworder="index">
+  <object id="6" name="guitar" gid="378" x="104" y="70" width="10" height="28"/>
+  <object id="7" name="bunk_stack" gid="318" x="18" y="80" width="22" height="50"/>
+  <object id="8" name="nightstand" gid="401" x="66" y="80" width="14" height="20"/>
+  <object id="9" name="nightstand" gid="401" x="182" y="80" width="14" height="20"/>
+  <object id="10" name="lamp_floor" gid="389" x="240" y="80" width="10" height="30"/>
+  <object id="11" name="sofa" gid="442" x="276" y="80" width="34" height="22"/>
+  <object id="12" name="plant_tree" gid="414" x="352" y="80" width="16" height="30"/>
+  <object id="13" name="bed_blue" gid="310" x="84" y="96" width="20" height="38"/>
+  <object id="14" name="bed_double" gid="311" x="146" y="96" width="34" height="38"/>
+  <object id="15" name="desk_terminal" gid="360" x="198" y="112" width="32" height="30"/>
+  <object id="16" name="coffee_table" gid="333" x="288" y="112" width="24" height="14"/>
+  <object id="17" name="mug" gid="399" x="296" y="108" width="6" height="7"/>
+  <object id="18" name="chair_crew_up" gid="328" x="212" y="124" width="14" height="24"/>
+  <object id="19" name="laundry_bin" gid="390" x="18" y="128" width="14" height="16"/>
+  <object id="20" name="aquarium" gid="475" x="310" y="128" width="34" height="30"/>
+  <object id="21" name="water_cooler" gid="466" x="116" y="192" width="12" height="30"/>
+  <object id="22" name="vending_machine" gid="514" x="224" y="192" width="22" height="40"/>
+  <object id="23" name="trash_bin" gid="459" x="354" y="192" width="12" height="16"/>
+  <object id="24" name="robot_sweeper" gid="503" x="144" y="224" width="16" height="12"/>
+ </objectgroup>
+ <objectgroup id="4" name="characters">
+  <object id="25" name="cadet" type="npc" x="60" y="111"><properties><property name="sprite" value="../characters/cadet_idle_down_strip.png"/><property name="facing" value="down"/></properties><point/></object>
+  <object id="26" name="botanist" type="npc" x="280" y="117"><properties><property name="sprite" value="../characters/botanist_idle_up_strip.png"/><property name="facing" value="up"/></properties><point/></object>
+  <object id="27" name="medic" type="npc" x="296" y="207"><properties><property name="sprite" value="../characters/medic_idle_side_strip.png"/><property name="facing" value="right"/></properties><point/></object>
+ </objectgroup>
+</map>

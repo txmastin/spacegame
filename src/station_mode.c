@@ -16,10 +16,15 @@
 #include "input.h"
 #include "cargo.h"
 #include "camera.h"
+#include "decorate_mode.h"
+#include "cave.h"
 #include "clock.h"
 #include "flight.h"
 #include "artifact.h"
 #include "debug_view.h"
+#include "job.h"
+#include "bay.h"
+#include <string.h>
 #include "combat.h"
 #include "fight_draw.h"
 #include "skills.h"
@@ -28,6 +33,7 @@
 #include "credits.h"
 
 #include <SDL.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -46,8 +52,25 @@ typedef enum {
     SCREEN_COUNTER,   // a shop's curios, before its usual screen
     SCREEN_FIGHT,     // a fight on the tiles where you stand
     SCREEN_CHARACTER, // your skills, from the pause menu
-    SCREEN_ARMORY     // weapons and armor for on foot
+    SCREEN_ARMORY,    // weapons and armor for on foot
+    SCREEN_BOARD,     // the contract board: local work
+    SCREEN_JOBS,      // your jobs, from the pause menu
+    SCREEN_ACROSS     // at a staffed counter: do business, or talk
 } Screen;
+
+// SCREEN_ACROSS: what the counter is, and who stands behind it.
+static int         across_cursor = 0;
+static int         across_person = -1;
+static StationDest across_dest = DEST_NONE;
+static int         across_building = -1;
+static int         across_district = -1;
+
+/* The contract board: local work, pinned up by people around here. */
+#define BOARD_ROWS 12
+static int  board_rows[BOARD_ROWS];   // jobs
+static int  board_row_count = 0;
+static int  board_cursor = 0;
+static int  board_district = -1;
 
 /* A fight's own controls: whose turn it is, and what you are choosing. */
 static FightView fight_view = FIGHT_VIEW_WATCH;
@@ -77,7 +100,7 @@ static int  counter_building = -1;
 
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
-enum { PAUSE_RESUME, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+enum { PAUSE_RESUME, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
 static int pause_selected = 0;
 static int pause_from = 0;   // the screen under the pause menu (a Screen)
 static int quit_requested = 0;
@@ -90,7 +113,7 @@ static StationDest open_dest = DEST_NONE;
 static int open_building = -1;   // the bar whose roster is open
 
 static int board_selected = 0;
-static MissionFaction board_tab = MFACTION_DEVELOPMENT;   /* the leftmost tab */
+static MissionFaction board_tab = MFACTION_DEVELOPMENT;   /* whose office is open */
 static int hangar_selected = 0;
 static int outfitter_selected = 0;
 static int shipyard_selected = 0;
@@ -158,7 +181,7 @@ int station_take_quit_request(void) {
 }
 
 int station_mode_is_paused(void) {
-    return screen == SCREEN_PAUSE || debug_view_open();
+    return screen == SCREEN_PAUSE || debug_view_open() || decorate_mode_is_open();
 }
 
 int station_board_is_open(void) {
@@ -198,16 +221,28 @@ static void close_screens(void) {
 }
 
 void station_mode_reset(void) {
+    // Back at a port, however you got here: any cave is behind you.
+    if (cave_is_inside()) cave_leave();
     // Whether you docked or were towed in, you step off in the hangar.
     station_map_set_current(world.player.station);
     world.player.visited |= 1u << world.player.station;
     place_at_arrival(geo_port_district(world.player.station), DEST_HANGAR);
+    // Better still: beside the ship you came in on.
+    int berth = bay_berth_of_fleet(ship_fleet_active());
+    if (berth >= 0) {
+        int x, y, toward;
+        station_map_berth_front(berth, &x, &y, &toward);
+        if (station_map_walkable(x, y)) {
+            walker_place(&player, x, y, toward < 0 ? FACE_UP : FACE_DOWN);
+            remember_position();
+        }
+    }
     last_tick = SDL_GetTicks();
 
     close_screens();
     launch_requested = 0;
 
-    contracts_build(board_tab);
+    contracts_build(board_tab, 0);
     board_selected = contracts_first_selectable();
 
     hangar_build_loadout();
@@ -218,7 +253,31 @@ void station_mode_reset(void) {
     shipyard_selected = hangar_first_selectable();
 }
 
+/* Into a cave (cave_enter has made it): just inside the arch, looking in. */
+void station_mode_enter_cave(void) {
+    close_screens();
+    launch_requested = 0;
+    station_map_set_current(STATION_MAP_CAVE);
+    int ex, ey;
+    if (!station_map_cave_exit(&ex, &ey)) { ex = 2; ey = 2; }
+    walker_place(&player, ex, ey + 2, FACE_DOWN);   // below both rows of the front
+    remember_position();
+    last_tick = SDL_GetTicks();
+    regen_from = world.time.minutes;
+}
+
 void station_mode_restore(void) {
+    // Saved partway through a cave: back into it, where you stood.
+    if (cave_is_inside()) {
+        PlayerRecord saved = world.player;
+        cave_restore();
+        station_mode_enter_cave();
+        if (saved.foot_valid && station_map_walkable(saved.foot_x, saved.foot_y)) {
+            walker_place(&player, saved.foot_x, saved.foot_y, saved.foot_facing);
+            remember_position();
+        }
+        return;
+    }
     // The reset records the hangar as where you stand, so keep the saved
     // spot aside first.
     PlayerRecord saved = world.player;
@@ -234,15 +293,29 @@ void station_mode_restore(void) {
 
 /* ---- shop screens ---- */
 
+/* The factions' offices, each with its own contracts. The Ore Exchange is
+   Port Development's, and buys ore over the same counter. */
+static int office_faction(StationDest dest) {
+    switch (dest) {
+        case DEST_TRADER:    return MFACTION_DEVELOPMENT;
+        case DEST_AUTHORITY: return MFACTION_PORT_AUTHORITY;
+        case DEST_HELION:    return MFACTION_HIGH_TECH;
+        case DEST_BACKROOM:  return MFACTION_BLACKMARKET;
+        default:             return -1;
+    }
+}
+
 // Rebuilds the open screen's contents, so it is never empty or stale.
 static void refresh_panel(void) {
     switch (open_dest) {
-        case DEST_MISSIONS:  contracts_build(board_tab); break;
         case DEST_OUTFITTER: hangar_build_store();       break;
         case DEST_SHIPYARD:  hangar_build_shipyard();    break;
         case DEST_HANGAR:    hangar_build_loadout();     break;
         case DEST_LOUNGE:    lounge_build(station_map_current(), open_building); break;
-        default: break;
+        default:
+            if (office_faction(open_dest) >= 0)
+                contracts_build(board_tab, open_dest == DEST_TRADER);
+            break;
     }
 }
 
@@ -252,6 +325,7 @@ static void open_shop(StationDest dest, int building) {
     screen = SCREEN_SHOP;
     open_dest = dest;
     open_building = building;
+    if (office_faction(dest) >= 0) board_tab = (MissionFaction)office_faction(dest);
     refresh_panel();
     board_selected = contracts_first_selectable();
     lounge_selected = lounge_first_selectable();
@@ -294,7 +368,75 @@ static void build_counter(void) {
 
 /* A shop that has curios on its shelf, or could buy yours, asks which you
    came for. Anywhere else goes straight to the usual screen. */
+static void build_board(void) {
+    board_row_count = job_posted_in(board_district, board_rows, BOARD_ROWS);
+    if (board_cursor >= board_row_count) board_cursor = board_row_count - 1;
+    if (board_cursor < 0) board_cursor = 0;
+}
+
+static void update_board(const InputState* input) {
+    if (board_row_count == 0) return;
+    if (input->menu_up)   board_cursor = (board_cursor - 1 + board_row_count) % board_row_count;
+    if (input->menu_down) board_cursor = (board_cursor + 1) % board_row_count;
+    if (!input->menu_confirm) return;
+
+    int j = board_rows[board_cursor];
+    if (!job_accept(j)) { show_notice("You have as many jobs as you can handle."); return; }
+    char next[160];
+    job_next_step(j, next, sizeof(next));
+    show_notice("%s", next);
+    save_write();
+    build_board();
+}
+
+static void draw_board(SDL_Renderer* r, TTF_Font* font) {
+    static char lines[BOARD_ROWS][128];
+    const char* rows[BOARD_ROWS];
+    for (int i = 0; i < board_row_count; i++) {
+        job_board_line(board_rows[i], lines[i], sizeof(lines[i]));
+        rows[i] = lines[i];
+    }
+    char title[96];
+    snprintf(title, sizeof(title), "Contracts - %s", geo_district(board_district)->name);
+    const char* intro[2] = { "Notices pinned up by people around here. The pay is on the slip.",
+                             board_row_count > 0 ? "" : "Nothing local today." };
+    char footer[96];
+    int mine[JOB_MAX];
+    snprintf(footer, sizeof(footer), "Jobs taken: %d of %d.  Pick one to take it.",
+             job_active(mine, JOB_MAX), JOB_ACTIVE_MAX);
+    draw_list_screen(r, font, title, intro, 2, rows, board_row_count,
+                     board_row_count ? board_cursor : -1, footer);
+}
+
+static void draw_jobs(SDL_Renderer* r, TTF_Font* font) {
+    static char lines[UI_LIST_MAX][160];
+    const char* rows[UI_LIST_MAX];
+    int mine[JOB_MAX];
+    int n = job_active(mine, JOB_MAX), count = 0;
+    for (int i = 0; i < n && count + 1 < UI_LIST_MAX; i++) {
+        const Job* job = job_get(mine[i]);
+        job_title(mine[i], lines[count], sizeof(lines[count]));
+        size_t len = strlen(lines[count]);
+        snprintf(lines[count] + len, sizeof(lines[count]) - len, "  (%d cr)", job->reward);
+        rows[count] = lines[count]; count++;
+        char next[140];
+        job_next_step(mine[i], next, sizeof(next));
+        snprintf(lines[count], sizeof(lines[count]), "    %s", next);
+        rows[count] = lines[count]; count++;
+    }
+    if (count == 0) { snprintf(lines[0], sizeof(lines[0]), "No jobs. Try a contract board, or ask around."); rows[0] = lines[0]; count = 1; }
+    draw_list_screen(r, font, "JOBS", rows, count, NULL, 0, -1, "Ask \"Got any work?\" or check a district's contract board.");
+}
+
 static void open_counter(StationDest dest, int building) {
+    if (dest == DEST_MISSIONS) {
+        board_district = station_map_district_at(player.x, player.y);
+        if (board_district < 0) board_district = geo_port_district(station_map_current());
+        board_cursor = 0;
+        build_board();
+        screen = SCREEN_BOARD;
+        return;
+    }
     if (dest == DEST_ARMORY) {
         build_armory();
         armory_selected = 0;
@@ -365,15 +507,7 @@ static void open_travel(StationDest via, int district) {
 }
 
 static void update_mission_panel(const InputState* input) {
-    if (input->menu_left || input->menu_right) {
-        int step = input->menu_right ? 1 : -1;
-        board_tab = (MissionFaction)((board_tab + step + MFACTION_COUNT) % MFACTION_COUNT);
-        contracts_build(board_tab);
-        board_selected = contracts_first_selectable();
-        return;
-    }
-
-    contracts_build(board_tab);   // deliveries and purchases reflow immediately
+    contracts_build(board_tab, open_dest == DEST_TRADER);   // deliveries and sales reflow immediately
 
     if (input->menu_up)   board_selected = contracts_next_selectable(board_selected, -1);
     if (input->menu_down) board_selected = contracts_next_selectable(board_selected, +1);
@@ -511,6 +645,7 @@ static void update_pause(const InputState* input) {
     switch (pause_selected) {
         case PAUSE_RESUME: screen = (Screen)pause_from;                  break;
         case PAUSE_CHARACTER: screen = SCREEN_CHARACTER;                 break;
+        case PAUSE_JOBS:   screen = SCREEN_JOBS;                         break;
         case PAUSE_FLIGHT: flight_next_model();                          break;
         case PAUSE_CAMERA: camera_set_pinned(!camera_is_pinned());       break;
         case PAUSE_EXIT:   quit_requested = 1;                           break;
@@ -622,10 +757,85 @@ static void walk_direction(const InputState* input, int* dx, int* dy) {
     else                        *dy = (my > 0) ? 1 : -1;
 }
 
+/* Whoever is across the counter in front of you: straight over it, or the
+   keeper of that counter a step along. -1 if nobody (or they are asleep). */
+static int person_across(int fx, int fy) {
+    if (station_map_kind(fx, fy) != TILE_COUNTER) return -1;
+    int station = station_map_current();
+    int bx = fx + (fx - player.x), by = fy + (fy - player.y);
+    int p = people_at(station, bx, by);
+    if (p < 0) {
+        const Building* bd = station_map_building(station_map_building_at(fx, fy));
+        if (bd && bd->keeper_x >= 0 && abs(bd->keeper_x - bx) + abs(bd->keeper_y - by) <= 2)
+            p = people_at(station, bd->keeper_x, bd->keeper_y);
+    }
+    if (p < 0) return -1;
+    int px, py;
+    people_tile(p, &px, &py);
+    return station_map_kind(px, py) == TILE_BED ? -1 : p;
+}
+
+static void use_dest(StationDest dest, int district, int building) {
+    if (dest == DEST_TRAM || dest == DEST_SHUTTLE) open_travel(dest, district);
+    else                                           open_counter(dest, building);
+}
+
+static void update_across(const InputState* input) {
+    if (input->menu_cancel) { screen = SCREEN_NONE; return; }
+    if (input->menu_up || input->menu_down || input->step_y) across_cursor ^= 1;
+    if (!input->menu_confirm && !input->interact) return;
+    screen = SCREEN_NONE;
+    if (across_cursor == 0) use_dest(across_dest, across_district, across_building);
+    else                    open_talk(across_person);
+}
+
+static void draw_across(SDL_Renderer* r, TTF_Font* font) {
+    char talk[80];
+    const Person* p = people_get(across_person);
+    snprintf(talk, sizeof(talk), "Talk to %s", p ? p->name : "them");
+    const char* rows[2] = { station_dest_name(across_dest), talk };
+    const char* intro[1] = { p ? p->title : "" };
+    draw_list_screen(r, font, p ? p->name : "", intro, 1, rows, 2, across_cursor, "");
+}
+
+// The bay building, for opening the hangar screen from a pad.
+static int bay_building(void) {
+    for (int b = 0; b < station_map_building_count(); b++) {
+        const Building* bd = station_map_building(b);
+        if (bd->kind == BUILDING_SHOP && bd->dest == DEST_HANGAR) return b;
+    }
+    return -1;
+}
+
+// In a cave, facing its arch: the way back to the ship.
+static int facing_cave_exit(int fx, int fy) {
+    int ex, ey;
+    return station_map_cave_exit(&ex, &ey) && (fx == ex || fx == ex + 1) && (fy == ey || fy == ey + 1);
+}
+
 // Uses whatever is in front of the player, if anything.
 static void interact_ahead(void) {
     int fx, fy;
     walker_facing_tile(&player, &fx, &fy);
+
+    if (facing_cave_exit(fx, fy)) {
+        launch_requested = 1;   // back aboard, and off
+        return;
+    }
+
+    // A landing pad: board your own ship; look at anyone else's.
+    int berth = bay_berth_at(fx, fy);
+    if (berth >= 0) {
+        BerthShip ship;
+        bay_berth(berth, &ship);
+        if (ship.kind == BERTH_YOURS) {
+            ship_fleet_set_active(ship.fleet);
+            open_counter(DEST_HANGAR, bay_building());
+        } else if (ship.kind == BERTH_VISITOR) {
+            show_notice("%s. Not yours.", ship.label);
+        }
+        return;
+    }
 
     int person = people_at(station_map_current(), fx, fy);
     if (person >= 0) {
@@ -637,14 +847,23 @@ static void interact_ahead(void) {
         return;
     }
 
-    // Past a counter to the keeper behind it, if there is one.
+    // A counter: its business, or a word with whoever is behind it.
     StationDest dest = station_map_dest(fx, fy);
-    if (dest == DEST_NONE) return;
-
-    if (dest == DEST_TRAM || dest == DEST_SHUTTLE)
-        open_travel(dest, station_map_district_at(fx, fy));
-    else
-        open_counter(dest, station_map_building_at(fx, fy));
+    int across = person_across(fx, fy);
+    if (dest == DEST_NONE) {
+        if (across >= 0) open_talk(across);
+        return;
+    }
+    if (across >= 0) {
+        across_person = across;
+        across_dest = dest;
+        across_building = station_map_building_at(fx, fy);
+        across_district = station_map_district_at(fx, fy);
+        across_cursor = 0;
+        screen = SCREEN_ACROSS;
+        return;
+    }
+    use_dest(dest, station_map_district_at(fx, fy), station_map_building_at(fx, fy));
 }
 
 static void update_walking(const InputState* input, float dt) {
@@ -697,11 +916,19 @@ static void finish_fight(void) {
     remember_position();
 
     switch (result) {
-        case COMBAT_WON:
-            if (won > 0) { credits_add(won); show_notice("The fight is over. +%d cr", won); }
-            else         show_notice("The fight is over.");
+        case COMBAT_WON: {
+            char boss[32];
+            if (cave_boss_down(boss, sizeof(boss))) {
+                if (won > 0) show_notice("%s is down. Bounty's yours at any port. +%d cr", boss, won);
+                else         show_notice("%s is down. Bounty's yours at any port.", boss);
+            } else if (job_take_ready_notice())
+                show_notice("Job done. Go back and tell them.");
+            else if (won > 0) show_notice("The fight is over. +%d cr", won);
+            else              show_notice("The fight is over.");
+            if (won > 0) credits_add(won);
             save_write();
             break;
+        }
         case COMBAT_FLED:
             show_notice("You got away.");
             save_write();
@@ -717,6 +944,7 @@ static void finish_fight(void) {
 static int fight_option_enabled(int option) {
     int targets[COMBATANT_MAX];
     if (option == FIGHT_ATTACK) return combat_targets(targets, COMBATANT_MAX) > 0;
+    if (option == FIGHT_MOVE)   return !combat_player_moved();
     return 1;
 }
 
@@ -739,7 +967,12 @@ static void update_fight(const InputState* input, float dt) {
     if (!combat_player_ready()) { fight_view = FIGHT_VIEW_WATCH; return; }
     if (fight_view == FIGHT_VIEW_WATCH) {
         fight_view = FIGHT_VIEW_MENU;
-        if (!fight_option_enabled(fight_selected)) fight_selected = FIGHT_MOVE;
+        // Land on whatever is still worth doing.
+        if (!fight_option_enabled(fight_selected) || fight_selected == FIGHT_WAIT) {
+            if      (fight_option_enabled(FIGHT_ATTACK)) fight_selected = FIGHT_ATTACK;
+            else if (fight_option_enabled(FIGHT_MOVE))   fight_selected = FIGHT_MOVE;
+            else                                         fight_selected = FIGHT_WAIT;
+        }
     }
     const Fighter* you = combat_fighter(0);
 
@@ -752,12 +985,16 @@ static void update_fight(const InputState* input, float dt) {
             if (!input->menu_confirm && !input->interact) return;
             switch (fight_selected) {
                 case FIGHT_MOVE:
+                    if (!fight_option_enabled(FIGHT_MOVE)) break;
                     fight_view = FIGHT_VIEW_MOVE;
                     fight_cursor_x = you->x;
                     fight_cursor_y = you->y;
                     break;
                 case FIGHT_ATTACK:
-                    if (!fight_option_enabled(FIGHT_ATTACK)) { show_notice("Nothing in reach."); break; }
+                    if (!fight_option_enabled(FIGHT_ATTACK)) {
+                        show_notice(combat_player_attacked() ? "You've already attacked this turn." : "Nothing in reach.");
+                        break;
+                    }
                     fight_view = FIGHT_VIEW_ATTACK;
                     fight_target = 0;
                     break;
@@ -811,22 +1048,31 @@ static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
 
     char weapon[40], status[96];
     snprintf(weapon, sizeof(weapon), "Weapon: %s", weapon_def(gear_weapon())->name);
-    const char* labels[FIGHT_OPTION_COUNT] = { "Move", "Attack", "Wait", weapon };
+    int moved = combat_player_moved(), attacked = combat_player_attacked();
+    const char* labels[FIGHT_OPTION_COUNT] = { "Move", "Attack", moved || attacked ? "End turn" : "Wait", weapon };
     int enabled[FIGHT_OPTION_COUNT];
     for (int i = 0; i < FIGHT_OPTION_COUNT; i++) enabled[i] = fight_option_enabled(i);
 
     switch (fight_view) {
         case FIGHT_VIEW_MENU:
-            fight_draw_menu(r, font, labels, enabled, FIGHT_OPTION_COUNT, fight_selected, "Your move.");
+            fight_draw_menu(r, font, labels, enabled, FIGHT_OPTION_COUNT, fight_selected,
+                            moved    ? "Moved. Attack, or end your turn." :
+                            attacked ? "Attacked. Move, or end your turn." :
+                                       "Your turn: a move and an attack.");
             break;
         case FIGHT_VIEW_MOVE:
             snprintf(status, sizeof(status), "Where to?   %s go   %s back", use_key(), back_key());
             fight_draw_menu(r, font, labels, enabled, 0, -1, status);
             break;
         case FIGHT_VIEW_ATTACK:
-            snprintf(status, sizeof(status), "%s   %s strike   %s back",
-                     weapon_def(gear_weapon())->shape == ATTACK_SWEEP ? "Everything in reach" : "Pick a target",
-                     use_key(), back_key());
+        {
+            int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
+            int walk = target >= 0 ? combat_attack_path(target, px, py, COMBAT_PATH_MAX) : 0;
+            const char* what = weapon_def(gear_weapon())->shape == ATTACK_SWEEP
+                             ? (walk > 0 ? "Close in and sweep" : "Everything in reach")
+                             : (walk > 0 ? "Close in and strike" : "Pick a target");
+            snprintf(status, sizeof(status), "%s   %s strike   %s back", what, use_key(), back_key());
+        }
             fight_draw_menu(r, font, labels, enabled, 0, -1, status);
             break;
         default:
@@ -856,7 +1102,7 @@ static void draw_character(SDL_Renderer* r, TTF_Font* font) {
         snprintf(lines[n++], 80, "%s", row);
     }
     for (int i = 0; i < n; i++) rows[i] = lines[i];
-    draw_list_screen(r, font, "CHARACTER", rows, n, NULL, 0, -1,
+    draw_list_screen(r, font, world.player.name[0] ? world.player.name : "CHARACTER", rows, n, NULL, 0, -1,
                      "Skills grow with use, against things that can still hurt you.");
 }
 
@@ -935,6 +1181,16 @@ void update_station_mode(const InputState* input) {
 
     if (update_fade()) return;
 
+    // F2: decorate mode, which stops everything and takes the mouse.
+    if (decorate_mode_take_toggle()) {
+        if (decorate_mode_is_open()) decorate_mode_close();
+        else if (screen == SCREEN_NONE && !station_map_is_cave()) decorate_mode_open();
+    }
+    if (decorate_mode_is_open()) {
+        decorate_mode_update();
+        return;
+    }
+
     // DEBUG: F3 opens the world view over everything; it takes the input.
     if (input->debug_view) debug_view_toggle();
     if (debug_view_open()) {
@@ -979,6 +1235,19 @@ void update_station_mode(const InputState* input) {
             update_armory(input);
             return;
 
+        case SCREEN_BOARD:
+            if (input->menu_cancel) { close_screens(); return; }
+            update_board(input);
+            return;
+
+        case SCREEN_ACROSS:
+            update_across(input);
+            return;
+
+        case SCREEN_JOBS:
+            if (input->menu_cancel || input->menu_confirm) screen = SCREEN_PAUSE;
+            return;
+
         case SCREEN_PAUSE:
             update_pause(input);
             return;
@@ -1005,17 +1274,14 @@ void update_station_mode(const InputState* input) {
     refresh_panel();
 
     switch (open_dest) {
-        case DEST_MISSIONS:  update_mission_panel(input);   break;
         case DEST_OUTFITTER: update_outfitter_panel(input); break;
         case DEST_SHIPYARD:  update_shipyard_panel(input);  break;
         case DEST_HANGAR:    update_hangar_panel(input);    break;
         case DEST_LOUNGE:    update_lounge_panel(input);    break;
 
-        case DEST_TRADER:
-            if (input->menu_confirm) cargo_sell_all();
+        default:
+            if (office_faction(open_dest) >= 0) update_mission_panel(input);
             break;
-
-        default: break;
     }
 
     // Step back from the counter. Checked last so a screen gets first refusal
@@ -1036,6 +1302,21 @@ static int describe_ahead(char* out, size_t size) {
     int fx, fy;
     walker_facing_tile(&player, &fx, &fy);
 
+    int berth = bay_berth_at(fx, fy);
+    if (berth >= 0) {
+        BerthShip ship;
+        bay_berth(berth, &ship);
+        if (ship.kind == BERTH_EMPTY) return 0;
+        if (ship.kind == BERTH_YOURS) snprintf(out, size, "%s  Board your %s", use_key(), ship.label + 5);
+        else                          snprintf(out, size, "%s", ship.label);
+        return 1;
+    }
+
+    if (facing_cave_exit(fx, fy)) {
+        snprintf(out, size, "%s  Back to your ship", use_key());
+        return 1;
+    }
+
     int person = people_at(station_map_current(), fx, fy);
     if (person >= 0) {
         const Person* p = people_get(person);
@@ -1047,8 +1328,17 @@ static int describe_ahead(char* out, size_t size) {
     }
 
     StationDest dest = station_map_dest(fx, fy);
+    int across = person_across(fx, fy);
+    if (dest != DEST_NONE && across >= 0) {
+        snprintf(out, size, "%s  %s / talk to %s", use_key(), station_dest_name(dest), people_get(across)->name);
+        return 1;
+    }
     if (dest != DEST_NONE) {
         snprintf(out, size, "%s  %s", use_key(), station_dest_name(dest));
+        return 1;
+    }
+    if (across >= 0) {
+        snprintf(out, size, "%s  Talk to %s, %s", use_key(), people_get(across)->name, people_get(across)->title);
         return 1;
     }
     return 0;
@@ -1056,6 +1346,10 @@ static int describe_ahead(char* out, size_t size) {
 
 // "Kestrel Port · The Hub · Ore Trader"
 static void describe_location(char* out, size_t size) {
+    if (station_map_is_cave()) {
+        snprintf(out, size, station_map_cave_cursed() ? "An alien asteroid" : "A hollow asteroid");
+        return;
+    }
     const char* station = geo_station(station_map_current())->name;
     const char* area = station_map_area_name(player.x, player.y);
 
@@ -1143,9 +1437,6 @@ static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
     draw_station_hold(r, font, STATION_COLUMN_X, after_contracts + 24, STATION_COLUMN_W);
 
     switch (open_dest) {
-        case DEST_MISSIONS:
-            draw_mission_board(r, font, board_tab, board_selected);
-            break;
         case DEST_OUTFITTER:
             draw_hangar_screen(r, font, "SHIP OUTFITTER", outfitter_selected);
             if (install_prompt_item >= 0)
@@ -1155,16 +1446,24 @@ static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
         case DEST_SHIPYARD:
             draw_hangar_screen(r, font, "SHIPYARD", shipyard_selected);
             break;
-        case DEST_TRADER:
-            draw_trader_screen(r, font);
-            break;
         case DEST_HANGAR:
             draw_fleet_screen(r, font, hangar_selected);
             break;
         case DEST_LOUNGE:
             draw_lounge_screen(r, font, lounge_selected);
             break;
-        default: break;
+        default:
+            if (office_faction(open_dest) >= 0) {
+                char title[64];
+                if (open_dest == DEST_TRADER)
+                    snprintf(title, sizeof(title), "ORE EXCHANGE - %s", mission_faction_name(board_tab));
+                else {
+                    snprintf(title, sizeof(title), "%s", station_dest_name(open_dest));
+                    for (char* c = title; *c; c++) *c = (char)toupper((unsigned char)*c);
+                }
+                draw_mission_board(r, font, title, mission_faction_blurb(board_tab), board_selected);
+            }
+            break;
     }
 }
 
@@ -1173,6 +1472,10 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
     SDL_RenderClear(renderer);
 
     station_draw_world(renderer, font, &player);
+    if (decorate_mode_is_open()) {
+        decorate_mode_draw(renderer, font);
+        return;
+    }
 
     char location[160];
     describe_location(location, sizeof(location));
@@ -1186,7 +1489,7 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         char flight[40], camera[40];
         snprintf(flight, sizeof(flight), "Controls: %s", flight_model_name());
         snprintf(camera, sizeof(camera), "Camera: %s", camera_is_pinned() ? "Pinned" : "Fixed");
-        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Character", flight, camera, "Exit Game" };
+        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Jobs", "Character", flight, camera, "Exit Game" };
         draw_pause_menu(renderer, font, options, PAUSE_OPTION_COUNT, pause_selected);
     } else if (screen == SCREEN_NONE) {
         station_draw_top_bar(renderer, font, location);
@@ -1204,6 +1507,9 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_COUNTER: draw_counter(renderer, font); break;
             case SCREEN_CHARACTER: draw_character(renderer, font); break;
             case SCREEN_ARMORY: draw_armory(renderer, font); break;
+            case SCREEN_BOARD:  draw_board(renderer, font);  break;
+            case SCREEN_ACROSS: draw_across(renderer, font); break;
+            case SCREEN_JOBS:   draw_jobs(renderer, font);   break;
             default: break;
         }
         char back[24];

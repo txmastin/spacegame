@@ -30,6 +30,9 @@ void people_generate(void);
 int     people_count(void);
 Person* people_get(int index);
 
+// A name in the station style, for suggesting one to the player.
+void people_random_name(char* out, int size);
+
 // Where they are right now, which depends on the time of day.
 void people_tile(int index, int* x, int* y);
 

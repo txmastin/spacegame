@@ -14,7 +14,7 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
     { "The Hub", 0, DSIZE_LARGE, FACTION_PORT_AUTHORITY,
       "ship work", "psionic teaching", "Crowded docks and petty theft",
       SHOP(DEST_MISSIONS) | SHOP(DEST_SHIPYARD) | SHOP(DEST_OUTFITTER) |
-      SHOP(DEST_TRADER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) },
+      SHOP(DEST_TRADER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) | SHOP(DEST_AUTHORITY) },
 
     { "Foundry Row", 0, DSIZE_MEDIUM, FACTION_PORT_DEVELOPMENT,
       "refining", "a hangar", "A strike brewing at the smelters",
@@ -22,12 +22,12 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
 
     { "Far Reach", 0, DSIZE_OUTPOST, FACTION_BLACK_MARKET,
       "no questions asked", "almost everything", "A sealed deck nobody talks about",
-      SHOP(DEST_LOUNGE) },
+      SHOP(DEST_LOUNGE) | SHOP(DEST_BACKROOM) },
 
     { "Exchange", 1, DSIZE_MEDIUM, FACTION_HELION,
       "trade goods", "a shipyard", "Helion buying out the old shops",
       SHOP(DEST_MISSIONS) | SHOP(DEST_OUTFITTER) | SHOP(DEST_TRADER) |
-      SHOP(DEST_LOUNGE) },
+      SHOP(DEST_LOUNGE) | SHOP(DEST_HELION) },
 
     { "Old Spire", 1, DSIZE_MEDIUM, FACTION_PSIONIC_ORDER,
       "psionic teaching", "an ore trader", "Visions troubling the novices",
@@ -35,12 +35,13 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
 
     { "Lantern Deck", 1, DSIZE_MEDIUM, FACTION_MERCENARY_GUILD,
       "weapons and armor", "a shuttle", "A gang war spilling into the passages",
-      SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) },
+      SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) |
+      SHOP(DEST_AUTHORITY) },
 
     { "Gate Ward", 2, DSIZE_MEDIUM, FACTION_GOVERNOR,
       "law and records", "cheap goods", "The Governor's failing health",
       SHOP(DEST_MISSIONS) | SHOP(DEST_SHIPYARD) | SHOP(DEST_TRADER) |
-      SHOP(DEST_LOUNGE) },
+      SHOP(DEST_LOUNGE) | SHOP(DEST_AUTHORITY) | SHOP(DEST_HELION) },
 
     { "Drift End", 2, DSIZE_OUTPOST, FACTION_PIRATES,
       "salvage", "the law", "Pirates using it as a fence",
@@ -109,8 +110,9 @@ int geo_district_has(int district, StationDest dest) {
 
 const char* station_dest_name(StationDest dest) {
     static const char* const NAMES[DEST_COUNT] = {
-        "Mission Board", "Shipyard", "Ship Outfitter", "Ore Trader",
-        "Bar", "Hangar", "Tram Stop", "Shuttle Terminal", "Armory"
+        "Contract Board", "Shipyard", "Ship Outfitter", "Ore Exchange",
+        "Bar", "Hangar", "Tram Stop", "Shuttle Terminal", "Armory",
+        "Port Authority", "Helion Technologies", "Back Room"
     };
     if (dest < 0 || dest >= DEST_COUNT) return "";
     return NAMES[dest];

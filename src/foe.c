@@ -7,7 +7,7 @@
 
 static const FoeDef DEFS[FOE_KIND_COUNT] = {
     //  name              hp  weapon               skl prot  turn  mv tier sight  cr      color          small
-    { "Vent rat",          8, WEAPON_CLAWS,         10, 0,  2.0f, 4, 1, 4,    0,   0,  120, 100,  90,  1 },
+    { "Vent rat",          8, WEAPON_CLAWS,         10, 0,  2.0f, 4, 1, 4,    2,   6,  120, 100,  90,  1 },
     { "Thug",             22, WEAPON_KNIFE,         30, 1,  2.4f, 3, 2, 6,   10,  40,  120,  60,  60,  0 },
     { "Pirate",           28, WEAPON_LASER_PISTOL,  40, 1,  2.3f, 3, 3, 7,   30,  90,  110, 120,  60,  0 },
     { "Pirate captain",   40, WEAPON_PLASMA_RIFLE,  55, 2,  2.2f, 3, 4, 7,  150, 300,  160,  50,  40,  0 },
@@ -105,6 +105,27 @@ int foe_at(int station, int x, int y) {
         if (f->alive && f->station == station && f->x == x && f->y == y) return i;
     }
     return -1;
+}
+
+int foe_add(FoeKind kind, int station, int x, int y, int group) {
+    if (world.foe_count >= FOE_MAX) return 0;
+    Foe* f = &world.foes[world.foe_count++];
+    memset(f, 0, sizeof(*f));
+    f->kind = (unsigned char)kind;
+    f->alive = 1;
+    f->station = (signed char)station;
+    f->group = (signed char)group;
+    f->x = f->home_x = (short)x;
+    f->y = f->home_y = (short)y;
+    f->facing = FACE_DOWN;
+    return 1;
+}
+
+void foes_remove_station(int station) {
+    int n = 0;
+    for (int i = 0; i < world.foe_count; i++)
+        if (world.foes[i].station != station) world.foes[n++] = world.foes[i];
+    world.foe_count = n;
 }
 
 void foes_daily(int today) {

@@ -14,7 +14,7 @@
    are ways of getting around. */
 typedef enum {
     DEST_NONE = -1,
-    DEST_MISSIONS,
+    DEST_MISSIONS,   // the public contract board: local odd jobs
     DEST_SHIPYARD,
     DEST_OUTFITTER,
     DEST_TRADER,
@@ -23,6 +23,9 @@ typedef enum {
     DEST_TRAM,
     DEST_SHUTTLE,
     DEST_ARMORY,     // weapons and armor for on foot
+    DEST_AUTHORITY,  // the Port Authority's office: bounties and kill work
+    DEST_HELION,     // Helion Technologies' office: precious metals
+    DEST_BACKROOM,   // the black market's door; not open to you yet
     DEST_COUNT
 } StationDest;
 

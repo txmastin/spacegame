@@ -2,6 +2,7 @@
 #define SPAWN_H
 
 #include "entity.h"
+#include "mission.h"
 
 // The field is kept populated across a disc around the ship, not just the view.
 // Density is chosen so the number visible on screen matches how the old fixed
@@ -26,6 +27,9 @@ void spawn_enemy(Enemy* enemy);
 
 // A patrol dispatched from the spaceport, closing on the player from that side.
 void spawn_police(Enemy* enemy, float px, float py);
+
+// A named pirate from a bounty contract, at its lair.
+void spawn_bounty(Enemy* enemy, const Mission* m);
 void spawn_enemies(Enemy enemies[], int count);
 void spawn_stars(Star stars[], int count);
 void spawn_streak_stars(StreakStar stars[], int count);

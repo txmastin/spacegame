@@ -160,21 +160,38 @@ void spawn_enemy(Enemy* e) {
     e->last_shot_time = SDL_GetTicks();
     e->alive = 1;
     e->jitter_angle = (float)(rand() % 628) / 100.0f;
-    if (((float)(rand() % 100) / 100.0f) < 0.8) {
-        e->type = ENEMY_SPIRAL;
-    }
-    else
-        e->type = ENEMY_BASIC;
+    // Everyone arrives under control; a quarter fly the heavier hulls.
+    e->type = ENEMY_BASIC;
+    e->spin = 0.0f;
+    e->bounty_id = 0;
+    int heavy = rand() % 4 == 0;
 
-    e->max_health = (e->type == ENEMY_SPIRAL) ? ENEMY_SPIRAL_HEALTH : ENEMY_BASIC_HEALTH;
+    e->max_health = heavy ? ENEMY_HEAVY_HEALTH : ENEMY_BASIC_HEALTH;
     e->health = e->max_health;
     e->faction = FACTION_PIRATE;
     e->color = (SDL_Color){ 255, 60, 60, 255 };
 
     // Raiders fly whatever they have. The bigger designs go to the hulls that
     // soak more, so what is coming at you is legible before it opens fire.
-    e->art = (e->type == ENEMY_SPIRAL) ? fleet_pick_heavy(FLEET_NAIRAN)
-                                       : fleet_pick_light(FLEET_NAIRAN);
+    e->art = heavy ? fleet_pick_heavy(FLEET_NAIRAN) : fleet_pick_light(FLEET_NAIRAN);
+}
+
+void spawn_bounty(Enemy* e, const Mission* m) {
+    memset(e, 0, sizeof(*e));
+    e->x = m->x;
+    e->y = m->y;
+    e->angle = (float)(rand() % 628) / 100.0f;
+    e->speed = 0.9f + (float)(rand() % 50) / 100.0f;   // quicker than the crews
+    e->last_shot_time = SDL_GetTicks();
+    e->alive = 1;
+    e->jitter_angle = (float)(rand() % 628) / 100.0f;
+    e->type = ENEMY_BASIC;
+    e->max_health = BOUNTY_HEALTH_BASE + m->threat * BOUNTY_HEALTH_PER_THREAT;
+    e->health = e->max_health;
+    e->faction = FACTION_PIRATE;
+    e->color = (SDL_Color){ 255, 60, 60, 255 };
+    e->art = fleet_pick_heavy(FLEET_NAIRAN);
+    e->bounty_id = m->id;
 }
 
 void spawn_police(Enemy* e, float px, float py) {
@@ -200,8 +217,8 @@ void spawn_police(Enemy* e, float px, float py) {
     e->last_shot_time = SDL_GetTicks();
     e->alive = 1;
     e->jitter_angle = (float)(rand() % 628) / 100.0f;
-    e->type = ENEMY_BASIC;          // the hunting AI, not the spiral one
-    e->max_health = ENEMY_SPIRAL_HEALTH;
+    e->type = ENEMY_BASIC;
+    e->max_health = ENEMY_HEAVY_HEALTH;
     e->health = e->max_health;
     e->faction = FACTION_POLICE;
     e->color = (SDL_Color){ 120, 190, 255, 255 };
@@ -222,6 +239,7 @@ void spawn_enemies(Enemy enemies[], int count) {
         enemies[i].jitter_angle = (float)(rand() % 628) / 100.0f;
         enemies[i].max_health = ENEMY_BASIC_HEALTH;
         enemies[i].health = enemies[i].max_health;
+        enemies[i].bounty_id = 0;
     }
 }
 

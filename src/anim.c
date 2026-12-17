@@ -141,15 +141,30 @@ static int enemy_fleet(const Enemy* enemy) {
 void update_enemy(Enemy* enemy, const PlayerShip* player, Projectile projectiles[], int max_projectiles) {
     if (!enemy->alive) return;
 
-    if (enemy->type == ENEMY_SPIRAL) {
+    // Shot down far enough, it loses control for good.
+    if (enemy->type == ENEMY_BASIC &&
+        enemy->health <= (int)(enemy->max_health * ENEMY_CRIPPLE_FRACTION)) {
+        enemy->type = ENEMY_CRIPPLED;
+        float rate = CRIPPLED_SPIN_MIN + (CRIPPLED_SPIN_MAX - CRIPPLED_SPIN_MIN) * (rand() % 100) / 100.0f;
+        enemy->spin = (rand() % 2) ? rate : -rate;
+        enemy->last_shot_time = SDL_GetTicks();
+    }
+
+    if (enemy->type == ENEMY_CRIPPLED) {
+        // Tumbling on what momentum it had, the odd thruster kicking it off line.
+        enemy->vx = enemy->vx * CRIPPLED_DRAG + ((rand() % 21) - 10) * CRIPPLED_KICK;
+        enemy->vy = enemy->vy * CRIPPLED_DRAG + ((rand() % 21) - 10) * CRIPPLED_KICK;
         enemy->x += enemy->vx;
         enemy->y += enemy->vy;
+        enemy->angle += enemy->spin;
 
+        // The trigger is jammed on and off: rounds go wherever the nose is.
         Uint32 now = SDL_GetTicks();
-        if (now - enemy->last_shot_time >= 150) {
-            float angle = enemy->angle;
-            spawn_projectile(projectiles, enemy->x, enemy->y, angle, 1, enemy_fleet(enemy));
-            enemy->angle += 0.4f;  // spiral speed
+        Uint32 gap = CRIPPLED_SHOT_MIN_MS + (Uint32)(rand() % (CRIPPLED_SHOT_MAX_MS - CRIPPLED_SHOT_MIN_MS));
+        if (now - enemy->last_shot_time >= gap) {
+            float wobble = ((rand() % 61) - 30) * 0.01f;
+            spawn_projectile(projectiles, enemy->x, enemy->y, enemy->angle + wobble,
+                             enemy->vx, enemy->vy, 1, enemy_fleet(enemy));
             enemy->last_shot_time = now;
         }
         return;
@@ -272,8 +287,8 @@ void update_enemy(Enemy* enemy, const PlayerShip* player, Projectile projectiles
     // ship is currently sliding.
     Uint32 now = SDL_GetTicks();
     if (dist < activation_radius && (now - enemy->last_shot_time) >= 900) {
-        spawn_projectile(projectiles, enemy->x, enemy->y, enemy->angle, 1,
-                         enemy_fleet(enemy));
+        spawn_projectile(projectiles, enemy->x, enemy->y, enemy->angle,
+                         enemy->vx, enemy->vy, 1, enemy_fleet(enemy));
         enemy->last_shot_time = now;
     }
 }

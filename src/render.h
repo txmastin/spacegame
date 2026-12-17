@@ -8,6 +8,7 @@
 #include "npc.h"
 
 void draw_station(SDL_Renderer* renderer, const PlayerShip* player);
+void draw_cave_site(SDL_Renderer* renderer, const PlayerShip* player);   // a hollow asteroid, if one is out there
 void draw_npc_miners(SDL_Renderer* renderer, const NpcMiner miners[], int count,
                      const Asteroid asteroids[], int acount);
 void draw_stars(SDL_Renderer* renderer, const Star stars[], int count);

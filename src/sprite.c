@@ -9,7 +9,7 @@
    a leak of megabytes a second -- so running out is now refused outright and
    said so, loudly, once. */
 #ifndef SPRITE_CACHE_MAX          /* overridable so a test can starve it */
-#define SPRITE_CACHE_MAX  256
+#define SPRITE_CACHE_MAX  4096
 #endif
 #define SPRITE_PATH_MAX   256
 

@@ -19,6 +19,7 @@
 #include "artifact.h"
 #include "npc.h"
 #include "bounty.h"
+#include "cave.h"
 
 static Asteroid asteroids[ASTEROID_COUNT];
 static Enemy enemies[ENEMY_COUNT];
@@ -62,6 +63,9 @@ void start_space_mode() {
     pause_selected = 0;
 }
 
+// Sensors picking up a hollow asteroid: said for a moment when one turns up.
+static Uint32 cave_found_until = 0;
+
 static int    recovered = -1;
 static Uint32 recovered_until = 0;
 
@@ -91,9 +95,14 @@ void init_space_mode(PlayerShip* player) {
     // hull being flown rather than being the same 25x15 for everyone.
     int hit = ship_hit_size();
 
-    // Out of whichever port you are docked at.
+    // Out of whichever port you are docked at, or off the rock you were in.
     float port_x = station_x(world.player.station);
     float port_y = station_y(world.player.station);
+    if (cave_is_inside()) {
+        port_x = world.cave.x;
+        port_y = world.cave.y - STATION_LAUNCH_OFFSET + CAVE_RADIUS + 120.0f;
+        cave_leave();
+    }
 
     *player = (PlayerShip){
         .width = hit, .height = hit,
@@ -181,6 +190,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         draw_stars(renderer, stars, STAR_COUNT);
         draw_streak_stars(renderer, streak_stars, STREAK_STAR_COUNT);
         draw_station(renderer, player);
+        draw_cave_site(renderer, player);
         draw_player_ship(renderer, player);
         draw_asteroids(renderer, asteroids, ASTEROID_COUNT);
         draw_npc_miners(renderer, npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT);
@@ -209,7 +219,15 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     if (dock >= 0 && input->interact) {
         world.player.station = dock;
         action = SPACE_ACTION_REDOCK;
+    } else if (input->interact &&
+               cave_landing_here(player->x + player->width / 2.0f, player->y + player->height / 2.0f)) {
+        action = SPACE_ACTION_LAND;
     }
+
+    // Now and then the field turns up a hollow rock somewhere ahead.
+    if (cave_space_update(player->x + player->width / 2.0f, player->y + player->height / 2.0f,
+                          player->vx, player->vy, SDL_GetTicks()))
+        cave_found_until = SDL_GetTicks() + 4500;
 
     // Threat is where you are, not how long you have played: the range to
     // the nearest port, living or not.
@@ -259,7 +277,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
                     float muzzle_x = cx + cosf(player->angle) * muzzle_offset;
                     float muzzle_y = cy + sinf(player->angle) * muzzle_offset;
                     spawn_projectile(projectiles, muzzle_x, muzzle_y, player->angle,
-                                     0, FLEET_KLAED);
+                                     player->vx, player->vy, 0, FLEET_KLAED);
                     last_shot = now;
                 }
                 break;
@@ -290,6 +308,41 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         }
     }
     
+
+    // Named pirates: out at their lair until you come looking. Once flying,
+    // the contract keeps track of where they are, which is where the marker
+    // points and where they turn up again if they are lost.
+    for (int k = 0; k < mission_active_count(); k++) {
+        Mission* m = mission_active_get(k);
+        if (!m || m->type != MISSION_BOUNTY || m->complete) continue;
+
+        int found = -1;
+        for (int i = 0; i < ENEMY_COUNT; i++)
+            if (enemies[i].alive && enemies[i].bounty_id == m->id) { found = i; break; }
+        if (found >= 0) {
+            m->x = enemies[found].x;
+            m->y = enemies[found].y;
+            continue;
+        }
+
+        if (m->holed_up) continue;   // not flying: dug in, on foot (cave.h)
+
+        float dx = m->x - (player->x + player->width / 2.0f);
+        float dy = m->y - (player->y + player->height / 2.0f);
+        if (dx * dx + dy * dy > BOUNTY_SPAWN_RANGE * BOUNTY_SPAWN_RANGE) continue;
+
+        // A free slot, or else the rank-and-file pirate furthest away makes room.
+        int slot = -1;
+        float worst = -1.0f;
+        for (int i = 0; i < ENEMY_COUNT; i++) {
+            if (!enemies[i].alive) { slot = i; break; }
+            if (enemies[i].bounty_id || enemies[i].faction != FACTION_PIRATE) continue;
+            float ex = enemies[i].x - player->x, ey = enemies[i].y - player->y;
+            float d = ex * ex + ey * ey;
+            if (d > worst) { worst = d; slot = i; }
+        }
+        if (slot >= 0) spawn_bounty(&enemies[slot], m);
+    }
 
     // The law answers your bounty, setting out from the port.
     Uint32 police_interval = bounty_police_interval_ms();
@@ -373,6 +426,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     draw_stars(renderer, stars, STAR_COUNT);
     draw_streak_stars(renderer, streak_stars, STREAK_STAR_COUNT);
     draw_station(renderer, player);
+    draw_cave_site(renderer, player);
     draw_player_ship(renderer, player);
     draw_asteroids(renderer, asteroids, ASTEROID_COUNT);
     draw_npc_miners(renderer, npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT);
@@ -388,6 +442,15 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     int mission_bottom = draw_mission_panel(renderer, font, 10, ui_bottom + 10);
     draw_cargo_panel(renderer, font, 10, mission_bottom + 10);
     draw_station_marker(renderer, font, player);
+
+    if (!SDL_TICKS_PASSED(SDL_GetTicks(), cave_found_until)) {
+        const char* line = world.cave.cursed ? "SENSORS: HOLLOW ASTEROID - ALIEN ORGANISM, UNKNOWN BIOLOGY"
+                                             : "SENSORS: HOLLOW ASTEROID, SIGNS OF LIFE";
+        int tw = 0, th = 0;
+        TTF_SizeText(font, line, &tw, &th);
+        draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, VIEW_HEIGHT / 4 - 40,
+                  world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 120, 230, 255, 255 }, 0);
+    }
 
     if (recovered >= 0 && !SDL_TICKS_PASSED(SDL_GetTicks(), recovered_until)) {
         char line[96];

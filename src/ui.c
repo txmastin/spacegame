@@ -1,4 +1,7 @@
+#include "cave.h"
+#include "world.h"
 #include "ui.h"
+#include "clock.h"
 #include "space_mode.h"
 #include "mission.h"
 #include "credits.h"
@@ -22,7 +25,6 @@
 // name, units, value -- used for both the HOLD header and its ore rows so the
 // columns always agree.
 #define CARGO_ROW_FORMAT "%-8s %4du %6d cr"
-#define TRADER_ROW_FORMAT "  %-10s %4du  @ %3d  = %7d cr"
 
 // Row pitch and framing shared by every station panel, so they all sit on the
 // same grid however different their contents are.
@@ -106,11 +108,14 @@ int draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player
     sprintf(lines[3], "THREAT  %d   %dm", difficulty_level(),
             (int)difficulty_player_distance());
     sprintf(lines[4], "CREDITS %d", credits_get());
+    char when[32];
+    clock_format(when, sizeof(when));   // the same clock as on the stations
+    snprintf(lines[5], sizeof(lines[5]), "%s", when);
 
-    int line_count = 5;
+    int line_count = 6;
     if (bounty_get() > 0) {
-        sprintf(lines[5], "WANTED  %d", bounty_get());
-        line_count = 6;
+        sprintf(lines[6], "WANTED  %d", bounty_get());
+        line_count = 7;
     }
     int line_height = TTF_FontHeight(font);
 
@@ -132,6 +137,7 @@ int draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player
         SDL_Color color = COLOR_WHITE;
         if (bounty_get() > 0 && i == line_count - 1) color = COLOR_UNAFFORDABLE;
         else if (i == 4) color = COLOR_CREDITS;
+        else if (i == 5) color = COLOR_DIM;
         draw_text(renderer, font, lines[i], bg_rect.x + UI_PADDING, y, color, 0);
         y += line_height + UI_SPACING;
     }
@@ -292,85 +298,12 @@ void draw_cargo_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y) {
     }
 }
 
-void draw_trader_screen(SDL_Renderer* renderer, TTF_Font* font) {
-    
-    char header[96];
-    snprintf(header, sizeof(header), "ORE TRADER");
-
-    char lines[ORE_COUNT][80];
-    OreType shown[ORE_COUNT];
-    int count = 0;
-    for (int i = 0; i < ORE_COUNT; i++) {
-        int units = cargo_get((OreType)i);
-        if (units <= 0) continue;
-
-        snprintf(lines[count], sizeof(lines[count]), TRADER_ROW_FORMAT,
-                 ore_name((OreType)i), units, ore_value((OreType)i),
-                 units * ore_value((OreType)i));
-        shown[count] = (OreType)i;
-        count++;
-    }
-
-    char total[80];
-    // Same field widths with the middle columns blanked, so TOTAL lines up
-    // under the per-ore values rather than floating.
-    snprintf(total, sizeof(total), "  %-10s %4s     %3s    %7d cr",
-             "TOTAL", "", "", cargo_value());
-
-
-    const char* empty_text = "  hold empty";
-
-    int max_width = text_width(font, header);
-    int tw = text_width(font, count ? total : empty_text);
-    if (tw > max_width) max_width = tw;
-    for (int i = 0; i < count; i++) {
-        int w = text_width(font, lines[i]);
-        if (w > max_width) max_width = w;
-    }
-
-    int body_lines = (count == 0) ? 1 : count + 1;   // manifest plus the total
-    SDL_Rect bg_rect = station_frame(renderer, font, STATION_PANEL_X, STATION_PANEL_Y,
-                                     max_width, body_lines + 2, STATION_PANEL_MIN_W);
-    int pitch = station_pitch(font);
-    int text_x = bg_rect.x + STATION_PAD;
-    int text_y = bg_rect.y + STATION_PAD;
-
-    draw_text(renderer, font, header, text_x, text_y, COLOR_ACCENT, 0);
-    text_y += pitch;
-
-    if (count == 0) {
-        draw_text(renderer, font, empty_text, text_x, text_y, COLOR_DIM, 0);
-        text_y += pitch;
-    } else {
-        for (int i = 0; i < count; i++) {
-            draw_text(renderer, font, lines[i], text_x, text_y, ore_color(shown[i]), 0);
-            text_y += pitch;
-        }
-        draw_text(renderer, font, total, text_x, text_y, COLOR_CREDITS, 0);
-        text_y += pitch;
-    }
-
-}
-
 void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
-                        MissionFaction tab, int selected) {
+                        const char* title, const char* blurb, int selected) {
     int count = contracts_row_count();
-    
+
     char header[96];
-    snprintf(header, sizeof(header), "MISSION BOARD");
-
-    // The tab strip: every faction is always listed, so you can see who else
-    // trades here even when they will not talk to you.
-    char tabs[192] = "  ";
-    for (int f = 0; f < (int)MFACTION_COUNT; f++) {
-        char entry[64];
-        snprintf(entry, sizeof(entry), "%s%s%s   ",
-                 (f == (int)tab) ? "[" : " ",
-                 mission_faction_name((MissionFaction)f),
-                 (f == (int)tab) ? "]" : " ");
-        strncat(tabs, entry, sizeof(tabs) - strlen(tabs) - 1);
-    }
-
+    snprintf(header, sizeof(header), "%s", title);
 
     char lines[CONTRACT_MAX_ROWS][192];
     for (int i = 0; i < count; i++) {
@@ -379,12 +312,12 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
         if (row->kind == CONTRACT_ROW_HEADER)
             snprintf(lines[i], sizeof(lines[i]), "  %s", row->label);
         else
-            snprintf(lines[i], sizeof(lines[i]), "%s %-22s %-14s %s",
+            snprintf(lines[i], sizeof(lines[i]), "%s %-40s %-14s %s",
                      (i == selected) ? ">" : " ", row->label, row->value, row->status);
     }
 
     int max_width = text_width(font, header);
-    int tw = text_width(font, tabs);
+    int tw = text_width(font, blurb);
     if (tw > max_width) max_width = tw;
     for (int i = 0; i < count; i++) {
         int w = text_width(font, lines[i]);
@@ -399,7 +332,7 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
 
     draw_text(renderer, font, header, text_x, text_y, COLOR_ACCENT, 0);
     text_y += pitch;
-    draw_text(renderer, font, tabs, text_x, text_y, COLOR_WHITE, 0);
+    draw_text(renderer, font, blurb, text_x, text_y, COLOR_DIM, 0);
     text_y += pitch + STATION_ROW_GAP;
 
     for (int i = 0; i < count; i++) {
@@ -409,6 +342,7 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
         if (row->kind == CONTRACT_ROW_HEADER)   color = COLOR_ACCENT;
         else if (row->kind == CONTRACT_ROW_BOUNTY)
             color = row->affordable ? COLOR_CREDITS : COLOR_UNAFFORDABLE;
+        else if (row->kind == CONTRACT_ROW_SELL)  color = COLOR_CREDITS;
         else if (row->tinted)                   color = ore_color(row->ore);
         if (!row->selectable && row->kind != CONTRACT_ROW_HEADER) {
             // Dim anything that cannot be acted on right now.
@@ -684,52 +618,38 @@ void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
 
 }
 
-void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player) {
-    // Points at the nearest port still standing.
-    int port = station_nearest(player->x + player->width / 2.0f,
-                               player->y + player->height / 2.0f);
-
-    if (port < 0) {
-        // There is no way back and no way on. That was the point.
-        SDL_Color red = { 220, 90, 90, 255 };
-        const char* line1 = "EVERY PORT IS GONE";
-        const char* line2 = "nowhere left to dock, refit, or sell";
-
-        int w1 = text_width(font, line1);
-        int w2 = text_width(font, line2);
-        draw_text(renderer, font, line1, (VIEW_WIDTH - w1) / 2, 120, red, 0);
-        draw_text(renderer, font, line2, (VIEW_WIDTH - w2) / 2, 152, COLOR_DIM, 0);
-        return;
+/* The station names are set smaller than the rest of the HUD: they are
+   labels on the map, not things to read closely. Opened on first use. */
+static TTF_Font* marker_font(TTF_Font* fallback) {
+    static TTF_Font* small = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        small = TTF_OpenFont("assets/fonts/VCR_OSD_MONO_1.001.ttf", 16);
     }
+    return small ? small : fallback;
+}
 
-    // Through the camera, so the mark follows the port when the view is pinned.
+/* A place on the map: its name over it when it is in view (`lift` pixels
+   above its centre), or an arrow at the edge of the view pointing to it, with
+   its name and range. */
+static void draw_map_marker(SDL_Renderer* renderer, TTF_Font* small, const PlayerShip* player,
+                            float wx, float wy, const char* name, SDL_Color color, int lift,
+                            float ship_x, float ship_y) {
+    // Through the camera, so the mark follows the place when the view is pinned.
     float sx, sy;
-    camera_world_to_screen(player->angle, station_x(port), station_y(port), &sx, &sy);
-    float distance = station_distance(player);
+    camera_world_to_screen(player->angle, wx, wy, &sx, &sy);
+    float dx = wx - ship_x, dy = wy - ship_y;
+    int distance = (int)sqrtf(dx * dx + dy * dy);
+    const SDL_Color gold = color;
 
-    if (station_in_dock_range(player)) {
-        char prompt[96];
-        snprintf(prompt, sizeof(prompt), "%s  DOCK AT %s",
-                 input_controller_connected() ? "A" : "E", station_name(port));
-
-        int w = text_width(font, prompt);
-        draw_text(renderer, font, prompt,
-                  (VIEW_WIDTH - w) / 2, VIEW_HEIGHT / 2 + 70, COLOR_ACCENT, 0);
-        return;
-    }
-
-    // On screen already: label it rather than drawing an arrow over it.
     const int edge = 60;
     if (sx > edge && sx < VIEW_WIDTH - edge && sy > edge && sy < VIEW_HEIGHT - edge) {
-        char label[64];
-        snprintf(label, sizeof(label), "%s  %dm", station_name(port), (int)distance);
-        int w = text_width(font, label);
-        draw_text(renderer, font, label, (int)sx - w / 2,
-                  (int)(sy - STATION_RADIUS) - 34, COLOR_DIM, 0);
+        int w = text_width(small, name);
+        draw_text(renderer, small, name, (int)sx - w / 2, (int)sy - lift, gold, 0);
         return;
     }
 
-    // Off screen: pin an arrow to the edge of the view pointing home.
     float cx = VIEW_WIDTH / 2.0f, cy = VIEW_HEIGHT / 2.0f;
     float angle = atan2f(sy - cy, sx - cx);
 
@@ -747,15 +667,89 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
     SDL_FPoint left  = { ax + cosf(angle + 2.5f) * size,   ay + sinf(angle + 2.5f) * size };
     SDL_FPoint right = { ax + cosf(angle - 2.5f) * size,   ay + sinf(angle - 2.5f) * size };
 
-    SDL_SetRenderDrawColor(renderer, 235, 190, 80, 255);
+    SDL_SetRenderDrawColor(renderer, gold.r, gold.g, gold.b, 255);
     SDL_RenderDrawLineF(renderer, tip.x, tip.y, left.x, left.y);
     SDL_RenderDrawLineF(renderer, left.x, left.y, right.x, right.y);
     SDL_RenderDrawLineF(renderer, right.x, right.y, tip.x, tip.y);
 
-    char range[32];
-    snprintf(range, sizeof(range), "%dm", (int)distance);
-    int w = text_width(font, range);
-    draw_text(renderer, font, range, (int)ax - w / 2, (int)ay + 20, COLOR_DIM, 0);
+    // Name and range just below the arrow (above it along the bottom edge),
+    // kept inside the view.
+    char label[64];
+    snprintf(label, sizeof(label), "%s %dm", name, distance);
+    int w = text_width(small, label);
+    int lx = (int)ax - w / 2;
+    int ly = ay > cy ? (int)ay - 44 : (int)ay + 22;
+    if (lx < 8) lx = 8;
+    if (lx > VIEW_WIDTH - 8 - w) lx = VIEW_WIDTH - 8 - w;
+    if (ly < 8) ly = 8;
+    if (ly > VIEW_HEIGHT - 28) ly = VIEW_HEIGHT - 28;
+    draw_text(renderer, small, label, lx, ly, COLOR_DIM, 0);
+}
+
+void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player) {
+    float ship_x = player->x + player->width / 2.0f;
+    float ship_y = player->y + player->height / 2.0f;
+
+    if (station_nearest(ship_x, ship_y) < 0) {
+        // There is no way back and no way on. That was the point.
+        SDL_Color red = { 220, 90, 90, 255 };
+        const char* line1 = "EVERY PORT IS GONE";
+        const char* line2 = "nowhere left to dock, refit, or sell";
+
+        int w1 = text_width(font, line1);
+        int w2 = text_width(font, line2);
+        draw_text(renderer, font, line1, (VIEW_WIDTH - w1) / 2, 120, red, 0);
+        draw_text(renderer, font, line2, (VIEW_WIDTH - w2) / 2, 152, COLOR_DIM, 0);
+        return;
+    }
+
+    // Every port still standing keeps its own marker, the same wherever you are.
+    TTF_Font* small = marker_font(font);
+    const SDL_Color gold = { 235, 190, 80, 255 };
+    for (int s = 0; s < station_count(); s++)
+        if (station_is_alive(s))
+            draw_map_marker(renderer, small, player, station_x(s), station_y(s), station_name(s),
+                            gold, (int)STATION_RADIUS + 28, ship_x, ship_y);
+
+    // And every named pirate you are hunting, in red, wherever they are now.
+    const SDL_Color red = { 235, 70, 60, 255 };
+    for (int k = 0; k < mission_active_count(); k++) {
+        const Mission* m = mission_active_get(k);
+        if (!m || m->type != MISSION_BOUNTY || m->complete) continue;
+        char label[48];
+        if (m->holed_up) snprintf(label, sizeof(label), "%s's hideout", m->name);
+        else             snprintf(label, sizeof(label), "%s", m->name);
+        draw_map_marker(renderer, small, player, m->x, m->y, label, red,
+                        m->holed_up ? (int)CAVE_RADIUS + 28 : 70, ship_x, ship_y);
+    }
+
+    // A hollow asteroid you have not been into yet.
+    float cave_x, cave_y;
+    int landable;
+    if (cave_site(&cave_x, &cave_y, &landable) && landable)
+        draw_map_marker(renderer, small, player, cave_x, cave_y,
+                        world.cave.cursed ? "Alien asteroid" : "Hollow asteroid",
+                        world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 120, 230, 255, 255 },
+                        (int)CAVE_RADIUS + 28, ship_x, ship_y);
+
+    int dock = station_dock_target(player);
+    int landing = dock < 0 ? cave_landing_here(ship_x, ship_y) : 0;
+    if (landing) {
+        char prompt[64];
+        snprintf(prompt, sizeof(prompt), "%s  %s", input_controller_connected() ? "A" : "E",
+                 landing == CAVE_LANDING_HIDEOUT ? "LAND AT THE HIDEOUT" : "LAND ON THE ASTEROID");
+        int w = text_width(font, prompt);
+        draw_text(renderer, font, prompt, (VIEW_WIDTH - w) / 2, VIEW_HEIGHT / 2 + 70, COLOR_ACCENT, 0);
+    }
+    if (dock >= 0) {
+        char prompt[96];
+        snprintf(prompt, sizeof(prompt), "%s  DOCK AT %s",
+                 input_controller_connected() ? "A" : "E", station_name(dock));
+
+        int w = text_width(font, prompt);
+        draw_text(renderer, font, prompt,
+                  (VIEW_WIDTH - w) / 2, VIEW_HEIGHT / 2 + 70, COLOR_ACCENT, 0);
+    }
 }
 
 /* A compact reference box for the left column: title, then rows. */

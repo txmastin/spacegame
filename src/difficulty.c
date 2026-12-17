@@ -9,19 +9,19 @@
    easy but the ore is ordinary, then thinning into deep space where rock is
    scarce, rich, and well defended. */
 static const float ASTEROID_DENSITY[DIFFICULTY_MAX_LEVEL + 1] = {
-    0.45f,          /* 0  home space: quiet, sparse, nothing precious */
-    0.80f,
-    1.00f,          /* 2  the thick of the belt */
-    0.75f,
-    0.50f,
-    0.42f,
-    0.36f,
-    0.32f,
-    0.28f,
-    0.25f,
-    0.22f,
-    0.20f,
-    0.18f           /* 12 deep space: little rock, but the best of it */
+    0.12f,          /* 0  home space: quiet, sparse, nothing precious */
+    0.2f,
+    0.25f,          /* 2  the thick of the belt */
+    0.2f,
+    0.14f,
+    0.12f,
+    0.1f,
+    0.09f,
+    0.08f,
+    0.07f,
+    0.06f,
+    0.055f,
+    0.05f           /* 12 deep space: little rock, but the best of it */
 };
 
 static float player_distance = 0.0f;

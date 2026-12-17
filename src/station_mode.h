@@ -28,4 +28,7 @@ void station_mode_reset(void);
 // says they were standing.
 void station_mode_restore(void);
 
+// Puts the player inside the cave cave_enter() has just made.
+void station_mode_enter_cave(void);
+
 #endif

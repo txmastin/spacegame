@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" orientation="orthogonal" renderorder="right-down" width="26" height="14" tilewidth="16" tileheight="16" infinite="0" nextlayerid="10" nextobjectid="32">
+ <tileset firstgid="1" source="starship_interiors_tiles.tsx"/>
+ <tileset firstgid="301" source="starship_interiors_props.tsx"/>
+ <layer id="1" name="ground" width="26" height="14"><data encoding="csv">
+91,75,75,75,75,75,75,75,75,93,95,95,91,75,75,75,75,75,75,75,75,75,75,75,75,93,
+69,181,182,183,182,183,182,183,184,79,95,95,69,181,182,183,182,183,182,183,182,183,182,183,184,79,
+69,186,187,188,187,188,187,188,189,78,75,75,67,186,187,188,187,188,187,188,187,188,187,188,189,79,
+69,16,15,16,15,16,15,16,15,65,15,16,65,16,15,16,15,16,15,16,15,16,15,16,15,79,
+69,14,13,14,13,14,13,14,13,62,13,14,62,14,13,14,13,14,13,14,13,14,13,14,13,79,
+69,16,15,16,15,16,15,16,15,185,15,16,185,16,15,16,15,16,15,16,15,16,15,16,15,79,
+69,14,13,14,13,14,13,14,13,190,13,14,190,14,13,14,13,14,13,14,13,14,13,14,13,79,
+69,20,19,20,19,20,19,20,19,20,19,20,19,20,19,20,19,20,19,20,19,20,19,20,19,79,
+69,18,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,17,79,
+69,20,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,19,79,
+69,18,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,13,14,17,79,
+69,20,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,15,16,19,79,
+69,18,17,18,17,18,17,18,17,18,17,18,17,18,17,18,17,18,17,18,17,18,17,18,17,79,
+87,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,61,94
+</data></layer>
+ <layer id="2" name="overlay" width="26" height="14"><data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,292,289,289,289,289,289,289,293,0,292,293,0,292,289,289,289,289,289,289,289,289,289,289,293,0,
+0,290,0,0,0,0,0,0,291,0,290,291,0,290,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,289,0,0,289,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,253,254,254,254,254,255,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,256,257,257,257,257,258,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,256,257,257,257,257,258,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,259,260,260,260,260,261,0,0,0,0,0,0,0,0,0,291,0,
+0,290,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,291,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data></layer>
+ <objectgroup id="6" name="props_floor" draworder="index">
+  <object id="1" name="oil_stain" gid="402" x="288" y="192" width="20" height="12"/>
+ </objectgroup>
+ <objectgroup id="7" name="props_wall" draworder="index">
+  <object id="2" name="gauge_panel" gid="375" x="32" y="42" width="26" height="18"/>
+  <object id="3" name="fuse_box" gid="370" x="112" y="44" width="16" height="22"/>
+  <object id="4" name="valve_wheel" gid="461" x="304" y="46" width="14" height="20"/>
+ </objectgroup>
+ <objectgroup id="3" name="props" draworder="index">
+  <object id="5" name="server_rack" gid="504" x="324" y="68" width="18" height="38"/>
+  <object id="6" name="server_rack" gid="504" x="342" y="68" width="18" height="38"/>
+  <object id="7" name="generator_on" gid="491" x="18" y="80" width="34" height="34"/>
+  <object id="8" name="generator_on" gid="491" x="70" y="80" width="34" height="34"/>
+  <object id="9" name="tool_bench" gid="457" x="228" y="80" width="40" height="30"/>
+  <object id="10" name="toolbox" gid="458" x="274" y="80" width="16" height="12"/>
+  <object id="11" name="steam_vent" gid="510" x="368" y="80" width="20" height="30"/>
+  <object id="12" name="coolant_bubbling" gid="486" x="112" y="82" width="26" height="40"/>
+  <object id="13" name="gas_red" gid="373" x="304" y="96" width="12" height="24"/>
+  <object id="14" name="gas_blue" gid="371" x="314" y="96" width="12" height="24"/>
+  <object id="15" name="gas_yellow" gid="374" x="324" y="96" width="12" height="24"/>
+  <object id="16" name="pipe_h_rust" gid="408" x="16" y="116" width="32" height="8"/>
+  <object id="17" name="pipe_h_rust" gid="408" x="48" y="116" width="32" height="8"/>
+  <object id="18" name="pipe_elbow" gid="406" x="80" y="116" width="16" height="16"/>
+  <object id="19" name="cable_spool" gid="320" x="276" y="160" width="18" height="18"/>
+  <object id="20" name="welding_sparks" gid="518" x="320" y="172" width="24" height="20"/>
+  <object id="21" name="reactor_core" gid="499" x="168" y="176" width="48" height="62"/>
+  <object id="22" name="railing_side" gid="428" x="140" y="176" width="4" height="34"/>
+  <object id="23" name="railing_side" gid="428" x="240" y="176" width="4" height="34"/>
+  <object id="24" name="robot_arm_work" gid="500" x="64" y="176" width="30" height="34"/>
+  <object id="25" name="pipe_leak" gid="497" x="32" y="192" width="32" height="24"/>
+  <object id="26" name="battery_pack" gid="307" x="336" y="192" width="20" height="18"/>
+  <object id="27" name="barrel_fuel" gid="303" x="18" y="208" width="16" height="22"/>
+  <object id="28" name="barrel_toxic" gid="305" x="36" y="208" width="16" height="22"/>
+  <object id="29" name="turbine_fan" gid="513" x="80" y="208" width="32" height="22"/>
+ </objectgroup>
+ <objectgroup id="4" name="characters">
+  <object id="30" name="engineer" type="npc" x="244" y="101"><properties><property name="sprite" value="../characters/engineer_idle_up_strip.png"/><property name="facing" value="up"/></properties><point/></object>
+  <object id="31" name="mechanic" type="npc" x="316" y="175"><properties><property name="sprite" value="../characters/mechanic_idle_side_strip.png"/><property name="facing" value="right"/></properties><point/></object>
+ </objectgroup>
+</map>

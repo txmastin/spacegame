@@ -2,6 +2,7 @@
 #include "station_draw.h"
 #include "station_map.h"
 #include "combat.h"
+#include "foe.h"
 #include "camera.h"
 #include "ui.h"
 
@@ -60,11 +61,17 @@ static void thick_line(SDL_Renderer* r, int x0, int y0, int x1, int y1, int widt
     }
 }
 
+static void draw_arrow(SDL_Renderer* r, const int px[], const int py[], int n);
+
 // The way there, as an arrow along the deck.
 static void draw_path(SDL_Renderer* r, int cursor_x, int cursor_y) {
-    const Fighter* you = combat_fighter(0);
     int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
     int n = combat_path_to(cursor_x, cursor_y, px, py, COMBAT_PATH_MAX);
+    draw_arrow(r, px, py, n);
+}
+
+static void draw_arrow(SDL_Renderer* r, const int px[], const int py[], int n) {
+    const Fighter* you = combat_fighter(0);
     if (n <= 0) return;
 
     SDL_SetRenderDrawColor(r, 140, 255, 150, 220);
@@ -106,7 +113,10 @@ static void draw_fighter_bars(SDL_Renderer* r, const Fighter* f, int is_you) {
 
     SDL_Color back = { 20, 20, 24, 200 };
     SDL_Color health = is_you ? (SDL_Color){ 110, 220, 120, 255 } : (SDL_Color){ 230, 80, 70, 255 };
-    bar(r, sx + 6, sy - 14, TILE_SCREEN - 12, 7, (float)f->health / f->health_max, health, back);
+    // Over the head: people stand two tiles tall, vermin one.
+    int tall = f->foe < 0 || !foe_def((FoeKind)foe_get(f->foe)->kind)->small;
+    int top = tall ? sy - TILE_SCREEN : sy;
+    bar(r, sx + 6, top - 14, TILE_SCREEN - 12, 7, (float)f->health / f->health_max, health, back);
 
     // The turn timer under the feet; full and glowing when it is your move.
     SDL_Color timer = { 240, 200, 90, 255 };
@@ -189,6 +199,11 @@ void fight_draw_overlay(SDL_Renderer* r, TTF_Font* font, FightView view,
             const Fighter* t = combat_fighter(targets[i]);
             int chosen = sweep || targets[i] == target;
             outline_tile(r, t->x, t->y, 255, chosen ? 90 : 160, chosen ? 70 : 150, 255, chosen ? 0 : 6);
+        }
+        // The walk in, if the chosen one is out of reach.
+        if (target >= 0) {
+            int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
+            draw_arrow(r, px, py, combat_attack_path(target, px, py, COMBAT_PATH_MAX));
         }
     }
 

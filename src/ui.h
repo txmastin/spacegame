@@ -28,7 +28,6 @@ int draw_mission_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y);
 void draw_cargo_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y);
 
 // Draws the station's ore trader screen.
-void draw_trader_screen(SDL_Renderer* renderer, TTF_Font* font);
 
 // Points the way home: an edge arrow and range readout while the spaceport is
 // off screen, and the docking prompt once the ship is close enough.
@@ -61,9 +60,10 @@ void draw_install_prompt(SDL_Renderer* renderer, TTF_Font* font,
 int draw_station_contracts(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int w);
 int draw_station_hold(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int w);
 
-// Draws the station mission board with `selected` highlighted.
+// Draws a faction office's contract rows (built by contracts_build) under
+// `title` and a line about who they are, with `selected` highlighted.
 void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
-                        MissionFaction tab, int selected);
+                        const char* title, const char* blurb, int selected);
 
 // Draws the lounge roster with `selected` highlighted.
 void draw_lounge_screen(SDL_Renderer* renderer, TTF_Font* font, int selected);

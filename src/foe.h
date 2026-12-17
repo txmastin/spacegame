@@ -58,6 +58,11 @@ Foe* foe_get(int i);
 // The living foe standing on (x, y), or -1.
 int foe_at(int station, int x, int y);
 
+// One more, standing at (x, y) on `station`'s map (a cave's, say). 0 if full.
+int  foe_add(FoeKind kind, int station, int x, int y, int group);
+// Takes every foe off `station`'s map, alive or not.
+void foes_remove_station(int station);
+
 // The fallen return home after a few days. Called by the daily update.
 void foes_daily(int today);
 

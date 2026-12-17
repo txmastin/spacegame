@@ -14,6 +14,8 @@ static int row_count = 0;
 static int row_active_index[CONTRACT_MAX_ROWS];   // index into the active list
 static int row_offer_index[CONTRACT_MAX_ROWS];    // index into the board
 static int row_is_bounty[CONTRACT_MAX_ROWS];
+static int row_is_sale[CONTRACT_MAX_ROWS];
+static int built_sells_ore = 0;   // what the last build was for, to rebuild alike
 
 static ContractRow* push_row(ContractRowKind kind, int selectable) {
     if (row_count >= CONTRACT_MAX_ROWS) return NULL;
@@ -26,21 +28,22 @@ static ContractRow* push_row(ContractRowKind kind, int selectable) {
     row_active_index[row_count] = -1;
     row_offer_index[row_count]  = -1;
     row_is_bounty[row_count]    = 0;
+    row_is_sale[row_count]      = 0;
     row_count++;
     return row;
 }
 
-void contracts_build(MissionFaction faction) {
+void contracts_build(MissionFaction faction, int sells_ore) {
     row_count = 0;
+    built_sells_ore = sells_ore;
 
     ContractRow* offers = push_row(CONTRACT_ROW_HEADER, 0);
     if (mission_faction_is_open(faction))
         snprintf(offers->label, sizeof(offers->label), "Reputation: %d (%s)",
                  reputation_get(faction), reputation_rank_name(faction));
     else
-        // The only desk with nothing to list is the one with something to say.
-        snprintf(offers->label, sizeof(offers->label), "%s",
-                 mission_faction_blurb(faction));
+        // The only desk with nothing to list.
+        snprintf(offers->label, sizeof(offers->label), "Nothing posted. Nobody meets your eye.");
 
     // Contracts you hold are listed in the station's own panel, so the board
     // only shows what you can act on here: anything ready to hand over to this
@@ -63,6 +66,18 @@ void contracts_build(MissionFaction faction) {
         row->tinted = 1;
         row->ore = m->ore;
         row_active_index[row_count - 1] = i;
+    }
+
+    // The exchange buys whatever is left in the hold.
+    if (sells_ore) {
+        int value = cargo_value();
+        ContractRow* sale = push_row(CONTRACT_ROW_SELL, cargo_units() > 0);
+        if (!sale) return;
+        snprintf(sale->label, sizeof(sale->label), "Sell the hold (%d units)", cargo_units());
+        snprintf(sale->value, sizeof(sale->value), "%d cr", value);
+        snprintf(sale->status, sizeof(sale->status), "%s", cargo_units() > 0 ? "SELL" : "hold empty");
+        sale->affordable = 1;
+        row_is_sale[row_count - 1] = 1;
     }
 
     // The Port Authority holds the warrant, so this is where it is settled.
@@ -116,12 +131,14 @@ int contracts_activate(MissionFaction faction, int index) {
     int changed = 0;
     if (row_is_bounty[index])
         changed = bounty_pay() > 0;
+    else if (row_is_sale[index])
+        changed = cargo_sell_all() > 0;
     else if (row_active_index[index] >= 0)
         changed = mission_deliver(row_active_index[index]) > 0;
     else if (row_offer_index[index] >= 0)
         changed = mission_accept(faction, row_offer_index[index]);
 
-    contracts_build(faction);   // accepting or delivering reflows the list
+    contracts_build(faction, built_sells_ore);   // accepting or delivering reflows the list
     return changed;
 }
 

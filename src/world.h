@@ -9,6 +9,7 @@
    written straight to disk and so the world can be run headless. Changing its
    layout means bumping WORLD_VERSION, which retires older saves. */
 
+#include "appearance.h"
 #include "ore.h"
 #include "mission.h"
 #include "ship.h"
@@ -21,10 +22,13 @@
 #include "skills.h"
 #include "gear.h"
 #include "foe.h"
+#include "job.h"
 
-#define WORLD_VERSION 6
+#define WORLD_VERSION 17
 
 typedef struct {
+    char name[24];           // the character's, chosen at the start
+    Appearance look;         // how they look, chosen at the start
     int credits;
     int bounty;
     int cargo[ORE_COUNT];
@@ -75,6 +79,23 @@ typedef struct {
     int      last_day;   // the last day the daily update ran for
 } DailyRecord;
 
+/* A hollow asteroid with something living in it: turned up now and then in
+   open space, landed on, cleared out. One at a time. */
+typedef struct {
+    int      active;     // one is out there
+    int      spent;      // been inside: no more landing, gone once out of range
+    float    x, y;       // where, in space
+    unsigned seed;       // its rooms, which are made again from this
+    int      danger;     // 0..3, by how far out it is (a hideout's: its bounty's threat)
+    int      threat;     // the threat level where it sits: what its kills pay
+    int      cursed;     // way out (threat 9+): alien growth inside, not rock
+    int      inside;     // the player is in it now
+    // A bounty's hideout (mission.h holed_up), or 0: whose, and where they wait.
+    unsigned bounty_id;
+    char     boss[28];
+    int      boss_x, boss_y;   // the boss's own spot (its home), to know them by
+} CaveRecord;
+
 typedef struct {
     TimeRecord    time;
     DailyRecord   daily;
@@ -89,6 +110,8 @@ typedef struct {
     ArtifactState artifacts[ARTIFACT_COUNT];
     Foe           foes[FOE_MAX];
     int           foe_count;
+    Job           jobs[JOB_MAX];
+    CaveRecord    cave;
 } World;
 
 extern World world;
