@@ -8,6 +8,10 @@
 #include "cargo.h"
 #include "bounty.h"
 #include "ui.h"
+#include "foe.h"
+#include "combat.h"
+#include "skills.h"
+#include "world.h"
 
 #include <stdio.h>
 
@@ -95,6 +99,7 @@ static SDL_Color counter_color(StationDest dest) {
         case DEST_HANGAR:    return (SDL_Color){  55, 130, 105, 255 };
         case DEST_TRAM:      return (SDL_Color){ 160,  70,  70, 255 };
         case DEST_SHUTTLE:   return (SDL_Color){ 120,  80, 150, 255 };
+        case DEST_ARMORY:    return (SDL_Color){ 130,  60,  55, 255 };
         default:             return (SDL_Color){ 100, 100, 100, 255 };
     }
 }
@@ -154,6 +159,27 @@ static void draw_tile(SDL_Renderer* r, int x, int y, int sx, int sy) {
             art_fill(r, sx, sy, 3, 7, 10, 7, 90, 110, 150, 255);    // blanket
             return;
 
+        case TILE_BOARD: {
+            // A corkboard on legs, pinned with contracts. Two tiles wide;
+            // each draws its half.
+            draw_floor(r, x, y, sx, sy);
+            int left = station_map_kind(x - 1, y) != TILE_BOARD;
+            int right = station_map_kind(x + 1, y) != TILE_BOARD;
+            art_fill(r, sx, sy, left ? 2 : 0, 12, right ? (left ? 12 : 14) : (left ? 14 : 16), 2, 0, 0, 0, 90);
+            if (left)  art_fill(r, sx, sy, 3, 9, 2, 5, 70, 55, 40, 255);    // leg
+            if (right) art_fill(r, sx, sy, 11, 9, 2, 5, 70, 55, 40, 255);
+            art_fill(r, sx, sy, left ? 1 : 0, 1, 16 - (left ? 1 : 0) - (right ? 1 : 0), 9, 90, 64, 42, 255);   // frame
+            art_fill(r, sx, sy, left ? 2 : 0, 2, 16 - (left ? 2 : 0) - (right ? 2 : 0), 7, 168, 128, 84, 255); // cork
+            // Notices, a different scatter on each half.
+            const int px[2][3] = { { 4, 9, 6 }, { 2, 7, 11 } };
+            const int py[2][3] = { { 3, 3, 6 }, { 4, 3, 5 } };
+            for (int k = 0; k < 3; k++)
+                art_fill(r, sx, sy, px[left ? 0 : 1][k], py[left ? 0 : 1][k], 3, 3,
+                         k == 2 ? 240 : 228, k == 2 ? 220 : 228, k == 2 ? 150 : 218, 255);
+            art_fill(r, sx, sy, px[left ? 0 : 1][0] + 1, py[left ? 0 : 1][0], 1, 1, 200, 50, 50, 255);   // pin
+            return;
+        }
+
         case TILE_PLANTER:
             draw_floor(r, x, y, sx, sy);
             art_fill(r, sx, sy, 3, 8, 10, 6, 90, 70, 60, 255);      // pot
@@ -197,6 +223,61 @@ static void draw_person(SDL_Renderer* r, int sx, int sy, Facing facing,
     }
 }
 
+void station_draw_tile_to_screen(float tx, float ty, int* sx, int* sy) {
+    *sx = (int)(tx * TILE_SCREEN) - cam_x;
+    *sy = (int)(ty * TILE_SCREEN) - cam_y;
+}
+
+// A vent rat or the like: low, long, and quick.
+static void draw_critter(SDL_Renderer* r, int sx, int sy, Facing facing, SDL_Color body) {
+    art_fill(r, sx, sy, 3, 12, 10, 2, 0, 0, 0, 90);                       // shadow
+    art_fill(r, sx, sy, 4, 9, 8, 4, body.r, body.g, body.b, 255);         // body
+    int head = (facing == FACE_LEFT) ? 2 : (facing == FACE_RIGHT) ? 10 : 6;
+    art_fill(r, sx, sy, head, 8, 4, 4, body.r - 20, body.g - 20, body.b - 20, 255);
+    art_fill(r, sx, sy, head + 1, 9, 1, 1, 230, 60, 60, 255);             // eye
+}
+
+/* Where to draw a foe: mid-step during a fight, else where it stands.
+   Returns 0 if it should not be drawn at all. */
+static int foe_draw_spot(int i, float* tx, float* ty, Facing* facing, int* down) {
+    const Foe* foe = foe_get(i);
+    int f = combat_fighter_of_foe(i);
+    if (f >= 0) {
+        const Fighter* fi = combat_fighter(f);
+        float t = fi->step > 1.0f ? 1.0f : fi->step;
+        *tx = fi->from_x + (fi->x - fi->from_x) * t;
+        *ty = fi->from_y + (fi->y - fi->from_y) * t;
+        *facing = fi->facing;
+        *down = fi->down != DOWN_NOT;
+        return 1;
+    }
+    if (!foe->alive || foe->station != station_map_current()) return 0;
+    *tx = foe->x; *ty = foe->y;
+    *facing = foe->facing;
+    *down = 0;
+    return 1;
+}
+
+static void draw_foes_on_row(SDL_Renderer* r, int row) {
+    for (int i = 0; i < foe_count(); i++) {
+        float tx, ty;
+        Facing facing;
+        int down;
+        if (!foe_draw_spot(i, &tx, &ty, &facing, &down)) continue;
+        if ((int)(ty + 0.5f) != row) continue;
+        const FoeDef* d = foe_def((FoeKind)foe_get(i)->kind);
+        SDL_Color body = { d->r, d->g, d->b, 255 };
+        int sx = (int)(tx * TILE_SCREEN) - cam_x, sy = (int)(ty * TILE_SCREEN) - cam_y;
+        if (down) {
+            // Fallen: flat on the deck.
+            art_fill(r, sx, sy, 2, 10, 12, 4, body.r / 2, body.g / 2, body.b / 2, 255);
+            continue;
+        }
+        if (d->small) draw_critter(r, sx, sy, facing, body);
+        else          draw_person(r, sx, sy, facing, body, 0);
+    }
+}
+
 // Clothes by allegiance, so a district's colors show in its crowd.
 static SDL_Color faction_color(int faction) {
     switch (faction) {
@@ -222,8 +303,18 @@ static void draw_signs(SDL_Renderer* r, TTF_Font* font) {
         else if (bd->kind == BUILDING_FOR_SALE) text = "For Sale";
         if (!text) continue;
 
-        int sx = (bd->door_x + 1) * TILE_SCREEN - cam_x + 8;
-        int sy = bd->door_y * TILE_SCREEN - cam_y + (TILE_SCREEN - th) / 2;
+        // On the wall beside a door in a top or bottom wall; over a door in
+        // a side wall.
+        int sx, sy;
+        if (bd->door_dy) {
+            sx = (bd->door_x + 1) * TILE_SCREEN - cam_x + 8;
+            sy = bd->door_y * TILE_SCREEN - cam_y + (TILE_SCREEN - th) / 2;
+        } else {
+            int tw = 0, h = 0;
+            TTF_SizeText(font, text, &tw, &h);
+            sx = bd->door_x * TILE_SCREEN - cam_x + TILE_SCREEN / 2 - (bd->door_dx > 0 ? 0 : tw);
+            sy = (bd->door_y - 1) * TILE_SCREEN - cam_y + (TILE_SCREEN - th) / 2;
+        }
         if (sx < -400 || sx > VIEW_WIDTH || sy < -TILE_SCREEN || sy > VIEW_HEIGHT) continue;
         draw_text(r, font, text, sx, sy, (SDL_Color){ 230, 225, 200, 255 }, 0);
     }
@@ -231,7 +322,12 @@ static void draw_signs(SDL_Renderer* r, TTF_Font* font) {
     // The tram stops stand in the open, so they carry their own sign.
     for (int y = 0; y < station_map_height(); y++)
         for (int x = 0; x < station_map_width(); x++)
-            if (station_map_dest(x, y) == DEST_TRAM && station_map_dest(x - 1, y) != DEST_TRAM) {
+            if (station_map_kind(x, y) == TILE_BOARD && station_map_kind(x - 1, y) != TILE_BOARD) {
+                int sx = x * TILE_SCREEN - cam_x;
+                int sy = y * TILE_SCREEN - cam_y - th - 6;
+                if (sx < -400 || sx > VIEW_WIDTH || sy < -th || sy > VIEW_HEIGHT) continue;
+                draw_text(r, font, "Contracts", sx + 4, sy, (SDL_Color){ 230, 225, 200, 255 }, 0);
+            } else if (station_map_dest(x, y) == DEST_TRAM && station_map_dest(x - 1, y) != DEST_TRAM) {
                 int sx = x * TILE_SCREEN - cam_x;
                 int sy = y * TILE_SCREEN - cam_y - th - 6;
                 if (sx < -400 || sx > VIEW_WIDTH || sy < -th || sy > VIEW_HEIGHT) continue;
@@ -273,6 +369,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
             else
                 draw_person(r, sx, sy, FACE_DOWN, faction_color(p->faction), 0);
         }
+        draw_foes_on_row(r, y);
         if (!player_drawn && py <= (float)y) {
             SDL_Color suit = { 80, 160, 240, 255 };
             draw_person(r, (int)(px * TILE_SCREEN) - cam_x, (int)(py * TILE_SCREEN) - cam_y,
@@ -300,7 +397,8 @@ void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location)
     draw_backing(r, 0, 24, VIEW_WIDTH, pitch + 32);
 
     char status[96];
-    snprintf(status, sizeof(status), "%d cr    HOLD %du (%d cr)",
+    snprintf(status, sizeof(status), "HP %d/%d    %d cr    HOLD %du (%d cr)",
+             world.player.health, stat_health_max(),
              credits_get(), cargo_units(), cargo_value());
     draw_text(r, font, status, STATION_COLUMN_X, 40, WHITE, 0);
 
@@ -308,7 +406,7 @@ void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location)
         char warrant[48];
         SDL_Color red = { 220, 90, 90, 255 };
         snprintf(warrant, sizeof(warrant), "WANTED  %d cr", bounty_get());
-        draw_text(r, font, warrant, STATION_COLUMN_X + 420, 40, red, 0);
+        draw_text(r, font, warrant, STATION_COLUMN_X + 560, 40, red, 0);
     }
 
     char right[160], when[32];

@@ -26,6 +26,10 @@ void station_draw_prompt(SDL_Renderer* r, TTF_Font* font, const char* text, int 
 // Small dim text in the bottom-left corner.
 void station_draw_hint(SDL_Renderer* r, TTF_Font* font, const char* text);
 
+// Where a tile (fractional, for things mid-step) lands on screen, as of the
+// last station_draw_world.
+void station_draw_tile_to_screen(float tx, float ty, int* sx, int* sy);
+
 // Darkens everything drawn so far, under an open screen.
 void station_draw_dim(SDL_Renderer* r);
 

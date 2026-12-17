@@ -20,7 +20,8 @@ typedef enum {
     TILE_CRATE,      // furniture from here down: blocks movement
     TILE_TABLE,
     TILE_BED,
-    TILE_PLANTER
+    TILE_PLANTER,
+    TILE_BOARD       // a public noticeboard; face it to read it
 } TileKind;
 
 typedef enum {
@@ -38,7 +39,8 @@ typedef struct {
     int district;
     int x0, y0, x1, y1;            // outer walls, inclusive
     int door_x, door_y;
-    int door_dir;                  // +1: door in the bottom wall; -1: in the top
+    int door_dx, door_dy;          // which way the door faces, out of the building
+    int arrive_x, arrive_y;        // in front of the counter; -1 if none
     int keeper_x, keeper_y;        // behind the counter; -1 if unstaffed
     int bed_count;
     int bed_x[BUILDING_MAX_BEDS], bed_y[BUILDING_MAX_BEDS];
@@ -86,6 +88,9 @@ int             station_map_height_in(int station);
 TileKind        station_map_kind_in(int station, int x, int y);
 int             station_map_district_at_in(int station, int x, int y);
 int             station_map_building_at_in(int station, int x, int y);
+// Which passage (x, y) is in, counting from the hub: passage k joins the
+// station's k-th and (k+1)-th districts in walking order. -1 elsewhere.
+int             station_map_passage_at_in(int station, int x, int y);
 
 // Plain floor with plain floor on all eight sides: somewhere a person can
 // stand all day without ever closing off a path.

@@ -22,6 +22,7 @@ typedef enum {
     DEST_HANGAR,
     DEST_TRAM,
     DEST_SHUTTLE,
+    DEST_ARMORY,     // weapons and armor for on foot
     DEST_COUNT
 } StationDest;
 

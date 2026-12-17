@@ -50,6 +50,7 @@ static const char* keeper_title(StationDest dest) {
         case DEST_TRADER:    return "Ore buyer";
         case DEST_LOUNGE:    return "Bartender";
         case DEST_SHUTTLE:   return "Shuttle clerk";
+        case DEST_ARMORY:    return "Armorer";
         default:             return "Clerk";
     }
 }

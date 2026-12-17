@@ -20,6 +20,11 @@
 #include "flight.h"
 #include "artifact.h"
 #include "debug_view.h"
+#include "combat.h"
+#include "fight_draw.h"
+#include "skills.h"
+#include "gear.h"
+#include <stdlib.h>
 #include "credits.h"
 
 #include <SDL.h>
@@ -38,8 +43,25 @@ typedef enum {
     SCREEN_TALK,
     SCREEN_TRAVEL,
     SCREEN_PAUSE,
-    SCREEN_COUNTER   // a shop's curios, before its usual screen
+    SCREEN_COUNTER,   // a shop's curios, before its usual screen
+    SCREEN_FIGHT,     // a fight on the tiles where you stand
+    SCREEN_CHARACTER, // your skills, from the pause menu
+    SCREEN_ARMORY     // weapons and armor for on foot
 } Screen;
+
+/* A fight's own controls: whose turn it is, and what you are choosing. */
+static FightView fight_view = FIGHT_VIEW_WATCH;
+static int fight_selected = 0;
+static int fight_cursor_x, fight_cursor_y;
+static int fight_target = 0;   // index into the current targets
+enum { FIGHT_MOVE, FIGHT_ATTACK, FIGHT_WAIT, FIGHT_SWITCH, FIGHT_OPTION_COUNT };
+
+/* Health comes back slowly with time: a point every few game minutes. */
+#define REGEN_MINUTES 12
+static unsigned regen_from = 0;
+
+static int armory_selected = 0;
+static void build_armory(void);
 
 /* The counter menu: the shop itself first, then what is on its shelf, then
    what you could sell it. */
@@ -55,8 +77,9 @@ static int  counter_building = -1;
 
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
-enum { PAUSE_RESUME, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+enum { PAUSE_RESUME, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
 static int pause_selected = 0;
+static int pause_from = 0;   // the screen under the pause menu (a Screen)
 static int quit_requested = 0;
 
 static Walker player;
@@ -91,7 +114,7 @@ static StationDest travel_via = DEST_NONE;
 #define FADE_IN_MS  600
 
 typedef enum { FADE_NONE, FADE_OUT, FADE_IN } FadePhase;
-typedef enum { ARRIVE_TRAVEL, ARRIVE_COURSE } ArrivalKind;
+typedef enum { ARRIVE_TRAVEL, ARRIVE_COURSE, ARRIVE_KNOCKED_OUT } ArrivalKind;
 
 static FadePhase   fade = FADE_NONE;
 static Uint32      fade_started = 0;
@@ -157,8 +180,12 @@ static void place_at_arrival(int district, StationDest via) {
         !station_map_arrival(geo_port_district(station_map_current()), DEST_HANGAR, &x, &y)) {
         x = y = 1;
     }
+    // Facing whatever you came to use.
     Facing facing = FACE_DOWN;
-    if (station_map_kind(x, y - 1) == TILE_COUNTER) facing = FACE_UP;
+    if      (station_map_dest(x, y - 1) != DEST_NONE) facing = FACE_UP;
+    else if (station_map_dest(x, y + 1) != DEST_NONE) facing = FACE_DOWN;
+    else if (station_map_dest(x - 1, y) != DEST_NONE) facing = FACE_LEFT;
+    else if (station_map_dest(x + 1, y) != DEST_NONE) facing = FACE_RIGHT;
     walker_place(&player, x, y, facing);
     remember_position();
 }
@@ -192,13 +219,15 @@ void station_mode_reset(void) {
 }
 
 void station_mode_restore(void) {
+    // The reset records the hangar as where you stand, so keep the saved
+    // spot aside first.
+    PlayerRecord saved = world.player;
     station_mode_reset();
 
     // Put them back where the save left them, if that spot still makes sense
     // on this map; otherwise the hangar it is.
-    PlayerRecord* p = &world.player;
-    if (p->foot_valid && station_map_walkable(p->foot_x, p->foot_y)) {
-        walker_place(&player, p->foot_x, p->foot_y, p->foot_facing);
+    if (saved.foot_valid && station_map_walkable(saved.foot_x, saved.foot_y)) {
+        walker_place(&player, saved.foot_x, saved.foot_y, saved.foot_facing);
         remember_position();
     }
 }
@@ -266,6 +295,12 @@ static void build_counter(void) {
 /* A shop that has curios on its shelf, or could buy yours, asks which you
    came for. Anywhere else goes straight to the usual screen. */
 static void open_counter(StationDest dest, int building) {
+    if (dest == DEST_ARMORY) {
+        build_armory();
+        armory_selected = 0;
+        screen = SCREEN_ARMORY;
+        return;
+    }
     int items[1];
     int station = station_map_current();
     if (!shelves_curios(dest) ||
@@ -465,7 +500,7 @@ static void update_pause(const InputState* input) {
     // Start or ESC toggles it off; B backs out. ESC also raises cancel, and
     // the pause check already handled that press.
     if (input->pause || (input->menu_cancel && !input->pause)) {
-        screen = SCREEN_NONE;
+        screen = (Screen)pause_from;
         return;
     }
 
@@ -474,7 +509,8 @@ static void update_pause(const InputState* input) {
 
     if (!input->menu_confirm) return;
     switch (pause_selected) {
-        case PAUSE_RESUME: screen = SCREEN_NONE;                         break;
+        case PAUSE_RESUME: screen = (Screen)pause_from;                  break;
+        case PAUSE_CHARACTER: screen = SCREEN_CHARACTER;                 break;
         case PAUSE_FLIGHT: flight_next_model();                          break;
         case PAUSE_CAMERA: camera_set_pinned(!camera_is_pinned());       break;
         case PAUSE_EXIT:   quit_requested = 1;                           break;
@@ -494,6 +530,17 @@ static void arrive(void) {
         close_screens();
         station_map_set_current(arrival_travel.station);
         place_at_arrival(arrival_travel.district, arrival_travel.via);
+    } else if (arrival_kind == ARRIVE_KNOCKED_OUT) {
+        // Somebody drags you to the hangar medbay. Your pockets get lighter
+        // on the way, and the day moves on without you.
+        int lost = credits_get() / 4;
+        credits_spend(lost);
+        clock_advance(6 * 60);
+        world.player.health = stat_health_max() / 2;
+        station_mode_reset();
+        regen_from = world.time.minutes;
+        if (lost > 0) show_notice("You come to in the hangar, %d cr lighter.", lost);
+        else          show_notice("You come to in the hangar.");
     } else {
         // Your own ship: time passes and you step off at the far hangar.
         clock_advance(arrival_minutes);
@@ -609,8 +656,275 @@ static void update_walking(const InputState* input, float dt) {
 
     int dx, dy;
     walk_direction(input, &dx, &dy);
+    int was_x = player.x, was_y = player.y;
     walker_update(&player, dx, dy, input->sprint, dt);
     if (!player.moving) remember_position();
+
+    // Running trains athletics, a little.
+    static int sprint_steps = 0;
+    if (input->sprint && (player.x != was_x || player.y != was_y) && ++sprint_steps >= 25) {
+        sprint_steps = 0;
+        skill_use(SKILL_ATHLETICS);
+    }
+
+    // Something hostile noticing you starts a fight right where you are.
+    if (!player.moving && combat_try_start(player.x, player.y, player.facing)) {
+        screen = SCREEN_FIGHT;
+        fight_view = FIGHT_VIEW_WATCH;
+        fight_selected = FIGHT_ATTACK;
+    }
+}
+
+/* ---- fights ---- */
+
+static void sync_walker_to_fight(void) {
+    const Fighter* you = combat_fighter(0);
+    if (!you) return;
+    player.x = you->x; player.y = you->y;
+    player.from_x = you->from_x; player.from_y = you->from_y;
+    player.progress = you->step > 1.0f ? 1.0f : you->step;
+    player.moving = you->state == FIGHTER_MOVING && you->step < 1.0f;
+    player.facing = you->facing;
+}
+
+static void finish_fight(void) {
+    CombatResult result = combat_result();
+    int won = combat_credits_won();
+    combat_end();
+    screen = SCREEN_NONE;
+    player.moving = 0;
+    player.progress = 1.0f;
+    remember_position();
+
+    switch (result) {
+        case COMBAT_WON:
+            if (won > 0) { credits_add(won); show_notice("The fight is over. +%d cr", won); }
+            else         show_notice("The fight is over.");
+            save_write();
+            break;
+        case COMBAT_FLED:
+            show_notice("You got away.");
+            save_write();
+            break;
+        case COMBAT_LOST:
+            arrival_kind = ARRIVE_KNOCKED_OUT;
+            start_fade("Everything goes dark...");
+            break;
+        default: break;
+    }
+}
+
+static int fight_option_enabled(int option) {
+    int targets[COMBATANT_MAX];
+    if (option == FIGHT_ATTACK) return combat_targets(targets, COMBATANT_MAX) > 0;
+    return 1;
+}
+
+static void update_fight(const InputState* input, float dt) {
+    // The world pauses with you; choosing a tile, ESC only backs out.
+    if (input->pause && (fight_view == FIGHT_VIEW_WATCH || fight_view == FIGHT_VIEW_MENU)) {
+        pause_from = SCREEN_FIGHT;
+        pause_selected = PAUSE_RESUME;
+        screen = SCREEN_PAUSE;
+        return;
+    }
+
+    combat_update(dt);
+    sync_walker_to_fight();
+    if (combat_result() != COMBAT_ONGOING) {
+        finish_fight();
+        return;
+    }
+
+    if (!combat_player_ready()) { fight_view = FIGHT_VIEW_WATCH; return; }
+    if (fight_view == FIGHT_VIEW_WATCH) {
+        fight_view = FIGHT_VIEW_MENU;
+        if (!fight_option_enabled(fight_selected)) fight_selected = FIGHT_MOVE;
+    }
+    const Fighter* you = combat_fighter(0);
+
+    switch (fight_view) {
+        case FIGHT_VIEW_MENU:
+            if (input->step_x || input->step_y) {
+                int d = input->step_x ? input->step_x : input->step_y;
+                fight_selected = (fight_selected + d + FIGHT_OPTION_COUNT) % FIGHT_OPTION_COUNT;
+            }
+            if (!input->menu_confirm && !input->interact) return;
+            switch (fight_selected) {
+                case FIGHT_MOVE:
+                    fight_view = FIGHT_VIEW_MOVE;
+                    fight_cursor_x = you->x;
+                    fight_cursor_y = you->y;
+                    break;
+                case FIGHT_ATTACK:
+                    if (!fight_option_enabled(FIGHT_ATTACK)) { show_notice("Nothing in reach."); break; }
+                    fight_view = FIGHT_VIEW_ATTACK;
+                    fight_target = 0;
+                    break;
+                case FIGHT_WAIT:
+                    combat_player_wait();
+                    fight_view = FIGHT_VIEW_WATCH;
+                    break;
+                case FIGHT_SWITCH:
+                    combat_player_switch_weapon();
+                    break;
+            }
+            return;
+
+        case FIGHT_VIEW_MOVE: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
+            int nx = fight_cursor_x + input->step_x, ny = fight_cursor_y + input->step_y;
+            // The cursor stays near you: a little past how far you can go.
+            if (abs(nx - you->x) + abs(ny - you->y) <= you->move + 3) {
+                fight_cursor_x = nx;
+                fight_cursor_y = ny;
+            }
+            if (!input->menu_confirm && !input->interact) return;
+            if (!combat_can_reach(fight_cursor_x, fight_cursor_y)) { show_notice("Can't get there this turn."); return; }
+            combat_player_move(fight_cursor_x, fight_cursor_y);
+            fight_view = FIGHT_VIEW_WATCH;
+            return;
+        }
+
+        case FIGHT_VIEW_ATTACK: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
+            int targets[COMBATANT_MAX];
+            int n = combat_targets(targets, COMBATANT_MAX);
+            if (n == 0) { fight_view = FIGHT_VIEW_MENU; return; }
+            int d = input->step_x ? input->step_x : input->step_y;
+            if (d) fight_target = (fight_target + d + n) % n;
+            if (fight_target >= n) fight_target = 0;
+            if (!input->menu_confirm && !input->interact) return;
+            combat_player_attack(targets[fight_target]);
+            fight_view = FIGHT_VIEW_WATCH;
+            return;
+        }
+        default: return;
+    }
+}
+
+static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
+    int targets[COMBATANT_MAX];
+    int n = combat_targets(targets, COMBATANT_MAX);
+    int target = (fight_view == FIGHT_VIEW_ATTACK && n > 0) ? targets[fight_target % n] : -1;
+    fight_draw_overlay(r, font, fight_view, fight_cursor_x, fight_cursor_y, target);
+
+    char weapon[40], status[96];
+    snprintf(weapon, sizeof(weapon), "Weapon: %s", weapon_def(gear_weapon())->name);
+    const char* labels[FIGHT_OPTION_COUNT] = { "Move", "Attack", "Wait", weapon };
+    int enabled[FIGHT_OPTION_COUNT];
+    for (int i = 0; i < FIGHT_OPTION_COUNT; i++) enabled[i] = fight_option_enabled(i);
+
+    switch (fight_view) {
+        case FIGHT_VIEW_MENU:
+            fight_draw_menu(r, font, labels, enabled, FIGHT_OPTION_COUNT, fight_selected, "Your move.");
+            break;
+        case FIGHT_VIEW_MOVE:
+            snprintf(status, sizeof(status), "Where to?   %s go   %s back", use_key(), back_key());
+            fight_draw_menu(r, font, labels, enabled, 0, -1, status);
+            break;
+        case FIGHT_VIEW_ATTACK:
+            snprintf(status, sizeof(status), "%s   %s strike   %s back",
+                     weapon_def(gear_weapon())->shape == ATTACK_SWEEP ? "Everything in reach" : "Pick a target",
+                     use_key(), back_key());
+            fight_draw_menu(r, font, labels, enabled, 0, -1, status);
+            break;
+        default:
+            fight_draw_menu(r, font, labels, enabled, 0, -1, combat_result() == COMBAT_ONGOING ? "" : "");
+            break;
+    }
+}
+
+/* ---- your character ---- */
+
+static void draw_character(SDL_Renderer* r, TTF_Font* font) {
+    static char lines[UI_LIST_MAX][80];
+    const char* rows[UI_LIST_MAX];
+    int n = 0;
+    snprintf(lines[n++], 80, "Health %d/%d    Psi %d    Fatigue %d",
+             world.player.health, stat_health_max(), stat_psi_max(), stat_fatigue_max());
+    snprintf(lines[n++], 80, "%s, %s", weapon_def(gear_weapon())->name, armor_def(gear_armor())->name);
+    for (int g = 0; g < (int)GROUP_COUNT && n < UI_LIST_MAX; g++) {
+        char row[80] = "";
+        int len = snprintf(row, sizeof(row), "%-9s", skill_group_stat((SkillGroup)g));
+        for (int s = 0; s < SKILL_COUNT; s++) {
+            if ((int)skill_group((Skill)s) != g) continue;
+            if (len > 50) { snprintf(lines[n++], 80, "%s", row); len = snprintf(row, sizeof(row), "%-9s", ""); }
+            len += snprintf(row + len, sizeof(row) - (size_t)len, " %s %d,", skill_name((Skill)s), skill_level((Skill)s));
+        }
+        if (len > 0 && row[len - 1] == ',') row[len - 1] = '\0';
+        snprintf(lines[n++], 80, "%s", row);
+    }
+    for (int i = 0; i < n; i++) rows[i] = lines[i];
+    draw_list_screen(r, font, "CHARACTER", rows, n, NULL, 0, -1,
+                     "Skills grow with use, against things that can still hurt you.");
+}
+
+/* ---- the armory: weapons and armor for on foot ---- */
+
+#define ARMORY_ROWS (WEAPON_COUNT + ARMOR_COUNT)
+static char armory_label[ARMORY_ROWS][96];
+static int  armory_kind[ARMORY_ROWS];    // 0 weapon, 1 armor
+static int  armory_item[ARMORY_ROWS];
+static int  armory_count = 0;
+
+static void build_armory(void) {
+    static const char* const SHAPES[] = { "jab", "sweep", "shot" };
+    armory_count = 0;
+    for (int w = 0; w < WEAPON_COUNT; w++) {
+        const WeaponDef* d = weapon_def((Weapon)w);
+        if (d->price <= 0 && !gear_owns_weapon((Weapon)w)) continue;
+        if (w == WEAPON_FISTS || w == WEAPON_CLAWS) continue;
+        const char* state = (int)gear_weapon() == w ? "equipped" : gear_owns_weapon((Weapon)w) ? "owned" : "";
+        char price[16];
+        snprintf(price, sizeof(price), "%d cr", d->price);
+        snprintf(armory_label[armory_count], 96, "%-14s %-6s %2d-%-2d  %8s", d->name, SHAPES[d->shape],
+                 d->damage_min, d->damage_max, state[0] ? state : price);
+        armory_kind[armory_count] = 0;
+        armory_item[armory_count++] = w;
+    }
+    for (int a = 1; a < ARMOR_COUNT; a++) {
+        const ArmorDef* d = armor_def((Armor)a);
+        const char* state = (int)gear_armor() == a ? "worn" : gear_owns_armor((Armor)a) ? "owned" : "";
+        char price[16];
+        snprintf(price, sizeof(price), "%d cr", d->price);
+        snprintf(armory_label[armory_count], 96, "%-14s %-6s  +%d    %8s", d->name, d->heavy ? "heavy" : "light",
+                 d->protection, state[0] ? state : price);
+        armory_kind[armory_count] = 1;
+        armory_item[armory_count++] = a;
+    }
+    if (armory_selected >= armory_count) armory_selected = armory_count - 1;
+}
+
+static void update_armory(const InputState* input) {
+    if (input->menu_up)   armory_selected = (armory_selected - 1 + armory_count) % armory_count;
+    if (input->menu_down) armory_selected = (armory_selected + 1) % armory_count;
+    if (!input->menu_confirm) return;
+
+    int item = armory_item[armory_selected];
+    if (armory_kind[armory_selected] == 0) {
+        Weapon w = (Weapon)item;
+        if (gear_owns_weapon(w))       gear_equip_weapon(w);
+        else if (gear_buy_weapon(w))   show_notice("Bought a %s.", weapon_def(w)->name);
+        else                           show_notice("Not enough credits.");
+    } else {
+        Armor a = (Armor)item;
+        if (gear_owns_armor(a))        gear_equip_armor(gear_armor() == a ? ARMOR_NONE : a);
+        else if (gear_buy_armor(a))    show_notice("Bought %s.", armor_def(a)->name);
+        else                           show_notice("Not enough credits.");
+    }
+    build_armory();
+    save_write();
+}
+
+static void draw_armory(SDL_Renderer* r, TTF_Font* font) {
+    const char* rows[ARMORY_ROWS];
+    for (int i = 0; i < armory_count; i++) rows[i] = armory_label[i];
+    char title[96], footer[64];
+    snprintf(title, sizeof(title), "Armory - %s", station_map_area_name(player.x, player.y));
+    snprintf(footer, sizeof(footer), "You have %d cr. Pick an owned piece to wear it.", credits_get());
+    const char* intro[1] = { "\"Nothing here is legal past the passages. Everything here is needed there.\"" };
+    draw_list_screen(r, font, title, intro, 1, rows, armory_count, armory_selected, footer);
 }
 
 void update_station_mode(const InputState* input) {
@@ -628,15 +942,41 @@ void update_station_mode(const InputState* input) {
         return;
     }
 
+    // Time heals, outside a fight.
+    if (screen != SCREEN_FIGHT) {
+        if (regen_from == 0 || regen_from > world.time.minutes) regen_from = world.time.minutes;
+        unsigned points = (world.time.minutes - regen_from) / REGEN_MINUTES;
+        if (points > 0) {
+            regen_from += points * REGEN_MINUTES;
+            int max = stat_health_max();
+            world.player.health += (int)points;
+            if (world.player.health > max) world.player.health = max;
+        }
+    }
+
     switch (screen) {
         case SCREEN_NONE:
             // ESC raises both pause and cancel; while walking it pauses.
             if (input->pause) {
+                pause_from = SCREEN_NONE;
                 screen = SCREEN_PAUSE;
                 pause_selected = PAUSE_RESUME;
                 return;
             }
             update_walking(input, dt);
+            return;
+
+        case SCREEN_FIGHT:
+            update_fight(input, dt);
+            return;
+
+        case SCREEN_CHARACTER:
+            if (input->menu_cancel || input->menu_confirm) screen = SCREEN_PAUSE;
+            return;
+
+        case SCREEN_ARMORY:
+            if (input->menu_cancel) { close_screens(); return; }
+            update_armory(input);
             return;
 
         case SCREEN_PAUSE:
@@ -837,12 +1177,16 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
     char location[160];
     describe_location(location, sizeof(location));
 
-    if (screen == SCREEN_PAUSE) {
+    if (screen == SCREEN_FIGHT) {
+        station_draw_top_bar(renderer, font, location);
+        draw_fight(renderer, font);
+    } else if (screen == SCREEN_PAUSE) {
+        if (pause_from == SCREEN_FIGHT) fight_draw_overlay(renderer, font, FIGHT_VIEW_WATCH, 0, 0, -1);
         station_draw_top_bar(renderer, font, location);
         char flight[40], camera[40];
         snprintf(flight, sizeof(flight), "Controls: %s", flight_model_name());
         snprintf(camera, sizeof(camera), "Camera: %s", camera_is_pinned() ? "Pinned" : "Fixed");
-        const char* options[PAUSE_OPTION_COUNT] = { "Resume", flight, camera, "Exit Game" };
+        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Character", flight, camera, "Exit Game" };
         draw_pause_menu(renderer, font, options, PAUSE_OPTION_COUNT, pause_selected);
     } else if (screen == SCREEN_NONE) {
         station_draw_top_bar(renderer, font, location);
@@ -858,6 +1202,8 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_TALK:   draw_talk(renderer, font);   break;
             case SCREEN_TRAVEL: draw_travel(renderer, font); break;
             case SCREEN_COUNTER: draw_counter(renderer, font); break;
+            case SCREEN_CHARACTER: draw_character(renderer, font); break;
+            case SCREEN_ARMORY: draw_armory(renderer, font); break;
             default: break;
         }
         char back[24];

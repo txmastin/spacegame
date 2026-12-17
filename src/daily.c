@@ -7,6 +7,7 @@
 #include "clock.h"
 #include "geo.h"
 #include "world.h"
+#include "foe.h"
 
 #include <stdio.h>
 
@@ -86,6 +87,7 @@ static void faction_drift(void) {
 
 static void run_day(int today) {
     rumor_step(today);     // yesterday's news first, so today's starts fresh
+    foes_daily(today);
     artifact_step(today);
 
     // Busy districts have more going on.

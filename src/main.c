@@ -22,6 +22,9 @@
 #include "people.h"
 #include "clock.h"
 #include "daily.h"
+#include "foe.h"
+#include "skills.h"
+#include "gear.h"
 #include <string.h>
 #include "mission.h"
 #include "credits.h"
@@ -61,6 +64,9 @@ int main(int argc, char** argv) {
     missions_init();
     station_map_init();
     people_generate();
+    foes_generate();
+    skills_init();
+    gear_init();
     clock_start();
     daily_start((unsigned)time(NULL));   // each new game unfolds its own way
     world.player.station = 0;
@@ -70,6 +76,13 @@ int main(int argc, char** argv) {
     int fresh = (argc > 1 && strcmp(argv[1], "--new") == 0);
     if (!fresh && save_load()) {
         SDL_Log("Loaded %s", save_path());
+
+        // A save from partway through development can lack whole systems.
+        // Fill in anything missing rather than throw the save away.
+        if (world.foe_count == 0) foes_generate();
+        if (world.player.skill[0] == 0) skills_init();
+        if (world.player.weapons_owned == 0) gear_init();
+        if (world.player.health <= 0) world.player.health = 1;
         station_mode_restore();
     } else {
         station_mode_reset();

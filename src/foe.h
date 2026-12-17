@@ -1,0 +1,64 @@
+#ifndef FOE_H
+#define FOE_H
+
+#include "gear.h"
+#include "walker.h"
+
+/* Hostile things on foot: vermin in the service passages, thugs on the way
+   to the outposts, pirates holding the far end of Halcyon. They stand where
+   they are, visible, until they notice you; then a fight starts in place.
+
+   The world never scales to you: a passage that killed you early stays
+   exactly as dangerous. The fallen come back a few days later. No graphics
+   here. */
+
+#define FOE_MAX        32
+#define FOE_RESPAWN_DAYS 3
+
+typedef enum {
+    FOE_VERMIN,
+    FOE_THUG,
+    FOE_PIRATE,
+    FOE_PIRATE_CAPTAIN,
+    FOE_KIND_COUNT
+} FoeKind;
+
+typedef struct {
+    const char* name;
+    int    health;
+    Weapon weapon;
+    int    skill;          // with that weapon, 1..100
+    int    protection;
+    float  turn_seconds;   // how long their timer takes to fill
+    int    move;           // tiles per turn
+    int    tier;           // how threatening, 1..5, for what you learn from them
+    int    sight;          // tiles they notice you from, lights up
+    int    credits_min, credits_max;
+    unsigned char r, g, b; // clothes, for the placeholder art
+    int    small;          // drawn as a critter
+} FoeDef;
+
+typedef struct {
+    unsigned char kind;
+    unsigned char alive;
+    signed char   station;
+    signed char   group;     // foes in a group fight together
+    short         x, y;
+    short         home_x, home_y;
+    Facing        facing;
+    int           down_day;  // when they fell
+} Foe;
+
+const FoeDef* foe_def(FoeKind kind);
+
+void foes_generate(void);     // needs station_map_init()
+int  foe_count(void);
+Foe* foe_get(int i);
+
+// The living foe standing on (x, y), or -1.
+int foe_at(int station, int x, int y);
+
+// The fallen return home after a few days. Called by the daily update.
+void foes_daily(int today);
+
+#endif // FOE_H

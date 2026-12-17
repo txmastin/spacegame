@@ -20,6 +20,8 @@ typedef struct {
     int   boost, brake;
     int   sprint;              // same controls as brake; used on foot in the station
     int   dpad_x, dpad_y;      // D-pad held, each -1..1; walks on foot
+    int   step_x, step_y;      // a direction newly pressed this frame (WASD,
+                               // arrows, D-pad or stick): moves a tile cursor
     int   hardpoint[HARDPOINT_MAX];   // see hardpoint bindings in input.c
 
     /* aiming */

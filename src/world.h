@@ -18,8 +18,11 @@
 #include "faction.h"
 #include "rumor.h"
 #include "artifact.h"
+#include "skills.h"
+#include "gear.h"
+#include "foe.h"
 
-#define WORLD_VERSION 4
+#define WORLD_VERSION 6
 
 typedef struct {
     int credits;
@@ -34,6 +37,15 @@ typedef struct {
     int    foot_x, foot_y;
     Facing foot_facing;
     int    foot_valid;   // 0 until the player has stood somewhere
+
+    /* On foot. */
+    int            health;
+    unsigned char  skill[SKILL_COUNT];
+    unsigned short skill_uses[SKILL_COUNT];   // toward the next level
+    unsigned       weapons_owned;             // bit per Weapon
+    int            weapon;
+    unsigned       armors_owned;              // bit per Armor
+    int            armor;
 } PlayerRecord;
 
 typedef struct {
@@ -75,6 +87,8 @@ typedef struct {
     int           influence[FACTION_COUNT];
     Rumor         rumors[RUMOR_MAX];
     ArtifactState artifacts[ARTIFACT_COUNT];
+    Foe           foes[FOE_MAX];
+    int           foe_count;
 } World;
 
 extern World world;

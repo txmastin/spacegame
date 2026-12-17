@@ -14,7 +14,7 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
     { "The Hub", 0, DSIZE_LARGE, FACTION_PORT_AUTHORITY,
       "ship work", "psionic teaching", "Crowded docks and petty theft",
       SHOP(DEST_MISSIONS) | SHOP(DEST_SHIPYARD) | SHOP(DEST_OUTFITTER) |
-      SHOP(DEST_TRADER) | SHOP(DEST_LOUNGE) },
+      SHOP(DEST_TRADER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) },
 
     { "Foundry Row", 0, DSIZE_MEDIUM, FACTION_PORT_DEVELOPMENT,
       "refining", "a hangar", "A strike brewing at the smelters",
@@ -35,7 +35,7 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
 
     { "Lantern Deck", 1, DSIZE_MEDIUM, FACTION_MERCENARY_GUILD,
       "weapons and armor", "a shuttle", "A gang war spilling into the passages",
-      SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) },
+      SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) },
 
     { "Gate Ward", 2, DSIZE_MEDIUM, FACTION_GOVERNOR,
       "law and records", "cheap goods", "The Governor's failing health",
@@ -110,7 +110,7 @@ int geo_district_has(int district, StationDest dest) {
 const char* station_dest_name(StationDest dest) {
     static const char* const NAMES[DEST_COUNT] = {
         "Mission Board", "Shipyard", "Ship Outfitter", "Ore Trader",
-        "Bar", "Hangar", "Tram Stop", "Shuttle Terminal"
+        "Bar", "Hangar", "Tram Stop", "Shuttle Terminal", "Armory"
     };
     if (dest < 0 || dest >= DEST_COUNT) return "";
     return NAMES[dest];
