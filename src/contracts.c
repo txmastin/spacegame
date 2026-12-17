@@ -1,0 +1,143 @@
+#include "contracts.h"
+#include "cargo.h"
+#include "reputation.h"
+#include "bounty.h"
+#include "credits.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static ContractRow rows[CONTRACT_MAX_ROWS];
+static int row_count = 0;
+
+// Maps a row back to what it acts on, parallel to `rows`.
+static int row_active_index[CONTRACT_MAX_ROWS];   // index into the active list
+static int row_offer_index[CONTRACT_MAX_ROWS];    // index into the board
+static int row_is_bounty[CONTRACT_MAX_ROWS];
+
+static ContractRow* push_row(ContractRowKind kind, int selectable) {
+    if (row_count >= CONTRACT_MAX_ROWS) return NULL;
+
+    ContractRow* row = &rows[row_count];
+    memset(row, 0, sizeof(*row));
+    row->kind = kind;
+    row->selectable = selectable;
+
+    row_active_index[row_count] = -1;
+    row_offer_index[row_count]  = -1;
+    row_is_bounty[row_count]    = 0;
+    row_count++;
+    return row;
+}
+
+void contracts_build(MissionFaction faction) {
+    row_count = 0;
+
+    ContractRow* offers = push_row(CONTRACT_ROW_HEADER, 0);
+    if (mission_faction_is_open(faction))
+        snprintf(offers->label, sizeof(offers->label), "Reputation: %d (%s)",
+                 reputation_get(faction), reputation_rank_name(faction));
+    else
+        // The only desk with nothing to list is the one with something to say.
+        snprintf(offers->label, sizeof(offers->label), "%s",
+                 mission_faction_blurb(faction));
+
+    // Contracts you hold are listed in the station's own panel, so the board
+    // only shows what you can act on here: anything ready to hand over to this
+    // desk right now.
+    for (int i = 0; i < mission_active_count(); i++) {
+        const Mission* m = mission_active_get(i);
+        if (m->faction != faction) continue;
+
+        int ready = mission_deliverable(i);
+        if (ready <= 0) continue;
+
+        ContractRow* row = push_row(CONTRACT_ROW_ACTIVE, 1);
+        if (!row) return;
+
+        char desc[64];
+        mission_describe(m, desc, sizeof(desc));
+        snprintf(row->label, sizeof(row->label), "%s", desc);
+        snprintf(row->value, sizeof(row->value), "%d/%d", m->progress, m->target);
+        snprintf(row->status, sizeof(row->status), "DELIVER %d", ready);
+        row->tinted = 1;
+        row->ore = m->ore;
+        row_active_index[row_count - 1] = i;
+    }
+
+    // The Port Authority holds the warrant, so this is where it is settled.
+    if (faction == MFACTION_PORT_AUTHORITY && bounty_pay_cost() > 0) {
+        int owed = bounty_pay_cost();
+        ContractRow* fine = push_row(CONTRACT_ROW_BOUNTY, 0);
+        if (!fine) return;
+
+        snprintf(fine->label, sizeof(fine->label), "Outstanding bounty");
+        snprintf(fine->value, sizeof(fine->value), "%d cr", owed);
+        snprintf(fine->status, sizeof(fine->status), "SETTLE");
+        fine->affordable = credits_get() >= owed;
+        fine->selectable = fine->affordable;
+        row_is_bounty[row_count - 1] = 1;
+    }
+
+    for (int i = 0; i < mission_board_count(faction); i++) {
+        const Mission* m = mission_board_get(faction, i);
+        int room = mission_active_count() < MAX_ACTIVE_MISSIONS;
+
+        ContractRow* row = push_row(CONTRACT_ROW_OFFER, !m->taken && room);
+        if (!row) return;
+
+        char desc[64];
+        mission_describe(m, desc, sizeof(desc));
+        snprintf(row->label, sizeof(row->label), "%s", desc);
+        snprintf(row->value, sizeof(row->value), "D%d  %6d cr", m->difficulty, m->reward);
+        if (m->taken) snprintf(row->status, sizeof(row->status), "ACCEPTED");
+        else if (!room) snprintf(row->status, sizeof(row->status), "no room");
+
+        if (m->type == MISSION_MINE) {
+            row->tinted = 1;
+            row->ore = m->ore;
+        }
+        row_offer_index[row_count - 1] = i;
+    }
+}
+
+int contracts_row_count(void) {
+    return row_count;
+}
+
+const ContractRow* contracts_get_row(int index) {
+    if (index < 0 || index >= row_count) return NULL;
+    return &rows[index];
+}
+
+int contracts_activate(MissionFaction faction, int index) {
+    if (index < 0 || index >= row_count) return 0;
+
+    int changed = 0;
+    if (row_is_bounty[index])
+        changed = bounty_pay() > 0;
+    else if (row_active_index[index] >= 0)
+        changed = mission_deliver(row_active_index[index]) > 0;
+    else if (row_offer_index[index] >= 0)
+        changed = mission_accept(faction, row_offer_index[index]);
+
+    contracts_build(faction);   // accepting or delivering reflows the list
+    return changed;
+}
+
+int contracts_next_selectable(int index, int dir) {
+    if (row_count == 0) return 0;
+
+    for (int step = 1; step <= row_count; step++) {
+        int candidate = (index + dir * step) % row_count;
+        if (candidate < 0) candidate += row_count;
+        if (rows[candidate].selectable) return candidate;
+    }
+    return index;
+}
+
+int contracts_first_selectable(void) {
+    for (int i = 0; i < row_count; i++)
+        if (rows[i].selectable) return i;
+    return 0;
+}

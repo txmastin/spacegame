@@ -1,17 +1,30 @@
 #include <SDL2/SDL.h>
 #include <SDL_ttf.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 
 #include "game_mode.h"
 #include "station_mode.h"
 #include "space_mode.h"
 #include "entity.h"
+#include "input.h"
+#include "render.h"
+#include "sprite.h"
+#include "camera.h"
+#include "cargo.h"
+#include "bounty.h"
+#include "reputation.h"
+#include "station.h"
+#include "mission.h"
+#include "credits.h"
+#include "ship.h"
+#include "difficulty.h"
 
-#define SCREEN_WIDTH 1920
-#define SCREEN_HEIGHT 1080
+#define DEBUG_CREDIT_GRANT 10000   // DEBUG: handed out by Select / F1
 
 int main(void) {
-    SDL_Init(SDL_INIT_VIDEO);
+    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
     if (TTF_Init() < 0) {
         fprintf(stderr, "TTF_Init failed: %s\n", TTF_GetError());
         return 1;
@@ -19,7 +32,7 @@ int main(void) {
 
     SDL_Window* window = SDL_CreateWindow("Space Game",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        SCREEN_WIDTH, SCREEN_HEIGHT, SDL_WINDOW_SHOWN);
+        VIEW_WIDTH, VIEW_HEIGHT, SDL_WINDOW_SHOWN);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
@@ -29,50 +42,83 @@ int main(void) {
         return 1;
     }
 
+    srand((unsigned)time(NULL));
+    input_init();
+    credits_init(0);
+    cargo_init();
+    bounty_init();
+    reputation_init();
+    station_init();
+    difficulty_init();
+    ship_init();
+    missions_init();
+
     GameMode current_mode = MODE_STATION;
     int running = 1;
 
     // Mode-specific state
     PlayerShip player;
-    init_space_mode(&player);  // initializes asteroids, enemies, player, etc.
+    // init_space_mode(&player);  // initializes asteroids, enemies, player, etc.
 
     Uint32 last_time = SDL_GetTicks();
-    const Uint8* keystate = SDL_GetKeyboardState(NULL);
-    Uint8 prev_keystate[SDL_NUM_SCANCODES] = {0};
 
     while (running) {
         SDL_Event event;
 
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) running = 0;
+            input_handle_event(&event);
         }
 
-        SDL_PumpEvents();  // updates key state before checking keys
+        input_update();
+        const InputState* input = input_get();
 
-        keystate = SDL_GetKeyboardState(NULL); // get updated key state
-        
-        if (keystate[SDL_SCANCODE_RETURN] && !prev_keystate[SDL_SCANCODE_RETURN]) {
-            if (current_mode == MODE_STATION) {
-                start_space_mode();  // new function
-                current_mode = MODE_SPACE;
-            } else {
-                current_mode = MODE_STATION;
-            }
+        // DEBUG: instant cash for trying out equipment. Delete this block, the
+        // `debug_credits` field, and its bindings in input.c when done testing.
+        if (input->debug_credits) {
+            credits_add(DEBUG_CREDIT_GRANT);
+            SDL_Log("DEBUG: +%d credits (balance %d)", DEBUG_CREDIT_GRANT, credits_get());
         }
-        
-        SDL_memcpy(prev_keystate, keystate, SDL_NUM_SCANCODES); // store old
+
         
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
 
         if (current_mode == MODE_STATION) {
-            update_station_mode(keystate);
-            draw_station_mode(renderer);
+            update_station_mode(input);
+            draw_station_mode(renderer, font);
+
+            // Walking into the hangar is the only way out to space now.
+            if (station_take_launch_request()) {
+                start_space_mode();
+                init_space_mode(&player);
+                current_mode = MODE_SPACE;
+                // The interact press is spent here, so space mode does not read
+                // it again as a docking request on the same frame.
+                input_consume_edges();
+            }
         } else if (current_mode == MODE_SPACE) {
-            if (get_space_mode_time_remaining() == 0)
+            // With the port gone there is nothing to return to, so the run
+            // simply never ends. That is the whole joke.
+            if (player.destroyed && station_is_alive()) {
+                // Ship destroyed: contracts and hull are both forfeit.
+                mission_abandon_all();
+                ship_destroy();
+                mission_board_generate();
+                station_mode_reset();
                 current_mode = MODE_STATION;
-            else
-            update_space_mode(&player, renderer, keystate, font);
+            }
+            else {
+                SpaceAction action = update_space_mode(&player, renderer, input, font);
+                if (action == SPACE_ACTION_REDOCK) {
+                    mission_turn_in_completed();
+                    mission_board_generate();
+                    station_mode_reset();
+                    current_mode = MODE_STATION;
+                } else if (action == SPACE_ACTION_EXIT) {
+                    running = 0;
+                }
+            }
         }
 
         SDL_RenderPresent(renderer);
@@ -82,6 +128,9 @@ int main(void) {
         last_time = SDL_GetTicks();
     }
 
+    input_shutdown();
+    render_shutdown();          // the pinned camera's offscreen target
+    sprite_shutdown();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     TTF_CloseFont(font);

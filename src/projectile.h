@@ -6,8 +6,10 @@
 
 #define MAX_PROJECTILES 1028
 
-void spawn_projectile(Projectile projectiles[], float x, float y, float angle, int owner);
-void update_projectiles(Projectile projectiles[], int count);
+/* `fleet` is a FleetArt: whose round it is, and so which art it flies in. */
+void spawn_projectile(Projectile projectiles[], float x, float y, float angle,
+                      int owner, int fleet);
+void update_projectiles(Projectile projectiles[], int count, float focus_x, float focus_y);
 void clear_projectiles(Projectile projectiles[], int count);
 
 #endif

@@ -1,7 +1,9 @@
 #include "projectile.h"
+#include "anim.h"
 #include <math.h>
 
-void spawn_projectile(Projectile projectiles[], float x, float y, float angle, int owner) {
+void spawn_projectile(Projectile projectiles[], float x, float y, float angle,
+                      int owner, int fleet) {
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         if (!projectiles[i].alive) {
             projectiles[i].x = x;
@@ -17,13 +19,15 @@ void spawn_projectile(Projectile projectiles[], float x, float y, float angle, i
             projectiles[i].angle = angle;
             projectiles[i].alive = 1;
             projectiles[i].owner = owner;
+            projectiles[i].fleet = fleet;
+            projectiles[i].spawn_time = SDL_GetTicks();
             break;
         }
     }
 }
 
 
-void update_projectiles(Projectile projectiles[], int count) {
+void update_projectiles(Projectile projectiles[], int count, float focus_x, float focus_y) {
     for (int i = 0; i < count; i++) {
         if (!projectiles[i].alive) continue;
 
@@ -31,8 +35,8 @@ void update_projectiles(Projectile projectiles[], int count) {
         projectiles[i].y += projectiles[i].vy;
 
         // Kill offscreen projectiles
-        if (projectiles[i].x < -50 || projectiles[i].x > 1920 + 50 ||
-            projectiles[i].y < -50 || projectiles[i].y > 1080 + 50) {
+        if (out_of_range(projectiles[i].x, projectiles[i].y, focus_x, focus_y,
+                         DESPAWN_PROJECTILE_RADIUS)) {
             projectiles[i].alive = 0;
         }
 

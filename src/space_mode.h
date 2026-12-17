@@ -2,9 +2,18 @@
 #include <SDL2/SDL.h>
 #include <SDL_ttf.h>
 #include "entity.h"
+#include "input.h"
+
+// What the space mode is asking the main loop to do after a frame.
+typedef enum {
+    SPACE_ACTION_NONE,
+    SPACE_ACTION_REDOCK,   // fly home and hand in finished contracts
+    SPACE_ACTION_EXIT      // quit the game
+} SpaceAction;
 
 void init_space_mode(PlayerShip* player);
 void start_space_mode(void);
-void update_space_mode(PlayerShip* player, SDL_Renderer* renderer, const Uint8* keystate, TTF_Font* font);
-Uint32 get_space_mode_time_remaining(void);
+SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
+                              const InputState* input, TTF_Font* font);
+int space_mode_is_paused(void);
 

@@ -1,4 +1,14 @@
 #include "collision.h"
+#include "mission.h"
+#include "mining.h"
+#include "fragment.h"
+#include "cargo.h"
+#include "credits.h"
+#include <stdlib.h>
+#include "ship.h"
+#include "npc.h"
+#include "bounty.h"
+#include "station.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -16,11 +26,53 @@ static int check_circle_point(float cx, float cy, float radius, float px, float 
     return (dx * dx + dy * dy) <= radius * radius;
 }
 
+// What destroying a hostile costs or credits you. Only actual pirates count
+// toward kill contracts -- murdering civilians and police is not bounty work.
+static void hostile_destroyed(Enemy* enemy, PlayerShip* player,
+                              Fragment fragments[], int fcount,
+                              int threat_level, Uint32 now) {
+    switch (enemy->faction) {
+        case FACTION_POLICE:
+            bounty_add(BOUNTY_POLICE_KILL);
+            break;
+        case FACTION_CIVILIAN:
+            bounty_add(BOUNTY_CIVILIAN_FINISH);
+            // It was still a prospector carrying a hold, however it died.
+            npc_drop_loot_at(enemy->x, enemy->y, enemy->vx, enemy->vy,
+                             fragments, fcount, threat_level, now);
+            credits_add(150 + rand() % 250);
+            break;
+        case FACTION_PIRATE:
+        default:
+            player->pirates_eliminated += 1;
+            mission_report_kill(1);
+            break;
+    }
+    enemy->alive = 0;
+}
+
+// Everything that happens when a civilian hull is hit: it dies and pays out, or
+// it breaks off and starts shooting back.
+static void hit_civilian(NpcMiner* miner, int damage,
+                         Enemy enemies[], int ecount,
+                         Fragment fragments[], int fcount,
+                         int threat_level, Uint32 now) {
+    NpcMiner wreck = *miner;   // the loot needs its position after it is cleared
+
+    if (npc_take_damage(miner, damage, enemies, ecount)) {
+        npc_drop_loot(&wreck, fragments, fcount, threat_level, now);
+        credits_add(150 + rand() % 250);   // salvage recovered on the spot
+    }
+}
+
 void handle_collisions(
     PlayerShip* player,
     Projectile projectiles[], int pcount,
     Asteroid asteroids[], int acount,
     Enemy enemies[], int ecount,
+    Fragment fragments[], int fcount,
+    NpcMiner miners[], int ncount,
+    int threat_level,
     Uint32 current_time
 ) {
     SDL_Rect player_rect = {
@@ -34,23 +86,20 @@ void handle_collisions(
     for (int i = 0; i < pcount; i++) {
         if (!projectiles[i].alive) continue;
 
-        // Player hit by projectile
+        // Player hit by projectile: shields first, then the hull.
         if (projectiles[i].owner == 1 && check_collision_circle_rect(projectiles[i].x, projectiles[i].y, 2.0f, player_rect)) {
-            SDL_Delay(1000);
+            projectiles[i].alive = 0;
 
-            player->x = (1920 - player->width) / 2.0f;
-            player->y = (1080 - player->height) / 2.0f;
-            player->vx = player->vy = player->ax = player->ay = 0;
-            player->material_collected = 0;
-            player->pirates_eliminated =0;
-            for (int j = 0; j < pcount; j++) {
-                projectiles[j].alive = 0;
+            if (ship_take_damage(ENEMY_SHOT_DAMAGE, current_time)) {
+                // The hull is gone. Everything aboard goes with it.
+                player->destroyed = 1;
+                player->vx = player->vy = player->ax = player->ay = 0;
+                cargo_clear();
+                for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
+                for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
+                return;
             }
-            for (int j = 0; j < ecount; j++) {
-                enemies[j].alive = 0;
-            }
-            
-            return;
+            continue;
         }
 
         // Projectiles hit asteroids (but don't damage them)
@@ -65,6 +114,33 @@ void handle_collisions(
             }
         }
     
+        // Projectile hits the spaceport itself
+        if (projectiles[i].alive && projectiles[i].owner == 0 && station_is_alive()) {
+            float dx = STATION_X - projectiles[i].x;
+            float dy = STATION_Y - projectiles[i].y;
+            if (dx * dx + dy * dy < STATION_RADIUS * STATION_RADIUS) {
+                projectiles[i].alive = 0;
+                station_take_damage(CANNON_DAMAGE, fragments, fcount, current_time);
+                continue;
+            }
+        }
+
+        // Projectile hits a civilian prospector
+        if (projectiles[i].alive && projectiles[i].owner == 0) {
+            for (int j = 0; j < ncount; j++) {
+                if (!miners[j].alive) continue;
+
+                float dx = miners[j].x - projectiles[i].x;
+                float dy = miners[j].y - projectiles[i].y;
+                if (dx * dx + dy * dy < ENEMY_HIT_RADIUS * ENEMY_HIT_RADIUS) {
+                    projectiles[i].alive = 0;
+                    hit_civilian(&miners[j], CANNON_DAMAGE, enemies, ecount,
+                                 fragments, fcount, threat_level, current_time);
+                    break;
+                }
+            }
+        }
+
         // Projectile hits enemy
         
         if (projectiles[i].alive && projectiles[i].owner == 0) {
@@ -75,44 +151,136 @@ void handle_collisions(
                 float dy = enemies[j].y - projectiles[i].y;
                 float dist2 = dx * dx + dy * dy;
 
-                float hit_radius = 16.0f;  // slightly larger than enemy sprite
-
-                if (dist2 < hit_radius * hit_radius) {
-                    enemies[j].alive = 0;
+                if (dist2 < ENEMY_HIT_RADIUS * ENEMY_HIT_RADIUS) {
                     projectiles[i].alive = 0;
-                    player->pirates_eliminated += 1;
+                    enemies[j].health -= CANNON_DAMAGE;
+
+                    if (enemies[j].health <= 0)
+                        hostile_destroyed(&enemies[j], player, fragments, fcount,
+                                          threat_level, current_time);
                     break;
                 }
             }
         }
     }
 
-    // Mining beam logic
-    float px = player->x + player->width / 2.0f;
-    float py = player->y + player->height / 2.0f;
+    // Mining beam logic. Two independent beams may be cutting at once: the
+    // auto-miner works rock on its own, while the hand-aimed laser still fires
+    // whenever its trigger is held and is the only one that will hit a pirate.
+    for (int i = 0; i < acount; i++)
+        asteroids[i].being_mined = 0;
 
-    static Uint32 last_mine_time = 0;
-    if (current_time - last_mine_time >= 1000) {
-        last_mine_time = current_time;
-        for (int i = 0; i < acount; i++) {
-            if (!asteroids[i].alive) continue;
+    static Uint32 last_auto_mine_time = 0;
+    static Uint32 last_manual_mine_time = 0;
 
-            asteroids[i].being_mined = 0;
-            float dx = asteroids[i].x - px;
-            float dy = asteroids[i].y - py;
-            float dist2 = dx * dx + dy * dy;
+    if (player->mining_range > 0.0f) {
+        if (player->mining_auto) {
+            MiningBeam beam = mining_trace_auto(player, asteroids, acount);
+            if (beam.hit) {
+                Asteroid* target = &asteroids[beam.index];
+                target->being_mined = 1;
 
-            if (dist2 < 100 * 100) {
-                asteroids[i].being_mined = 1;
-                asteroids[i].hits_taken++;
-                if (asteroids[i].hits_taken >= asteroids[i].hits_required) {
-                    asteroids[i].alive = 0;
-                    player->material_collected += (int)(asteroids[i].radius * 5.0f);
+                if (current_time - last_auto_mine_time >= 1000) {
+                    last_auto_mine_time = current_time;
+                    target->hits_taken++;
+                    if (target->hits_taken >= target->hits_required) {
+                        int yield = (int)(target->radius) / 2;
+                        target->alive = 0;
+                        fragments_burst(fragments, fcount, target->x, target->y,
+                                        target->vx, target->vy,
+                                        target->composition, yield, current_time);
+                    }
+                }
+            }
+        }
+
+        if (player->mining_manual) {
+            MiningBeam beam = mining_trace_aimed(player, asteroids, acount,
+                                                 enemies, ecount, miners, ncount);
+
+            if (beam.hit && beam.kind == BEAM_HIT_ASTEROID) {
+                Asteroid* target = &asteroids[beam.index];
+                target->being_mined = 1;
+
+                if (current_time - last_manual_mine_time >= 1000) {
+                    last_manual_mine_time = current_time;
+                    target->hits_taken++;
+                    if (target->hits_taken >= target->hits_required) {
+                        int yield = (int)(target->radius) / 2;
+                        target->alive = 0;
+                        fragments_burst(fragments, fcount, target->x, target->y,
+                                        target->vx, target->vy,
+                                        target->composition, yield, current_time);
+                    }
+                }
+            } else if (beam.hit && beam.kind == BEAM_HIT_STATION) {
+                static Uint32 last_station_burn = 0;
+                if (current_time - last_station_burn >= MINING_BEAM_TICK_MS) {
+                    last_station_burn = current_time;
+                    station_take_damage(MINING_BEAM_DAMAGE, fragments, fcount, current_time);
+                }
+            } else if (beam.hit && beam.kind == BEAM_HIT_NPC) {
+                static Uint32 last_civilian_burn = 0;
+                if (current_time - last_civilian_burn >= MINING_BEAM_TICK_MS) {
+                    last_civilian_burn = current_time;
+                    hit_civilian(&miners[beam.index], MINING_BEAM_DAMAGE,
+                                 enemies, ecount, fragments, fcount,
+                                 threat_level, current_time);
+                }
+            } else if (beam.hit && beam.kind == BEAM_HIT_ENEMY) {
+                // Its own cadence, so burning a pirate never starves the rock
+                // mining timer and vice versa.
+                static Uint32 last_beam_damage_time = 0;
+                if (current_time - last_beam_damage_time >= MINING_BEAM_TICK_MS) {
+                    last_beam_damage_time = current_time;
+
+                    Enemy* target = &enemies[beam.index];
+                    target->health -= MINING_BEAM_DAMAGE;
+                    if (target->health <= 0)
+                        hostile_destroyed(target, player, fragments, fcount,
+                                          threat_level, current_time);
                 }
             }
         }
     }
-   
+
+    // Ramming a prospector: it takes the hit and so do you.
+    for (int i = 0; i < ncount; i++) {
+        if (!miners[i].alive) continue;
+
+        float dx = (player->x + player->width / 2.0f) - miners[i].x;
+        float dy = (player->y + player->height / 2.0f) - miners[i].y;
+        float dist_sq = dx * dx + dy * dy;
+        float min_dist = ENEMY_HIT_RADIUS + player->width / 2.0f;
+        if (dist_sq >= min_dist * min_dist) continue;
+
+        float dist = sqrtf(dist_sq);
+        if (dist < 0.01f) dist = 0.01f;
+        float nx = dx / dist, ny = dy / dist;
+
+        float dot = (player->vx - miners[i].vx) * nx + (player->vy - miners[i].vy) * ny;
+        if (dot >= 0.0f) continue;   // already separating
+
+        player->vx -= dot * nx;
+        player->vy -= dot * ny;
+
+        float closing = -dot;
+        int damage = (closing > RAM_DAMAGE_THRESHOLD)
+                   ? (int)((closing - RAM_DAMAGE_THRESHOLD) * RAM_DAMAGE_PER_SPEED)
+                   : 1;   // even a nudge counts as an assault
+        hit_civilian(&miners[i], damage, enemies, ecount,
+                     fragments, fcount, threat_level, current_time);
+
+        if (ship_take_damage(damage, current_time)) {
+            player->destroyed = 1;
+            player->vx = player->vy = player->ax = player->ay = 0;
+            cargo_clear();
+            for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
+            for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
+            return;
+        }
+    }
+
     // Asteroid logic
     for (int i = 0; i < acount; i++) {
         if (!asteroids[i].alive) continue;
@@ -143,6 +311,22 @@ void handle_collisions(
                 // Asteroid gains a small amount of motion
                 asteroids[i].vx += 0.1f * impulse * nx;
                 asteroids[i].vy += 0.1f * impulse * ny;
+
+                // Hitting rock hurts, in proportion to how hard you hit it. The
+                // impulse above flips the approach into a separation, so a given
+                // impact can only be charged once.
+                float closing = -dot;
+                if (closing > RAM_DAMAGE_THRESHOLD) {
+                    int damage = (int)((closing - RAM_DAMAGE_THRESHOLD) * RAM_DAMAGE_PER_SPEED);
+                    if (damage > 0 && ship_take_damage(damage, current_time)) {
+                        player->destroyed = 1;
+                        player->vx = player->vy = player->ax = player->ay = 0;
+                        cargo_clear();
+                        for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
+                        for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
+                        return;
+                    }
+                }
             }
         }
          

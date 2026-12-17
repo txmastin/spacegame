@@ -4,7 +4,77 @@
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include "entity.h"
+#include "mission.h"
 
-void draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player);
+// Draws one line of text at (x, y). If strike is non-zero a line is drawn
+// through it. Returns the height of the rendered line.
+int draw_text(SDL_Renderer* renderer, TTF_Font* font, const char* text,
+              int x, int y, SDL_Color color, int strike);
+
+// Draws the space-mode stat box. Returns the y coordinate of its bottom edge.
+int draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player);
+
+/* The two flight-HUD boxes can be collapsed to just their title line, so the
+   left edge of the screen can be cleared when it is in the way. */
+void ui_toggle_contracts_panel(void);
+void ui_toggle_hold_panel(void);
+int  ui_contracts_panel_expanded(void);
+int  ui_hold_panel_expanded(void);
+
+// Draws the active objectives, anchored below the stat box. Returns its bottom.
+int draw_mission_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y);
+
+// Draws the ore manifest for the current hold.
+void draw_cargo_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y);
+
+// Draws the station's ore trader screen.
+void draw_trader_screen(SDL_Renderer* renderer, TTF_Font* font);
+
+// Points the way home: an edge arrow and range readout while the spaceport is
+// off screen, and the docking prompt once the ship is close enough.
+void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player);
+
+/* The station has room to breathe, so its panels use their own larger metrics
+   rather than the tight ones the flight HUD needs. */
+#define STATION_PANEL_X    560
+#define STATION_PANEL_Y    130
+#define STATION_PANEL_MIN_W 1300
+#define STATION_PAD          20
+#define STATION_ROW_GAP      10
+
+#define STATION_COLUMN_X    60
+#define STATION_COLUMN_W   460   // wide enough for a full contract or ore row
+
+// Draws the station's vertical destination tabs down the left.
+void draw_station_tabs(SDL_Renderer* renderer, TTF_Font* font,
+                       const char* const names[], int count,
+                       int selected, int focused);
+
+// Draws a hangar-style row panel under the given title.
+void draw_hangar_screen(SDL_Renderer* renderer, TTF_Font* font,
+                        const char* title, int selected);
+
+// Draws the hangar with a tab strip across the ships you own.
+void draw_fleet_screen(SDL_Renderer* renderer, TTF_Font* font, int selected);
+
+// Draws the yes/no prompt asking whether to fit a part just bought.
+void draw_install_prompt(SDL_Renderer* renderer, TTF_Font* font,
+                         const char* part, int yes_selected);
+
+// Left-column reference boxes: what you are carrying and what you owe. Each
+// returns the y coordinate just below itself, so they can be stacked.
+int draw_station_contracts(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int w);
+int draw_station_hold(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int w);
+
+// Draws the station mission board with `selected` highlighted.
+void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
+                        MissionFaction tab, int selected);
+
+// Draws the lounge roster with `selected` highlighted.
+void draw_lounge_screen(SDL_Renderer* renderer, TTF_Font* font, int selected);
+
+// Draws a centred pause menu over the frozen scene.
+void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
+                     const char* const options[], int count, int selected);
 
 #endif // UI_H
