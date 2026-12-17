@@ -1,4 +1,5 @@
 #include "render.h"
+#include "pixel.h"
 #include "mining.h"
 #include "fragment.h"
 #include "camera.h"
@@ -94,32 +95,41 @@ float world_pass_turn(void) {
     return camera_pass_open() ? pass_turn : 0.0f;
 }
 
-void fill_world_rect(SDL_Renderer* renderer, SDL_FRect rect, SDL_Color color) {
+/* A bar that reads level and sits `lift` above (cx, cy) on screen, however
+   the pinned camera has turned the world: the background, then the `ratio`
+   share of it filled from the left. Both share one frame, so a part-full bar
+   never slides off its background. */
+static void draw_level_bar(SDL_Renderer* renderer, float cx, float cy, float lift,
+                           float w, float h, float ratio, SDL_Color bg, SDL_Color fg) {
     float turn = world_pass_turn();
-    if (turn == 0.0f) {
-        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-        SDL_RenderFillRectF(renderer, &rect);
-        return;
-    }
-
-    // Turned the opposite way about its own middle, so the composite's rotation
-    // leaves it level on screen.
     float ca = cosf(-turn), sa = sinf(-turn);
-    float cx = rect.x + rect.w / 2.0f, cy = rect.y + rect.h / 2.0f;
-    float hw = rect.w / 2.0f, hh = rect.h / 2.0f;
-    float lx[4] = { -hw, +hw, +hw, -hw };
-    float ly[4] = { -hh, -hh, +hh, +hh };
 
-    SDL_Vertex quad[4];
-    for (int i = 0; i < 4; i++) {
-        quad[i].position.x  = cx + lx[i] * ca - ly[i] * sa;
-        quad[i].position.y  = cy + lx[i] * sa + ly[i] * ca;
-        quad[i].tex_coord.x = 0.0f;
-        quad[i].tex_coord.y = 0.0f;
-        quad[i].color = color;
+    // Screen-space offsets, turned back into the world pass.
+    #define PLACE(ox, oy, outx, outy) do {          \
+        float sx_ = (ox), sy_ = (oy);               \
+        outx = cx + sx_ * ca - sy_ * sa;            \
+        outy = cy + sx_ * sa + sy_ * ca;            \
+    } while (0)
+
+    for (int layer = 0; layer < 2; layer++) {
+        float x0 = -w / 2.0f;
+        float x1 = (layer == 0) ? w / 2.0f : x0 + w * ratio;
+        if (x1 <= x0) continue;
+        float y0 = -lift - h, y1 = -lift;
+        SDL_Color c = (layer == 0) ? bg : fg;
+
+        float lx[4] = { x0, x1, x1, x0 };
+        float ly[4] = { y0, y0, y1, y1 };
+        SDL_Vertex quad[4];
+        for (int i = 0; i < 4; i++) {
+            PLACE(lx[i], ly[i], quad[i].position.x, quad[i].position.y);
+            quad[i].tex_coord.x = quad[i].tex_coord.y = 0.0f;
+            quad[i].color = c;
+        }
+        const int order[6] = { 0, 1, 2, 0, 2, 3 };
+        SDL_RenderGeometry(renderer, NULL, quad, 4, order, 6);
     }
-    const int order[6] = { 0, 1, 2, 0, 2, 3 };
-    SDL_RenderGeometry(renderer, NULL, quad, 4, order, 6);
+    #undef PLACE
 }
 
 void world_pass_begin(SDL_Renderer* renderer, float ship_angle) {
@@ -224,7 +234,7 @@ static void draw_player_shield_bubble(SDL_Renderer* renderer, float cx, float cy
         SDL_Color fade = { 255, 255, 255, (Uint8)(70 + 185 * strength) };
         sprite_draw_frame(renderer, envelope,
                           cls->shield.frame_w, cls->shield.frame_h, frame,
-                          cx, cy, cls->scale, angle, fade);
+                          cx, cy, PIXEL_SCALE, angle, fade);
         return;
     }
 
@@ -254,7 +264,7 @@ void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player) {
     SDL_Texture* hull = cls ? sheet_texture(renderer, &cls->hull) : NULL;
     if (hull) {
         sprite_draw_frame(renderer, hull, cls->hull.frame_w, cls->hull.frame_h, 0,
-                          cx, cy, cls->scale, a, (SDL_Color){ 255, 255, 255, 255 });
+                          cx, cy, PIXEL_SCALE, a, (SDL_Color){ 255, 255, 255, 255 });
         draw_player_shield_bubble(renderer, cx, cy, a);
         return;
     }
@@ -296,8 +306,8 @@ void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player) {
 
 /* A rock, drawn from its mineral's art. The sprite is a big square frame with
    the stone sitting in the middle of it, so it is scaled by how much of that
-   frame the stone actually covers -- that way a 20px rock and a 50px one both
-   come out the size their radius says they are. */
+   frame the stone actually covers -- measured per image -- so every rock comes
+   out the size of the circle it collides as. */
 static int draw_asteroid_art(SDL_Renderer* renderer, const Asteroid* rock,
                              float cx, float cy) {
     const SpriteSheet* art = rock_art(rock->dominant_ore, rock->art);
@@ -305,7 +315,7 @@ static int draw_asteroid_art(SDL_Renderer* renderer, const Asteroid* rock,
     if (!texture) return 0;
 
     float frame = (art->frame_w > 0) ? (float)art->frame_w : 700.0f;
-    float scale = (rock->radius * 2.0f) / (frame * ROCK_INK_FRACTION);
+    float scale = (rock->radius * 2.0f) / (frame * rock_ink_fraction(art));
 
     sprite_draw_frame(renderer, texture, art->frame_w, art->frame_h, 0,
                       cx, cy, scale, rock->angle,
@@ -344,22 +354,10 @@ void draw_asteroids(SDL_Renderer* renderer, Asteroid asteroids[], int acount) {
             float health_ratio = 1.0f - (float)asteroids[i].hits_taken / (float)asteroids[i].hits_required;
             if (health_ratio < 0.0f) health_ratio = 0.0f;
 
-            float bar_width = asteroids[i].radius * 2;
-            float bar_height = 4;
-
-            SDL_FRect bar_bg = {
-                ax - bar_width / 2.0f,
-                ay - asteroids[i].radius - 10,
-                bar_width,
-                bar_height
-            };
-
-            SDL_FRect bar_fg = bar_bg;
-            bar_fg.w *= health_ratio;
-
-            // Level on screen, whichever way the world is turned.
-            fill_world_rect(renderer, bar_bg, (SDL_Color){ 60, 60, 60, 255 });
-            fill_world_rect(renderer, bar_fg, (SDL_Color){ 255, 255, 255, 255 });
+            draw_level_bar(renderer, ax, ay, asteroids[i].radius + 10.0f,
+                           asteroids[i].radius * 2.0f, 4.0f, health_ratio,
+                           (SDL_Color){ 60, 60, 60, 255 },
+                           (SDL_Color){ 255, 255, 255, 255 });
         }
     }
 }
@@ -454,7 +452,7 @@ static int draw_npc_hull(SDL_Renderer* renderer, FleetArt fleet, int art,
     SDL_Color tint = livery ? (SDL_Color){ livery->r, livery->g, livery->b, 255 }
                             : (SDL_Color){ 255, 255, 255, 255 };
     sprite_draw_frame(renderer, texture, design->sheet.frame_w, design->sheet.frame_h,
-                      0, cx, cy, design->scale, angle, tint);
+                      0, cx, cy, PIXEL_SCALE, angle, tint);
     return 1;
 }
 
@@ -577,12 +575,15 @@ static void draw_beam_sheet(SDL_Renderer* renderer, float x0, float y0,
     float ux = dx / length, uy = dy / length;
 
     for (int i = 0; i < tiles; i++) {
-        float along = (i + 0.5f) * step;
-        if (along - step / 2.0f > length) break;
+        float start = i * step;
+        if (start >= length) break;
+        float along = start + step / 2.0f;
 
-        sprite_draw_frame(renderer, ray, beam->frame_w, beam->frame_h,
-                          base + i, x0 + ux * along, y0 + uy * along,
-                          BEAM_SCALE, angle, tint);
+        // The last tile is cut short, so the beam ends where it hits.
+        float keep = (length - start) / step;
+        sprite_draw_frame_tail(renderer, ray, beam->frame_w, beam->frame_h,
+                               base + i, x0 + ux * along, y0 + uy * along,
+                               BEAM_SCALE, angle, tint, keep);
     }
 }
 
@@ -630,17 +631,10 @@ static void draw_enemy_health(SDL_Renderer* renderer, const Enemy* enemy) {
     float ratio = (float)enemy->health / (float)enemy->max_health;
     if (ratio < 0.0f) ratio = 0.0f;
 
-    float width = 34.0f;
-    SDL_FRect bar_bg = {
-        enemy->x - camera_x() - width / 2.0f,
-        enemy->y - camera_y() - 30.0f,
-        width, 4.0f
-    };
-    SDL_FRect bar_fg = bar_bg;
-    bar_fg.w *= ratio;
-
-    fill_world_rect(renderer, bar_bg, (SDL_Color){ 60, 60, 60, 255 });
-    fill_world_rect(renderer, bar_fg, (SDL_Color){ 255, 90, 90, 255 });
+    // Sized to the hull, which is drawn at the shared pixel scale.
+    draw_level_bar(renderer, enemy->x - camera_x(), enemy->y - camera_y(),
+                   ENEMY_HIT_RADIUS + 10.0f, 17.0f * PIXEL_SCALE, 4.0f, ratio,
+                   (SDL_Color){ 60, 60, 60, 255 }, (SDL_Color){ 255, 90, 90, 255 });
 }
 
 void draw_enemies(SDL_Renderer* renderer, const Enemy enemies[], int ecount) {

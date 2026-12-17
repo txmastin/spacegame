@@ -19,6 +19,7 @@ typedef struct {
     float turn;                // -1..1 torque: right stick X, or the arrow keys
     int   boost, brake;
     int   sprint;              // same controls as brake; used on foot in the station
+    int   dpad_x, dpad_y;      // D-pad held, each -1..1; walks on foot
     int   hardpoint[HARDPOINT_MAX];   // see hardpoint bindings in input.c
 
     /* aiming */
@@ -32,7 +33,8 @@ typedef struct {
     int menu_left, menu_right;   // switching tabs on a screen
     int pause, interact, launch;
     int toggle_contracts, toggle_hold;   // collapse/expand the flight HUD boxes
-    int debug_credits;         // DEBUG: Select / F1 tops up the wallet
+    int debug_credits;
+    int debug_view;            // DEBUG: F3 shows the world's artifacts and rumors         // DEBUG: Select / F1 tops up the wallet
 } InputState;
 
 void input_init(void);

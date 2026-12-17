@@ -1,4 +1,5 @@
 #include "ship.h"
+#include "pixel.h"
 #include "world.h"
 #include "credits.h"
 
@@ -32,8 +33,9 @@ static Uint32 last_regen_tick = 0;
 #define ART_WAVE       { KLAED "/Projectiles/PNGs/Kla'ed - Wave.png",       64, 64, 6, 60 }
 
 /* The hit box a hull with no class to speak of falls back to -- about a
-   Scout's, which is what the ship was before the sprites went in. */
-#define DEFAULT_HIT_SIZE 24
+   Scout's, which is what the ship was before the sprites went in. In art
+   pixels, like the hit sizes below. */
+#define DEFAULT_HIT_SIZE 17
 
 /* The line-up. Price and hull climb all the way up; guns and auxiliaries do
    not move in step, because the hulls have different jobs -- the torpedo boat
@@ -41,39 +43,39 @@ static Uint32 last_regen_tick = 0;
    hardpoints and eight auxiliaries are the ceilings the arrays are sized for.
    The Scout keeps two hardpoints: the free starter has to be able to carry a
    cannon beside the laser it comes with. The capitals are drawn from 128px
-   frames, so they carry a smaller scale to suit. */
+   frames, so at the shared PIXEL_SCALE they are twice the size on screen. */
 static const ShipClassDef SHIP_CLASSES[SHIP_CLASS_COUNT] = {
-    { "Scout",          3200, 2, 2,  90, 24,
+    { "Scout",          3200, 2, 2,  90, 17,
       HULL_ART("Scout", 64),        SHIELD_ART("Scout", 64, 14),
-      ART_BULLET,     ART_RAY,  1.4f },
+      ART_BULLET,     ART_RAY },
 
-    { "Fighter",        6500, 2, 3, 120, 26,
+    { "Fighter",        6500, 2, 3, 120, 19,
       HULL_ART("Fighter", 64),      SHIELD_ART("Fighter", 64, 10),
-      ART_BULLET,     ART_RAY,  1.4f },
+      ART_BULLET,     ART_RAY },
 
-    { "Bomber",        11000, 3, 3, 160, 32,
+    { "Bomber",        11000, 3, 3, 160, 23,
       HULL_ART("Bomber", 64),       SHIELD_ART("Bomber", 64, 6),
-      ART_BIG_BULLET, ART_RAY,  1.4f },
+      ART_BIG_BULLET, ART_RAY },
 
-    { "Torpedo Ship",  15000, 2, 4, 190, 37,
+    { "Torpedo Ship",  15000, 2, 4, 190, 26,
       HULL_ART("Torpedo Ship", 64), SHIELD_ART("Torpedo Ship", 64, 10),
-      ART_TORPEDO,    ART_RAY,  1.4f },
+      ART_TORPEDO,    ART_RAY },
 
-    { "Frigate",       24000, 3, 5, 240, 40,
+    { "Frigate",       24000, 3, 5, 240, 29,
       HULL_ART("Frigate", 64),      SHIELD_ART("Frigate", 64, 40),
-      ART_BIG_BULLET, ART_RAY,  1.4f },
+      ART_BIG_BULLET, ART_RAY },
 
-    { "Support ship",  30000, 2, 6, 220, 30,
+    { "Support ship",  30000, 2, 6, 220, 21,
       HULL_ART("Support ship", 64), NO_SHIELD,
-      ART_BULLET,     ART_RAY,  1.4f },
+      ART_BULLET,     ART_RAY },
 
-    { "Battlecruiser", 48000, 4, 7, 340, 56,
+    { "Battlecruiser", 48000, 4, 7, 340, 62,
       HULL_ART("Battlecruiser", 128), SHIELD_ART("Battlecruiser", 128, 16),
-      ART_BIG_BULLET, ART_RAY,  0.9f },
+      ART_BIG_BULLET, ART_RAY },
 
-    { "Dreadnought",   75000, 4, 8, 460, 62,
+    { "Dreadnought",   75000, 4, 8, 460, 69,
       HULL_ART("Dreadnought", 128), SHIELD_ART("Dreadnought", 128, 10),
-      ART_BIG_BULLET, ART_RAY,  0.9f },
+      ART_BIG_BULLET, ART_RAY },
 };
 
 /* Shield capacity and regeneration per installed mark (index 0 = none). */
@@ -192,9 +194,9 @@ const char* ship_class_name(void) {
 }
 
 int ship_hit_size(void) {
-    if (!ship_is_owned()) return DEFAULT_HIT_SIZE;
+    if (!ship_is_owned()) return DEFAULT_HIT_SIZE * PIXEL_SCALE;
     int size = ship_class_def(ship_get()->ship_class)->hit_size;
-    return size > 0 ? size : DEFAULT_HIT_SIZE;
+    return (size > 0 ? size : DEFAULT_HIT_SIZE) * PIXEL_SCALE;
 }
 
 int ship_hardpoint_count(void) { return ship_is_owned() ? ship_get()->hardpoint_count : 0; }

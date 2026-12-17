@@ -33,9 +33,15 @@ static void update_camera(const Walker* player) {
     else if (cam_x < 0)                  cam_x = 0;
     else if (cam_x > map_w - VIEW_WIDTH) cam_x = map_w - VIEW_WIDTH;
 
-    if (map_h <= VIEW_HEIGHT)             cam_y = (map_h - VIEW_HEIGHT) / 2;
-    else if (cam_y < 0)                   cam_y = 0;
-    else if (cam_y > map_h - VIEW_HEIGHT) cam_y = map_h - VIEW_HEIGHT;
+    // Vertically the clamp leaves room for the top bar and the bottom hint,
+    // so they never sit over the edge rows of the map -- or the player.
+    const int top_margin = 96, bottom_margin = 80;
+    if (map_h + top_margin + bottom_margin <= VIEW_HEIGHT)
+        cam_y = (map_h - VIEW_HEIGHT) / 2;
+    else if (cam_y < -top_margin)
+        cam_y = -top_margin;
+    else if (cam_y > map_h - VIEW_HEIGHT + bottom_margin)
+        cam_y = map_h - VIEW_HEIGHT + bottom_margin;
 }
 
 // Fills a rectangle given in art pixels, relative to a tile's screen corner.

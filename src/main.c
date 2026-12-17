@@ -21,6 +21,7 @@
 #include "world.h"
 #include "people.h"
 #include "clock.h"
+#include "daily.h"
 #include <string.h>
 #include "mission.h"
 #include "credits.h"
@@ -61,6 +62,7 @@ int main(int argc, char** argv) {
     station_map_init();
     people_generate();
     clock_start();
+    daily_start((unsigned)time(NULL));   // each new game unfolds its own way
     world.player.station = 0;
 
     // A fresh world is built above either way; a save simply replaces it.
@@ -78,6 +80,7 @@ int main(int argc, char** argv) {
 
     // Mode-specific state
     PlayerShip player;
+    int bounty_at_launch = 0;
     // init_space_mode(&player);  // initializes asteroids, enemies, player, etc.
 
     Uint32 last_time = SDL_GetTicks();
@@ -97,7 +100,10 @@ int main(int argc, char** argv) {
         // counted, so the world never lurches forward by hours.
         Uint32 frame_start = SDL_GetTicks();
         float frame_seconds = (frame_start - last_time) / 1000.0f;
-        clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
+        int paused = (current_mode == MODE_STATION) ? station_mode_is_paused()
+                                                    : space_mode_is_paused();
+        if (!paused) clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
+        daily_catch_up();   // nothing happens until midnight
 
         // DEBUG: instant cash for trying out equipment. Delete this block, the
         // `debug_credits` field, and its bindings in input.c when done testing.
@@ -114,10 +120,13 @@ int main(int argc, char** argv) {
             update_station_mode(input);
             draw_station_mode(renderer, font);
 
+            if (station_take_quit_request()) running = 0;
+
             // Walking into the hangar is the only way out to space now.
             if (station_take_launch_request()) {
                 start_space_mode();
                 init_space_mode(&player);
+                bounty_at_launch = bounty_get();
                 current_mode = MODE_SPACE;
                 // The interact press is spent here, so space mode does not read
                 // it again as a docking request on the same frame.
@@ -142,6 +151,16 @@ int main(int argc, char** argv) {
             else {
                 SpaceAction action = update_space_mode(&player, renderer, input, font);
                 if (action == SPACE_ACTION_REDOCK) {
+                    // Word of the run starts at the port you came home to.
+                    int home = world.player.station;
+                    int done[MFACTION_COUNT] = { 0 };
+                    for (int m = 0; m < world.missions.active_count; m++)
+                        if (world.missions.active[m].complete) done[world.missions.active[m].faction]++;
+                    for (int f = 0; f < MFACTION_COUNT; f++)
+                        daily_report_contracts(home, f, done[f]);
+                    daily_report_kills(home, player.pirates_eliminated);
+                    daily_report_crime(home, bounty_get() - bounty_at_launch);
+
                     mission_turn_in_completed();
                     mission_board_generate();
                     station_mode_reset();

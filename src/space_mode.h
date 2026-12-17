@@ -17,3 +17,6 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
                               const InputState* input, TTF_Font* font);
 int space_mode_is_paused(void);
 
+// Shows "Recovered: <name>" for a few seconds. -1 does nothing.
+void space_mode_artifact_recovered(int artifact);
+

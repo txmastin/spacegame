@@ -3,6 +3,7 @@
 
 #include <SDL2/SDL.h>
 #include "entity.h"
+#include "pixel.h"
 #include "limpet.h"
 #include "npc.h"
 
@@ -17,10 +18,6 @@ void draw_streak_stars(SDL_Renderer* renderer, const StreakStar stars[], int cou
 void world_pass_begin(SDL_Renderer* renderer, float ship_angle);
 void world_pass_end(SDL_Renderer* renderer);
 void render_shutdown(void);
-
-/* A filled rect in world space that stays square to the screen: status bars and
-   the like, which would otherwise tip over with a pinned camera. */
-void fill_world_rect(SDL_Renderer* renderer, SDL_FRect rect, SDL_Color color);
 
 // How far the open pass will turn the world, in radians. Zero when unpinned.
 float world_pass_turn(void);
@@ -38,8 +35,8 @@ int  render_hull_is_wireframe(void);
 
 /* Weapon effects are drawn at the same size whoever fires them: a Dreadnought's
    rounds are heavier art, not bigger pixels. */
-#define PROJECTILE_SCALE 1.4f
-#define BEAM_SCALE       1.0f
+#define PROJECTILE_SCALE ((float)PIXEL_SCALE)
+#define BEAM_SCALE       ((float)PIXEL_SCALE)
 
 void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player);
 void draw_player_status(SDL_Renderer* renderer, const PlayerShip* player, Uint32 now);

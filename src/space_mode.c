@@ -16,6 +16,7 @@
 #include "fabricator.h"
 #include "station.h"
 #include "world.h"
+#include "artifact.h"
 #include "npc.h"
 #include "bounty.h"
 
@@ -59,6 +60,15 @@ void start_space_mode() {
     paused = 0;
     pause_started_at = 0;
     pause_selected = 0;
+}
+
+static int    recovered = -1;
+static Uint32 recovered_until = 0;
+
+void space_mode_artifact_recovered(int artifact) {
+    if (artifact < 0) return;
+    recovered = artifact;
+    recovered_until = SDL_GetTicks() + 5000;
 }
 
 int space_mode_is_paused(void) {
@@ -378,6 +388,15 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     int mission_bottom = draw_mission_panel(renderer, font, 10, ui_bottom + 10);
     draw_cargo_panel(renderer, font, 10, mission_bottom + 10);
     draw_station_marker(renderer, font, player);
+
+    if (recovered >= 0 && !SDL_TICKS_PASSED(SDL_GetTicks(), recovered_until)) {
+        char line[96];
+        snprintf(line, sizeof(line), "RECOVERED: %s", artifact_def(recovered)->name);
+        int tw = 0, th = 0;
+        TTF_SizeText(font, line, &tw, &th);
+        draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, VIEW_HEIGHT / 4,
+                  (SDL_Color){ 255, 215, 120, 255 }, 0);
+    }
 
     return action;
 }

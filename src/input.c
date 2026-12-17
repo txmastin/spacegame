@@ -23,6 +23,7 @@ typedef enum {
     EDGE_TOGGLE_CONTRACTS,
     EDGE_TOGGLE_HOLD,
     EDGE_DEBUG_CREDITS,
+    EDGE_DEBUG_VIEW,
     EDGE_COUNT
 } EdgeAction;
 
@@ -113,6 +114,13 @@ void input_update(void) {
     state.move_x = (kx != 0.0f) ? kx : sx;
     state.move_y = (ky != 0.0f) ? ky : sy;
 
+    // The D-pad is kept apart from thrust: on foot it walks, in flight it
+    // only steers menus.
+    state.dpad_x = button_down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) -
+                   button_down(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+    state.dpad_y = button_down(SDL_CONTROLLER_BUTTON_DPAD_DOWN) -
+                   button_down(SDL_CONTROLLER_BUTTON_DPAD_UP);
+
     // A and B are free during flight (they only mean confirm/cancel in menus).
     state.boost = keys[SDL_SCANCODE_SPACE] ||
                   button_down(SDL_CONTROLLER_BUTTON_A);
@@ -190,6 +198,8 @@ void input_update(void) {
     held[EDGE_DEBUG_CREDITS] = keys[SDL_SCANCODE_F1] ||
                                button_down(SDL_CONTROLLER_BUTTON_BACK);
 
+    held[EDGE_DEBUG_VIEW] = keys[SDL_SCANCODE_F3];
+
     state.menu_up      = held[EDGE_UP]       && !prev_held[EDGE_UP];
     state.menu_down    = held[EDGE_DOWN]     && !prev_held[EDGE_DOWN];
     state.menu_left    = held[EDGE_LEFT]     && !prev_held[EDGE_LEFT];
@@ -202,6 +212,7 @@ void input_update(void) {
     state.toggle_contracts = held[EDGE_TOGGLE_CONTRACTS] && !prev_held[EDGE_TOGGLE_CONTRACTS];
     state.toggle_hold      = held[EDGE_TOGGLE_HOLD]      && !prev_held[EDGE_TOGGLE_HOLD];
     state.debug_credits = held[EDGE_DEBUG_CREDITS] && !prev_held[EDGE_DEBUG_CREDITS];
+    state.debug_view    = held[EDGE_DEBUG_VIEW]    && !prev_held[EDGE_DEBUG_VIEW];
 
     memcpy(prev_held, held, sizeof(held));
 }

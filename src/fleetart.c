@@ -7,38 +7,37 @@
 #define NAUTOLAN "assets/Foozle_2DS0014_Void_EnemyFleet_3/Nautolan/Designs - Base/PNGs"
 #define KLAED    "assets/Foozle_2DS0012_Void_EnemyFleet_1/Kla'ed/Base/PNGs"
 
-#define HULL(label, file, scale) { label, { file, 64, 64, 1, 0 }, scale }
+#define HULL(label, file) { label, { file, 64, 64, 1, 0 } }
 
 /* The light hulls come first in every line, so a pick can just choose a range.
-   Heavier designs are drawn a little larger to read as the tougher ship. */
-#define LIGHT_SCALE 1.0f
-#define HEAVY_SCALE 1.2f
+   Heavier designs read as tougher from their art alone: every hull is drawn at
+   the shared PIXEL_SCALE. */
 
 static const FleetHull KLAED_LINE[] = {
-    HULL("Scout",        KLAED "/Kla'ed - Scout - Base.png",        LIGHT_SCALE),
-    HULL("Fighter",      KLAED "/Kla'ed - Fighter - Base.png",      LIGHT_SCALE),
-    HULL("Bomber",       KLAED "/Kla'ed - Bomber - Base.png",       LIGHT_SCALE),
-    HULL("Support ship", KLAED "/Kla'ed - Support ship - Base.png", HEAVY_SCALE),
-    HULL("Torpedo Ship", KLAED "/Kla'ed - Torpedo Ship - Base.png", HEAVY_SCALE),
-    HULL("Frigate",      KLAED "/Kla'ed - Frigate - Base.png",      HEAVY_SCALE),
+    HULL("Scout",        KLAED "/Kla'ed - Scout - Base.png"),
+    HULL("Fighter",      KLAED "/Kla'ed - Fighter - Base.png"),
+    HULL("Bomber",       KLAED "/Kla'ed - Bomber - Base.png"),
+    HULL("Support ship", KLAED "/Kla'ed - Support ship - Base.png"),
+    HULL("Torpedo Ship", KLAED "/Kla'ed - Torpedo Ship - Base.png"),
+    HULL("Frigate",      KLAED "/Kla'ed - Frigate - Base.png"),
 };
 
 static const FleetHull NAIRAN_LINE[] = {
-    HULL("Scout",        NAIRAN "/Nairan - Scout - Base.png",        LIGHT_SCALE),
-    HULL("Fighter",      NAIRAN "/Nairan - Fighter - Base.png",      LIGHT_SCALE),
-    HULL("Bomber",       NAIRAN "/Nairan - Bomber - Base.png",       LIGHT_SCALE),
-    HULL("Support Ship", NAIRAN "/Nairan - Support Ship - Base.png", HEAVY_SCALE),
-    HULL("Torpedo Ship", NAIRAN "/Nairan - Torpedo Ship - Base.png", HEAVY_SCALE),
-    HULL("Frigate",      NAIRAN "/Nairan - Frigate - Base.png",      HEAVY_SCALE),
+    HULL("Scout",        NAIRAN "/Nairan - Scout - Base.png"),
+    HULL("Fighter",      NAIRAN "/Nairan - Fighter - Base.png"),
+    HULL("Bomber",       NAIRAN "/Nairan - Bomber - Base.png"),
+    HULL("Support Ship", NAIRAN "/Nairan - Support Ship - Base.png"),
+    HULL("Torpedo Ship", NAIRAN "/Nairan - Torpedo Ship - Base.png"),
+    HULL("Frigate",      NAIRAN "/Nairan - Frigate - Base.png"),
 };
 
 static const FleetHull NAUTOLAN_LINE[] = {
-    HULL("Scout",        NAUTOLAN "/Nautolan Ship - Scout - Base.png",   LIGHT_SCALE),
-    HULL("Fighter",      NAUTOLAN "/Nautolan Ship - Fighter - Base.png", LIGHT_SCALE),
-    HULL("Bomber",       NAUTOLAN "/Nautolan Ship - Bomber - Base.png",  LIGHT_SCALE),
-    HULL("Support",      NAUTOLAN "/Nautolan Ship - Support - Base.png", HEAVY_SCALE),
-    HULL("Torpedo Ship", NAUTOLAN "/Nautolan Ship - Torpedo Ship.png",   HEAVY_SCALE),
-    HULL("Frigate",      NAUTOLAN "/Nautolan Ship - Frigate - Base.png", HEAVY_SCALE),
+    HULL("Scout",        NAUTOLAN "/Nautolan Ship - Scout - Base.png"),
+    HULL("Fighter",      NAUTOLAN "/Nautolan Ship - Fighter - Base.png"),
+    HULL("Bomber",       NAUTOLAN "/Nautolan Ship - Bomber - Base.png"),
+    HULL("Support",      NAUTOLAN "/Nautolan Ship - Support - Base.png"),
+    HULL("Torpedo Ship", NAUTOLAN "/Nautolan Ship - Torpedo Ship.png"),
+    HULL("Frigate",      NAUTOLAN "/Nautolan Ship - Frigate - Base.png"),
 };
 
 // Where the light hulls stop and the heavier ones begin in each line above.

@@ -1,5 +1,8 @@
 #include "rockart.h"
 
+#include <SDL2/SDL.h>
+#include <SDL_image.h>
+
 #define PIXEL "assets/Pixel"
 #define ROCK(file) { PIXEL "/" file, 700, 700, 1, 0 }
 
@@ -61,4 +64,55 @@ const SpriteSheet* rock_art(OreType ore, int variant) {
     if (set->count <= 0) return &ROCKS[0].shapes[0];
     if (variant < 0) variant = 0;
     return &set->shapes[variant % set->count];
+}
+
+/* ---- measuring the rock in each frame ---- */
+
+#define INK_CACHE_MAX 64
+#define INK_ALPHA_MIN 40   // fainter than this is dust, not rock
+
+static struct { const char* path; float fraction; } ink_cache[INK_CACHE_MAX];
+static int ink_count = 0;
+
+static float measure_ink(const SpriteSheet* art) {
+    SDL_Surface* loaded = IMG_Load(art->path);
+    if (!loaded) return ROCK_INK_FRACTION;
+    SDL_Surface* rgba = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(loaded);
+    if (!rgba) return ROCK_INK_FRACTION;
+
+    int x0 = rgba->w, y0 = rgba->h, x1 = -1, y1 = -1;
+    SDL_LockSurface(rgba);
+    for (int y = 0; y < rgba->h; y++) {
+        const Uint8* row = (const Uint8*)rgba->pixels + y * rgba->pitch;
+        for (int x = 0; x < rgba->w; x++) {
+            if (row[x * 4 + 3] <= INK_ALPHA_MIN) continue;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+    }
+    SDL_UnlockSurface(rgba);
+
+    int frame = art->frame_w > 0 ? art->frame_w : rgba->w;
+    SDL_FreeSurface(rgba);
+    if (x1 < 0 || frame <= 0) return ROCK_INK_FRACTION;
+
+    float across = ((x1 - x0 + 1) + (y1 - y0 + 1)) / 2.0f;
+    return across / (float)frame;
+}
+
+float rock_ink_fraction(const SpriteSheet* art) {
+    if (!art || !art->path) return ROCK_INK_FRACTION;
+    for (int i = 0; i < ink_count; i++)
+        if (ink_cache[i].path == art->path) return ink_cache[i].fraction;
+
+    float fraction = measure_ink(art);
+    if (ink_count < INK_CACHE_MAX) {
+        ink_cache[ink_count].path = art->path;
+        ink_cache[ink_count].fraction = fraction;
+        ink_count++;
+    }
+    return fraction;
 }

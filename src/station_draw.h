@@ -4,13 +4,14 @@
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include "walker.h"
+#include "pixel.h"
 
 /* Drawing for the walkable stations. Placeholder art for now: flat colored
    tiles and little block people, laid out in 16-pixel "art pixels" so real
    sprites can drop in at the same scale. */
 
 #define TILE_PX      16
-#define TILE_SCALE    4
+#define TILE_SCALE   STATION_PIXEL_SCALE
 #define TILE_SCREEN  (TILE_PX * TILE_SCALE)   // one tile's size on screen
 
 // The current station around the player, its people, and the night tint.

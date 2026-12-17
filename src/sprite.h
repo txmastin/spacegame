@@ -26,6 +26,15 @@ void sprite_draw_frame(SDL_Renderer* renderer, SDL_Texture* texture,
                        float cx, float cy, float scale, float angle,
                        SDL_Color color);
 
+/* The same, keeping only the tail end of the frame: `keep` is the share of
+   its length to draw, 0..1, measured from the back. The quad stays where the
+   whole frame would sit, so a strip of tiles can end mid-tile -- a beam stops
+   exactly where it hits. */
+void sprite_draw_frame_tail(SDL_Renderer* renderer, SDL_Texture* texture,
+                            int frame_w, int frame_h, int frame,
+                            float cx, float cy, float scale, float angle,
+                            SDL_Color color, float keep);
+
 /* Which frame a loop that started at `since` is showing at `now`. Each thing
    animates from its own birth, so a dozen of them on screen are not in step. */
 int sprite_frame_at(Uint32 now, Uint32 since, int frames, int frame_ms);

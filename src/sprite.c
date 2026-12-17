@@ -126,7 +126,16 @@ void sprite_draw_frame(SDL_Renderer* renderer, SDL_Texture* texture,
                        int frame_w, int frame_h, int frame,
                        float cx, float cy, float scale, float angle,
                        SDL_Color color) {
-    if (!texture) return;
+    sprite_draw_frame_tail(renderer, texture, frame_w, frame_h, frame,
+                           cx, cy, scale, angle, color, 1.0f);
+}
+
+void sprite_draw_frame_tail(SDL_Renderer* renderer, SDL_Texture* texture,
+                            int frame_w, int frame_h, int frame,
+                            float cx, float cy, float scale, float angle,
+                            SDL_Color color, float keep) {
+    if (!texture || keep <= 0.0f) return;
+    if (keep > 1.0f) keep = 1.0f;
 
     /* Frame layouts are written against the file on disk. A sheet that was
        scaled down on load still divides the same way, so the sizes come from
@@ -154,10 +163,14 @@ void sprite_draw_frame(SDL_Renderer* renderer, SDL_Texture* texture,
     float u1 = (float)((frame + 1) * frame_w) / (float)w;
     float v1 = (float)frame_h / (float)h;
 
+    // Cropping drops the nose end: the top of the art, and the top of the quad.
+    float top = hh - 2.0f * hh * keep;
+    float v0 = v1 * (1.0f - keep);
+
     const float lx[4] = { -hw, +hw, +hw, -hw };
-    const float ly[4] = { -hh, -hh, +hh, +hh };
+    const float ly[4] = { top, top, +hh, +hh };
     const float u[4]  = { u0, u1, u1, u0 };
-    const float v[4]  = { 0.0f, 0.0f, v1, v1 };
+    const float v[4]  = { v0, v0, v1, v1 };
 
     SDL_Vertex quad[4];
     for (int i = 0; i < 4; i++) {

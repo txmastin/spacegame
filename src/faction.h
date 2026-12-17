@@ -18,4 +18,8 @@ typedef enum {
 
 const char* faction_name(Faction faction);
 
+// The name as it reads mid-sentence: "the Psionic Order", "Helion Technologies",
+// "the pirates".
+const char* faction_the(Faction faction);
+
 #endif // FACTION_H

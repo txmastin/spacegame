@@ -14,6 +14,12 @@ int station_board_is_open(void);
 // Returns 1 once after the player uses the hangar to launch, then clears.
 int station_take_launch_request(void);
 
+// Returns 1 once after the player picks Exit Game from the pause menu.
+int station_take_quit_request(void);
+
+// Non-zero while the pause menu is up; the clock stops.
+int station_mode_is_paused(void);
+
 // Returns the station to how it looks on arrival: you stand in the hangar with
 // nothing open. Called at startup and whenever the player docks or loses a ship.
 void station_mode_reset(void);

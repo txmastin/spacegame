@@ -5,7 +5,9 @@
 static float cam_x = 0.0f, cam_y = 0.0f;
 static float last_dx = 0.0f, last_dy = 0.0f;
 
-static int pinned = 0;
+// The game starts pinned: the view turns with the ship, which suits the
+// Newtonian flight it boots into. The pause menu toggles it.
+static int pinned = 1;
 static int pass_open = 0;
 
 /* How much further out the pass target's origin sits than the screen's. */

@@ -15,8 +15,11 @@
 #include "walker.h"
 #include "people.h"
 #include "geo.h"
+#include "faction.h"
+#include "rumor.h"
+#include "artifact.h"
 
-#define WORLD_VERSION 3
+#define WORLD_VERSION 4
 
 typedef struct {
     int credits;
@@ -56,13 +59,22 @@ typedef struct {
 } TimeRecord;
 
 typedef struct {
+    unsigned rng;        // the world's dice
+    int      last_day;   // the last day the daily update ran for
+} DailyRecord;
+
+typedef struct {
     TimeRecord    time;
+    DailyRecord   daily;
     PlayerRecord  player;
     FleetRecord   ships;
     MissionRecord missions;
     PortRecord    port;
     Person        people[PEOPLE_MAX];
     int           people_count;
+    int           influence[FACTION_COUNT];
+    Rumor         rumors[RUMOR_MAX];
+    ArtifactState artifacts[ARTIFACT_COUNT];
 } World;
 
 extern World world;

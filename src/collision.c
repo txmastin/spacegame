@@ -1,4 +1,6 @@
 #include "collision.h"
+#include "artifact.h"
+#include "space_mode.h"
 #include "mission.h"
 #include "mining.h"
 #include "fragment.h"
@@ -46,6 +48,11 @@ static void hostile_destroyed(Enemy* enemy, PlayerShip* player,
         default:
             player->pirates_eliminated += 1;
             mission_report_kill(1);
+            // The crews working these lanes may have had something aboard.
+            {
+                int near = station_nearest(enemy->x, enemy->y);
+                if (near >= 0) space_mode_artifact_recovered(artifact_pirate_drop(near));
+            }
             break;
     }
     enemy->alive = 0;
@@ -337,11 +344,13 @@ void handle_collisions(
         for(int j = 0; j < ecount; j++) {
             if (!enemies[j].alive) continue;
 
-            float dx = (enemies[j].x + 18 / 2.0f) - asteroids[i].x;
-            float dy = (enemies[j].y + 18 / 2.0f) - asteroids[i].y;
+            // Enemy positions are their centers, and their bodies are the
+            // same size the guns see, so rocks stop at the visible hull.
+            float dx = enemies[j].x - asteroids[i].x;
+            float dy = enemies[j].y - asteroids[i].y;
             float dist_sq = dx * dx + dy * dy;
-            
-            float min_dist = asteroids[i].radius + 24 / 2.0f;
+
+            float min_dist = asteroids[i].radius + ENEMY_HIT_RADIUS;
 
             if (dist_sq < min_dist * min_dist) {
                 float dist = sqrtf(dist_sq);

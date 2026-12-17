@@ -3,6 +3,7 @@
 
 #include <SDL2/SDL.h>
 #include "ore.h"
+#include "pixel.h"
 
 
 /****** Stars ******/
@@ -106,8 +107,9 @@ typedef struct {
 
 /****** Enemy ******/
 
-// Radius used for shots and mining beams striking an enemy.
-#define ENEMY_HIT_RADIUS 16.0f
+// Radius used for shots and mining beams striking an enemy: 16 art pixels,
+// about a light hull's body, at the shared pixel scale.
+#define ENEMY_HIT_RADIUS (16.0f * PIXEL_SCALE)
 
 /* Combat balance. The cannon is the weapon; the mining laser can finish a
    pirate but takes long enough that it is a last resort, not a flyby. */

@@ -62,8 +62,9 @@ typedef struct {
     int         aux_slots;
     int         max_hull;
 
-    /* How big a target it is. The collision box cannot turn with the hull, so
-       it is square: the ship's own size, taken a little forgiving. */
+    /* How big a target it is, in art pixels (times PIXEL_SCALE on screen).
+       The collision box cannot turn with the hull, so it is square: the
+       ship's own size, taken a little forgiving. */
     int         hit_size;
 
     /* What it looks like, and what comes out of its guns. The shield envelope
@@ -72,7 +73,6 @@ typedef struct {
     SpriteSheet shield;
     SpriteSheet cannon;
     SpriteSheet beam;
-    float       scale;         // the capitals are drawn from bigger frames
 } ShipClassDef;
 
 typedef struct {

@@ -19,6 +19,14 @@ int rock_variant_count(OreType ore);
 const SpriteSheet* rock_art(OreType ore, int variant);
 
 // The share of the frame the rock itself covers, used to size it to a radius.
+// It differs a lot from file to file (about a third to four fifths), so it is
+// measured from each image the first time it is asked for, and the drawn rock
+// matches the circle it collides as. This is only the fallback for an image
+// that cannot be read.
 #define ROCK_INK_FRACTION 0.42f
+
+// How much of `art`'s frame is rock: the mean of the opaque area's width and
+// height over the frame width. Cached after the first call.
+float rock_ink_fraction(const SpriteSheet* art);
 
 #endif // ROCKART_H

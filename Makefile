@@ -17,10 +17,19 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# The world with no window: `make sim`, then ./sim [days] [seed] [-v]. Only the
+# graphics-free modules are linked, so the build fails if SDL creeps into them.
+WORLD_MODULES = geo faction station_map people walker clock world daily rumor \
+                artifact network influence credits
+WORLD_OBJECTS = $(patsubst %, $(OBJ_DIR)/%.o, $(WORLD_MODULES))
+
+sim: tools/sim.c $(WORLD_OBJECTS)
+	$(CC) -Wall -Wextra -std=c99 tools/sim.c $(WORLD_OBJECTS) -o $@ -lm
+
 .PHONY: clean
 
 clean:
-	rm -rf $(OBJ_DIR) $(TARGET)
+	rm -rf $(OBJ_DIR) $(TARGET) sim
 
 -include $(DEPS)
 

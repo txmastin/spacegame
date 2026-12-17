@@ -20,7 +20,6 @@ typedef enum {
 typedef struct {
     const char* name;
     SpriteSheet sheet;
-    float       scale;
 } FleetHull;
 
 /* What a faction shoots with. The player's guns come from the hull in the
