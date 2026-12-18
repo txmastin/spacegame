@@ -32,7 +32,7 @@ void daily_start(unsigned seed) {
     rumor_init();
     artifact_init();
     job_init();
-    for (int i = 0; i < 3; i++) job_daily(world.daily.last_day);   // work on the boards from day one
+    for (int i = 0; i < 6; i++) job_daily(world.daily.last_day);   // work on the boards from day one
 }
 
 /* ---- everyday life ---- */

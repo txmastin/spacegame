@@ -21,6 +21,7 @@ typedef enum {
     ASK_JOB_STEP,    // hand over, pick up, or report in, for a job of yours
     ASK_WORK,        // when they have something posted
     ASK_TAKE,        // once they have told you about it
+    ASK_TRAIN,       // a mercenary: special attacks, for a fee
     ASK_GOODBYE,
     ASK_COUNT
 } Ask;
@@ -34,6 +35,7 @@ static const char* const ASK_TEXT[ASK_COUNT] = {
     "",              // built per job
     "Got any work?",
     "I'll take it.",
+    "Can you teach me to fight?",
     "Goodbye."
 };
 
@@ -48,6 +50,8 @@ static char reply[320];
 
 // What the menu shows right now, in order.
 static Ask shown[ASK_COUNT];
+// The screen keeps one slot per option: room for every question at once.
+typedef char options_fit[ASK_COUNT <= TALK_MAX_OPTIONS ? 1 : -1];
 static int shown_count = 0;
 
 // Rumors already told this conversation, so asking again gives the next one.
@@ -56,6 +60,13 @@ static int told[TOLD_MAX];
 static int told_count = 0;
 
 static int work_pitched = 0;   // they have told you about their job
+static int training = 0;       // they just agreed to teach you
+
+int talk_take_training(void) {
+    int t = training;
+    training = 0;
+    return t;
+}
 
 static void build_options(void) {
     shown_count = 0;
@@ -68,6 +79,10 @@ static void build_options(void) {
         if (a == ASK_ARTIFACT && artifact_of_person(person) < 0) continue;
         if (a == ASK_WORK && (offer < 0 || work_pitched)) continue;
         if (a == ASK_TAKE && (offer < 0 || !work_pitched)) continue;
+        // The Guild's own fighters, the ones titled Mercenary; not whoever
+        // keeps a counter for it.
+        if (a == ASK_TRAIN && (people_get(person)->faction != FACTION_MERCENARY_GUILD ||
+                               people_get(person)->work >= 0)) continue;
         shown[shown_count++] = (Ask)a;
     }
 }
@@ -105,6 +120,7 @@ void talk_begin(int index) {
     person = index;
     told_count = 0;
     work_pitched = 0;
+    training = 0;
     build_options();
 
     // Your name gets around. It changes how they open, not what they think.
@@ -267,6 +283,12 @@ static int choose(int index) {
                 snprintf(reply, sizeof(reply), "Nothing I'd tell a stranger.");
             else
                 snprintf(reply, sizeof(reply), "Between us? %s.", d->problem);
+            return 1;
+
+        case ASK_TRAIN:
+            snprintf(reply, sizeof(reply), "Everyone wants a trick. Fine. Pay up front, and don't "
+                     "use them on me.");
+            training = 1;
             return 1;
 
         case ASK_GOODBYE:

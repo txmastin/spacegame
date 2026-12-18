@@ -15,7 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define POSTED_PER_DISTRICT 2
+#define POSTED_PER_DISTRICT 3
 #define LIKING_FOR_A_JOB   10
 
 static int ready_notice = 0;
@@ -77,6 +77,8 @@ static const char* foe_plural(int kind) {
         case FOE_THUG:           return "thugs";
         case FOE_PIRATE:
         case FOE_PIRATE_CAPTAIN: return "pirates";
+        case FOE_SWEEPER: case FOE_DRONE: case FOE_BUTLER:
+        case FOE_LOADER: case FOE_TURRET: return "hacked robots";
         default:                 return "trouble";
     }
 }
@@ -145,7 +147,8 @@ static int pick_group(int station, int* kind) {
     *kind = kinds[pick];
     for (int i = 0; i < foe_count(); i++) {
         const Foe* f = foe_get(i);
-        if (f->station == station && f->group == groups[pick] && f->kind > *kind) *kind = f->kind;
+        if (f->station == station && f->group == groups[pick] &&
+            foe_def((FoeKind)f->kind)->tier > foe_def((FoeKind)*kind)->tier) *kind = f->kind;
     }
     return groups[pick];
 }
@@ -174,8 +177,9 @@ static void post(int district) {
             job->group = (signed char)group;
             job->foe_kind = (signed char)kind;
             job->needed = (short)group_size(g->station, group);
-            static const int PAY[] = { 60, 160, 420, 420 };
-            job->reward = PAY[kind] + 10 * job->needed;
+            static const int PAY_BY_TIER[] = { 60, 60, 160, 420, 420, 600 };
+            int tier = foe_def((FoeKind)kind)->tier;
+            job->reward = PAY_BY_TIER[tier < 0 ? 0 : tier > 5 ? 5 : tier] + 10 * job->needed;
             job->state = JOB_POSTED;
             return;
         }
@@ -208,7 +212,7 @@ void job_daily(int today) {
     for (int d = 0; d < GEO_DISTRICT_COUNT; d++) {
         int posted[JOB_MAX];
         if (job_posted_in(d, posted, JOB_MAX) >= POSTED_PER_DISTRICT) continue;
-        if (daily_chance(0.6f)) post(d);
+        if (daily_chance(0.8f)) post(d);
     }
 }
 
@@ -352,14 +356,16 @@ void job_next_step(int j, char* out, int size) {
     }
 }
 
-void job_board_line(int j, char* out, int size) {
+void job_board_line(int j, int here, char* out, int size) {
     const Job* job = job_get(j);
     if (!job) { out[0] = '\0'; return; }
     char title[80];
     job_title(j, title, sizeof(title));
+    // Who wants it, if they're local; else where to find them.
     const Person* g = people_get(job->giver);
-    snprintf(out, (size_t)size, "%-54.54s %-17.17s %4d cr", title,
-             g ? faction_name((Faction)g->faction) : "", job->reward);
+    const char* from = job->district != here ? geo_district(job->district)->name
+                     : g ? faction_name((Faction)g->faction) : "";
+    snprintf(out, (size_t)size, "%-54.54s %-17.17s %4d cr", title, from, job->reward);
 }
 
 void job_pitch(int j, char* out, int size) {

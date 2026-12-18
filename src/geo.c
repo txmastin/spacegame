@@ -18,7 +18,7 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
 
     { "Foundry Row", 0, DSIZE_MEDIUM, FACTION_PORT_DEVELOPMENT,
       "refining", "a hangar", "A strike brewing at the smelters",
-      SHOP(DEST_TRADER) | SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) },
+      SHOP(DEST_TRADER) | SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ORDER) },
 
     { "Far Reach", 0, DSIZE_OUTPOST, FACTION_BLACK_MARKET,
       "no questions asked", "almost everything", "A sealed deck nobody talks about",
@@ -31,12 +31,12 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
 
     { "Old Spire", 1, DSIZE_MEDIUM, FACTION_PSIONIC_ORDER,
       "psionic teaching", "an ore trader", "Visions troubling the novices",
-      SHOP(DEST_MISSIONS) | SHOP(DEST_LOUNGE) },
+      SHOP(DEST_MISSIONS) | SHOP(DEST_LOUNGE) | SHOP(DEST_ORDER) },
 
     { "Lantern Deck", 1, DSIZE_MEDIUM, FACTION_MERCENARY_GUILD,
       "weapons and armor", "a shuttle", "A gang war spilling into the passages",
       SHOP(DEST_OUTFITTER) | SHOP(DEST_LOUNGE) | SHOP(DEST_ARMORY) |
-      SHOP(DEST_AUTHORITY) },
+      SHOP(DEST_AUTHORITY) | SHOP(DEST_ORDER) },
 
     { "Gate Ward", 2, DSIZE_MEDIUM, FACTION_GOVERNOR,
       "law and records", "cheap goods", "The Governor's failing health",
@@ -112,7 +112,7 @@ const char* station_dest_name(StationDest dest) {
     static const char* const NAMES[DEST_COUNT] = {
         "Contract Board", "Shipyard", "Ship Outfitter", "Ore Exchange",
         "Bar", "Hangar", "Tram Stop", "Shuttle Terminal", "Armory",
-        "Port Authority", "Helion Technologies", "Back Room"
+        "Port Authority", "Helion Technologies", "Back Room", "Order Hall"
     };
     if (dest < 0 || dest >= DEST_COUNT) return "";
     return NAMES[dest];

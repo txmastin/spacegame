@@ -96,24 +96,43 @@ typedef enum { FACE_BULKHEAD, FACE_CLEAN, FACE_QUARTERS, FACE_ENGINE, FACE_CARGO
 FaceStyle   station_map_face_style(int x, int y);
 
 /* Decorate mode: arranging the decor by hand. A layer is one of DECOR_*; on
-   DECOR_PROP an id of 0 is a plain crate. Places and removals act on the
-   current station and refuse anything that would block a doorway, a spot
-   someone stands on, or the way anywhere. */
+   DECOR_PROP an id of 0 is a plain crate, or the dice's own table, bed or
+   planter. Places and removals act on the current station. A standing piece
+   goes anywhere on the deck but the walls; what it gets in the way of
+   (a doorway, a spot someone stands on, the way anywhere) is only noted, in
+   station_map_decor_warning(). */
 enum { DECOR_PROP, DECOR_WALL, DECOR_DECAL, DECOR_TOP, DECOR_LAYERS };
 /* How a piece is turned, its `orient`: mirrored left to right, and then for
    flat things (marks on the deck, pieces on a wall) a number of quarter turns
    clockwise. Standing things only mirror. */
 #define ORIENT_MIRROR    1
 #define ORIENT_TURNS(o)  (((o) >> 1) & 3)
+/* A piece can sit off its tile by quarters of a tile: from half a tile back
+   to a quarter on, across and down. Packed in a byte as NUDGE_PACK. */
+#define NUDGE_X(n)       (((((n) & 3) ^ 2)) - 2)
+#define NUDGE_Y(n)       NUDGE_X((n) >> 2)
+#define NUDGE_PACK(x, y) (((x) & 3) | (((y) & 3) << 2))
 // Swaps the piece anchored at (x, y) for another, turned or not, keeping
 // whatever sits on it. Returns 0, changing nothing, if the new one will not go.
 int    station_map_decor_swap(int layer, int x, int y, int id, int orient);
 // The piece of `layer` covering (x, y): its id, and its anchor in (ax, ay); -1 if none.
 int    station_map_decor_at(int x, int y, int layer, int* ax, int* ay);
 int    station_map_decor_orient(int x, int y, int layer);   // at an anchor
-int    station_map_decor_place(int layer, int id, int orient, int x, int y);   // 1 if it went down
-int    station_map_decor_fits(int layer, int id, int orient, int x, int y);
+int    station_map_decor_nudge(int x, int y, int layer);    // at an anchor
+/* Puts a piece down; 1 if it went. On DECOR_PROP `kind` is what it is to
+   people: TILE_CRATE, TILE_TABLE, TILE_BED or TILE_PLANTER. */
+int    station_map_decor_put(int layer, int id, int orient, int nudge, int kind, int x, int y);
+// 0 if it cannot go there, 1 if it can, 2 if it can but is in the way of something.
+int    station_map_decor_fits(int layer, int id, int orient, int nudge, int kind, int x, int y);
 void   station_map_decor_remove(int layer, int x, int y);    // by its anchor
+// What the last piece put down is in the way of, or "".
+const char* station_map_decor_warning(void);
+/* Where someone keeps to, set by hand: by their name, for the day (phase 0)
+   or the night (1). Saved with the layout; people.c applies it. */
+#define PERSON_SPOTS_MAX 128
+typedef struct { char name[24]; signed char phase; short x, y; } PersonSpot;
+int    station_map_person_spot(int station, const char* name, int phase, int* x, int* y);
+int    station_map_set_person_spot(const char* name, int phase, int x, int y);   // current station
 // The current station's whole map, for undoing.
 size_t station_map_decor_state_size(void);
 void   station_map_decor_state_get(void* out);
@@ -135,6 +154,9 @@ int station_map_passable(int x, int y);
 
 // Passable with nobody standing there.
 int station_map_walkable(int x, int y);
+// Somewhere nobody should stand about: by a door, a seat, a bed, a counter's
+// keeper, a tram stop or a board.
+int station_map_keep_clear(int x, int y);
 
 int             station_map_building_count(void);
 const Building* station_map_building(int b);

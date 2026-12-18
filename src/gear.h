@@ -18,6 +18,21 @@ typedef enum {
     WEAPON_LASER_PISTOL,
     WEAPON_PLASMA_RIFLE,
     WEAPON_CLAWS,          // vermin only
+    // Artifacts (artifact.h): yours while you carry them, never sold here.
+    WEAPON_WIDOWS_CARBINE,
+    WEAPON_BREACHING_MAUL,
+    WEAPON_LANTERN_PISTOL,
+    WEAPON_HELION_RIFLE,
+    WEAPON_SAINT_OF_KNIVES,
+    WEAPON_QUIET_NEEDLE,
+    WEAPON_DUELING_SABRE,
+    WEAPON_FLARE_GUN,
+    // What hacked robots fight with: built in, never yours.
+    WEAPON_BRUSHES,
+    WEAPON_ZAPPER,
+    WEAPON_SERVO_ARMS,
+    WEAPON_HYDRAULIC_CLAMP,
+    WEAPON_AUTOGUN,
     WEAPON_COUNT
 } Weapon;
 
@@ -29,6 +44,7 @@ typedef struct {
     int         damage_min, damage_max;
     int         price;          // 0: not sold
     int         knocks_out;     // drops people unconscious rather than dead
+    const char* artifact;       // the artifact it is, by name; NULL for an ordinary one
 } WeaponDef;
 
 typedef enum {
@@ -36,6 +52,12 @@ typedef enum {
     ARMOR_VEST,       // light
     ARMOR_COAT,       // light
     ARMOR_PLATE,      // heavy
+    // Artifacts, as the weapons.
+    ARMOR_GUILD_COAT,
+    ARMOR_GLASS_CARAPACE,
+    ARMOR_DIVERS_HELMET,
+    ARMOR_PENITENTS_MAIL,
+    ARMOR_RIOT_SHIELD,
     ARMOR_COUNT
 } Armor;
 
@@ -45,7 +67,55 @@ typedef struct {
     int         protection;   // taken off every hit
     int         heavy;
     int         price;
+    const char* artifact;     // as WeaponDef's
 } ArmorDef;
+
+/* Jewelry: two to wear at once, each with something to give. Simple pieces
+   are sold at the armories; the artifact jewels are stronger, and rarer. */
+#define JEWEL_SLOTS 2
+
+typedef enum {
+    JEWEL_COPPER_RING,
+    JEWEL_QUARTZ_PENDANT,
+    JEWEL_WRISTBAND,
+    JEWEL_SILVER_ANKLET,
+    JEWEL_IRON_TORC,
+    // Artifacts.
+    JEWEL_GOVERNORS_SIGNET,
+    JEWEL_NINE_OF_CUPS,
+    JEWEL_PILOTS_WINGS,
+    JEWEL_MERIDIAN_PEARL,
+    JEWEL_PLATINUM_RING,
+    JEWEL_BELLWEATHER_LOCKET,
+    JEWEL_COUNT
+} Jewel;
+
+typedef struct {
+    const char* name;
+    int         health, psi, fatigue;   // added to the maximum
+    int         move;                   // tiles per turn in a fight
+    int         protection;             // taken off every hit, on top of armor
+    int         price;                  // 0: not sold
+    const char* artifact;
+} JewelDef;
+
+const JewelDef* jewel_def(Jewel j);
+int   gear_owns_jewel(Jewel j);
+Jewel gear_jewel(int slot);              // JEWEL_COUNT for an empty slot
+int   gear_wearing_jewel(Jewel j);       // in either slot
+// On if off, off if on. Into an empty slot, or else in place of the first.
+// Returns the jewel it took off to make room, or JEWEL_COUNT.
+Jewel gear_toggle_jewel(Jewel j);
+int   gear_buy_jewel(Jewel j);           // spends credits, puts it on if there is room
+// What everything worn adds up to.
+int   gear_bonus_health(void);
+int   gear_bonus_psi(void);
+int   gear_bonus_fatigue(void);
+// What a hit has taken off it: armor and jewelry together.
+int   gear_protection(void);
+// Puts down anything worn that is no longer yours (an artifact sold or lost)
+// and keeps health within its maximum. Cheap: call whenever things change.
+void  gear_check(void);
 
 const WeaponDef* weapon_def(Weapon w);
 const ArmorDef*  armor_def(Armor a);
@@ -67,5 +137,8 @@ int gear_buy_armor(Armor a);
 // Tiles per turn: 3, less in heavy armor you cannot wear, more with a gun you
 // handle well.
 int gear_move_range(void);
+
+// Short words for a jewel's gifts, e.g. "+3 health +1 move".
+void gear_jewel_describe(Jewel j, char* out, int size);
 
 #endif // GEAR_H

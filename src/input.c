@@ -24,6 +24,8 @@ typedef enum {
     EDGE_TOGGLE_HOLD,
     EDGE_DEBUG_CREDITS,
     EDGE_DEBUG_VIEW,
+    EDGE_END_TURN,
+    EDGE_DEBUG_GIVE,
     EDGE_STEP_UP, EDGE_STEP_DOWN, EDGE_STEP_LEFT, EDGE_STEP_RIGHT,
     EDGE_COUNT
 } EdgeAction;
@@ -200,6 +202,8 @@ void input_update(void) {
                                button_down(SDL_CONTROLLER_BUTTON_BACK);
 
     held[EDGE_DEBUG_VIEW] = keys[SDL_SCANCODE_F3];
+    held[EDGE_DEBUG_GIVE] = keys[SDL_SCANCODE_F4];
+    held[EDGE_END_TURN]   = keys[SDL_SCANCODE_B];
 
     held[EDGE_STEP_UP]    = held[EDGE_UP]    || keys[SDL_SCANCODE_W];
     held[EDGE_STEP_DOWN]  = held[EDGE_DOWN]  || keys[SDL_SCANCODE_S];
@@ -219,6 +223,8 @@ void input_update(void) {
     state.toggle_hold      = held[EDGE_TOGGLE_HOLD]      && !prev_held[EDGE_TOGGLE_HOLD];
     state.debug_credits = held[EDGE_DEBUG_CREDITS] && !prev_held[EDGE_DEBUG_CREDITS];
     state.debug_view    = held[EDGE_DEBUG_VIEW]    && !prev_held[EDGE_DEBUG_VIEW];
+    state.debug_give    = held[EDGE_DEBUG_GIVE]    && !prev_held[EDGE_DEBUG_GIVE];
+    state.end_turn      = held[EDGE_END_TURN]      && !prev_held[EDGE_END_TURN];
 
 #define PRESSED(e) (held[e] && !prev_held[e])
     state.step_x = PRESSED(EDGE_STEP_RIGHT) - PRESSED(EDGE_STEP_LEFT);

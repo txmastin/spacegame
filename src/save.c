@@ -1,6 +1,7 @@
 #include "save.h"
 #include "world.h"
 #include "clock.h"
+#include "cave.h"
 
 #include <SDL2/SDL.h>
 #include <stdio.h>
@@ -89,7 +90,9 @@ int save_write(void) {
     header.size = (unsigned)sizeof(World);
     snprintf(header.name, sizeof(header.name), "%s", world.player.name);
     header.day = clock_day();
-    header.station = world.player.station;
+    // Off the stations, say so: an asteroid, or the hideout you landed at.
+    header.station = !cave_is_inside()       ? world.player.station
+                   : world.cave.bounty_id    ? SAVE_AT_HIDEOUT : SAVE_AT_ASTEROID;
     header.credits = world.player.credits;
 
     int ok = fwrite(&header, sizeof(header), 1, f) == 1 &&

@@ -12,7 +12,7 @@
    exactly as dangerous. The fallen come back a few days later. No graphics
    here. */
 
-#define FOE_MAX        32
+#define FOE_MAX        48
 #define FOE_RESPAWN_DAYS 3
 
 typedef enum {
@@ -20,6 +20,12 @@ typedef enum {
     FOE_THUG,
     FOE_PIRATE,
     FOE_PIRATE_CAPTAIN,
+    // The station's own machines, hacked into turning on people.
+    FOE_SWEEPER,
+    FOE_DRONE,
+    FOE_BUTLER,
+    FOE_LOADER,
+    FOE_TURRET,
     FOE_KIND_COUNT
 } FoeKind;
 
@@ -35,8 +41,14 @@ typedef struct {
     int    sight;          // tiles they notice you from, lights up
     int    credits_min, credits_max;
     unsigned char r, g, b; // clothes, for the placeholder art
-    int    small;          // drawn as a critter
+    int    small;          // one tile tall, health bar low
+    // Robots are drawn from the starship pack rather than as people:
+    const char* art;       // its strip in animated/ (frames > 1) or props/, else NULL
+    int    frames, frame_ms;
 } FoeDef;
+
+// Hacked machinery rather than people or vermin.
+int foe_is_robot(FoeKind kind);
 
 typedef struct {
     unsigned char kind;

@@ -177,13 +177,14 @@ static void populate_hideout(void) {
 }
 
 /* Who lives here, by how far out it is: vermin near the ports, then thugs
-   holed up, then pirates, with a captain in the deepest room. */
+   holed up, then pirates, with a captain in the deepest room. Mining
+   machinery left out here has been got at too, and fights alongside them. */
 static void populate(void) {
     unsigned r = world.cave.seed ^ 0xC0FFEEu;
     #define ROLL(n) ((r = r * 1103515245u + 12345u), (int)((r >> 16) % (unsigned)(n)))
-    static const FoeKind BY_DANGER[4][2] = {
-        { FOE_VERMIN, FOE_VERMIN }, { FOE_VERMIN, FOE_THUG },
-        { FOE_THUG, FOE_PIRATE },   { FOE_PIRATE, FOE_PIRATE },
+    static const FoeKind BY_DANGER[4][3] = {
+        { FOE_VERMIN, FOE_VERMIN, FOE_SWEEPER }, { FOE_VERMIN, FOE_THUG, FOE_DRONE },
+        { FOE_THUG, FOE_PIRATE, FOE_BUTLER },    { FOE_PIRATE, FOE_PIRATE, FOE_DRONE },
     };
     int danger = world.cave.danger < 0 ? 0 : world.cave.danger > 3 ? 3 : world.cave.danger;
     int rooms = station_map_cave_room_count();
@@ -203,8 +204,9 @@ static void populate(void) {
         station_map_cave_room(i, &x0, &y0, &x1, &y1);
         int count = 1 + ROLL(danger >= 2 ? 3 : 2);
         for (int k = 0; k < count; k++) {
-            FoeKind kind = BY_DANGER[danger][ROLL(2)];
-            if (danger == 3 && i == rooms - 1 && k == 0) kind = FOE_PIRATE_CAPTAIN;
+            FoeKind kind = BY_DANGER[danger][ROLL(3)];
+            if (danger == 3 && i == rooms - 1 && k == 0) kind = ROLL(2) ? FOE_PIRATE_CAPTAIN : FOE_LOADER;
+            if (danger >= 2 && i == 1 && k == 0 && ROLL(3) == 0) kind = FOE_TURRET;   // guarding the way in
             for (int tries = 0; tries < 40; tries++) {
                 int x = x0 + ROLL(x1 - x0 + 1), y = y0 + ROLL(y1 - y0 + 1);
                 if (!station_map_walkable(x, y)) continue;

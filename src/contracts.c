@@ -1,3 +1,4 @@
+#include "stock.h"
 #include "contracts.h"
 #include "cargo.h"
 #include "reputation.h"
@@ -65,6 +66,7 @@ void contracts_build(MissionFaction faction, int sells_ore) {
         snprintf(row->status, sizeof(row->status), "DELIVER %d", ready);
         row->tinted = 1;
         row->ore = m->ore;
+        row->icon = icon_for_mission(m->type);
         row_active_index[row_count - 1] = i;
     }
 
@@ -77,6 +79,7 @@ void contracts_build(MissionFaction faction, int sells_ore) {
         snprintf(sale->value, sizeof(sale->value), "%d cr", value);
         snprintf(sale->status, sizeof(sale->status), "%s", cargo_units() > 0 ? "SELL" : "hold empty");
         sale->affordable = 1;
+        sale->icon = ICON_CREDITS;
         row_is_sale[row_count - 1] = 1;
     }
 
@@ -89,13 +92,15 @@ void contracts_build(MissionFaction faction, int sells_ore) {
         snprintf(fine->label, sizeof(fine->label), "Outstanding bounty");
         snprintf(fine->value, sizeof(fine->value), "%d cr", owed);
         snprintf(fine->status, sizeof(fine->status), "SETTLE");
+        fine->icon = ICON_POLICE;
         fine->affordable = credits_get() >= owed;
         fine->selectable = fine->affordable;
         row_is_bounty[row_count - 1] = 1;
     }
 
-    for (int i = 0; i < mission_board_count(faction); i++) {
-        const Mission* m = mission_board_get(faction, i);
+    int district = stock_district();   // this office's own board
+    for (int i = 0; i < mission_board_count(district, faction); i++) {
+        const Mission* m = mission_board_get(district, faction, i);
         int room = mission_active_count() < MAX_ACTIVE_MISSIONS;
 
         ContractRow* row = push_row(CONTRACT_ROW_OFFER, !m->taken && room);
@@ -103,6 +108,7 @@ void contracts_build(MissionFaction faction, int sells_ore) {
 
         char desc[64];
         mission_describe(m, desc, sizeof(desc));
+        row->icon = icon_for_mission(m->type);
         snprintf(row->label, sizeof(row->label), "%s", desc);
         snprintf(row->value, sizeof(row->value), "D%d  %6d cr", m->difficulty, m->reward);
         if (m->taken) snprintf(row->status, sizeof(row->status), "ACCEPTED");
@@ -136,7 +142,7 @@ int contracts_activate(MissionFaction faction, int index) {
     else if (row_active_index[index] >= 0)
         changed = mission_deliver(row_active_index[index]) > 0;
     else if (row_offer_index[index] >= 0)
-        changed = mission_accept(faction, row_offer_index[index]);
+        changed = mission_accept(stock_district(), faction, row_offer_index[index]);
 
     contracts_build(faction, built_sells_ore);   // accepting or delivering reflows the list
     return changed;

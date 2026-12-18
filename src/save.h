@@ -11,12 +11,16 @@
 #define SAVE_SLOTS 8
 
 // What the start menu shows without loading the whole world.
+// Where a save was made, when it was not at a station.
+#define SAVE_AT_ASTEROID (-1)
+#define SAVE_AT_HIDEOUT  (-2)
+
 typedef struct {
     int  used;          // a save is there
     int  compatible;    // written by this version of the game
     char name[24];
     int  day;
-    int  station;
+    int  station;          // or SAVE_AT_ASTEROID / SAVE_AT_HIDEOUT
     int  credits;
 } SaveInfo;
 

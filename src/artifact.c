@@ -1,3 +1,4 @@
+#include "gear.h"
 #include "artifact.h"
 #include "daily.h"
 #include "rumor.h"
@@ -141,20 +142,30 @@ int artifact_holder_district(const Holder* h) {
 
 /* ---- choosing where things go ---- */
 
-static int shop_takes_curios(const Building* b) {
-    if (b->kind != BUILDING_SHOP || b->keeper_x < 0) return 0;
-    return b->dest == DEST_SHIPYARD || b->dest == DEST_OUTFITTER ||
-           b->dest == DEST_TRADER   || b->dest == DEST_LOUNGE;
+/* Only an armory shelves an artifact, and only what an armory deals in:
+   weapons, armor and jewelry. The rest stay with people, fences and
+   pirates. */
+int artifact_shop_takes(int a) {
+    ArtifactKind k = DEFS[a].kind;
+    return k == ART_WEAPON || k == ART_ARMOR || k == ART_JEWEL;
 }
 
-// A random shop in the district that would shelve a curio, as a holder.
-static int pick_shop(int district, Holder* out) {
+static int shop_takes_curios(const Building* b) {
+    return b->kind == BUILDING_SHOP && b->keeper_x >= 0 && b->dest == DEST_ARMORY;
+}
+
+// A random shop in the district (else on its station) that would shelve artifact `a`.
+static int pick_shop(int district, int a, Holder* out) {
+    if (!artifact_shop_takes(a)) return 0;
     int station = geo_district(district)->station;
     int found[64], n = 0;
     for (int b = 0; b < station_map_building_count_in(station) && n < 64; b++) {
         const Building* bd = station_map_building_in(station, b);
         if (bd->district == district && shop_takes_curios(bd)) found[n++] = b;
     }
+    // Armories are few: failing one here, any on the station, a tram ride off.
+    for (int b = 0; n == 0 && b < station_map_building_count_in(station); b++)
+        if (shop_takes_curios(station_map_building_in(station, b))) found[n++] = b;
     if (n == 0) return 0;
     *out = holder(HOLD_SHOP, station, found[daily_roll(n)]);
     return 1;
@@ -243,7 +254,9 @@ static void step_person(int a, const Holder* h) {
     if (!daily_chance(0.015f)) return;
     int r = daily_roll(100);
 
-    if (r < 40 && pick_shop(district, &to)) {
+    // No shop for it here: a sale goes to someone instead.
+    if (r < 40 && !pick_shop(district, a, &to)) r = 65;
+    if (r < 40) {
         give(a, to);
         artifact_holder_name(&to, to_name, sizeof(to_name));
         if (daily_chance(0.3f))
@@ -315,7 +328,8 @@ static void step_fence(int a, const Holder* h) {
                       % GEO_STATION_COUNT;
         int there[GEO_DISTRICT_COUNT];
         int n = geo_station_districts(station, there, GEO_DISTRICT_COUNT);
-        if (pick_shop(there[daily_roll(n)], &to)) {
+        int d = there[daily_roll(n)];
+        if (pick_shop(d, a, &to) || pick_person(d, -1, &to)) {
             give(a, to);
             artifact_holder_name(&to, to_name, sizeof(to_name));
             if (daily_chance(0.3f))
@@ -334,13 +348,18 @@ static void step_pirates(int a, const Holder* h) {
     // The Port Authority wins more raids when it is strong.
     float seize = 0.5f * influence_get(FACTION_PORT_AUTHORITY) / (float)INFLUENCE_START;
     int port = geo_port_district(station);
-    if (daily_chance(seize) && pick_shop(port, &to)) {
+    if (daily_chance(seize) && (pick_shop(port, a, &to) || pick_person(port, -1, &to))) {
         give(a, to);
         char shop[64];
         artifact_holder_name(&to, shop, sizeof(shop));
-        tell(network_district_node(port), RUMOR_BIG, a,
-             "The Port Authority took %s off a pirate crew. It is for sale at %s%s.",
-             name, shop, "");
+        if (to.kind == HOLD_SHOP)
+            tell(network_district_node(port), RUMOR_BIG, a,
+                 "The Port Authority took %s off a pirate crew. It is for sale at %s%s.",
+                 name, shop, "");
+        else
+            tell(network_district_node(port), RUMOR_BIG, a,
+                 "The Port Authority took %s off a pirate crew and auctioned it. %s won it%s.",
+                 name, shop, "");
     } else {
         int den = pick_den(port);
         give(a, holder(HOLD_FENCE, geo_district(den)->station, den));
@@ -387,7 +406,7 @@ void artifact_init(void) {
             }
         } else if (r < 77) {
             for (int tries = 0; tries < 20 && !placed; tries++) {
-                placed = pick_shop(district, &h);
+                placed = pick_shop(district, a, &h);
                 if (!placed) district = daily_roll(GEO_DISTRICT_COUNT);
             }
         } else if (r < 89) {
@@ -440,10 +459,36 @@ int artifact_buy(int a) {
     return 1;
 }
 
+int artifact_dev_give(int a) {
+    if (a < 0 || a >= ARTIFACT_COUNT || world.artifacts[a].holder.kind == HOLD_PLAYER) return 0;
+    give(a, holder(HOLD_PLAYER, -1, 0));
+    return 1;
+}
+
+int artifact_buyer(int a) {
+    switch (artifact_def(a)->kind) {
+        case ART_WEAPON: case ART_ARMOR: case ART_JEWEL: return DEST_ARMORY;
+        case ART_RELIC:     return DEST_ORDER;
+        case ART_RECORD:    return DEST_AUTHORITY;
+        case ART_TOOL:      return DEST_OUTFITTER;
+        case ART_SHIP_PART: return DEST_SHIPYARD;
+        default:            return DEST_NONE;
+    }
+}
+
 int artifact_sell(int a, int station, int building) {
     if (a < 0 || a >= ARTIFACT_COUNT) return 0;
     if (world.artifacts[a].holder.kind != HOLD_PLAYER) return 0;
-    give(a, holder(HOLD_SHOP, station, building));
+    Holder to = holder(HOLD_SHOP, station, building);
+    if (!artifact_shop_takes(a)) {
+        // Bought by whoever keeps the counter: theirs now, to keep or pass on.
+        for (int i = 0; i < people_count(); i++) {
+            const Person* p = people_get(i);
+            if (p->alive && p->station == station && p->work == building) { to = holder(HOLD_PERSON, station, i); break; }
+        }
+        if (to.kind != HOLD_PERSON) return 0;
+    }
+    give(a, to);
     credits_add(artifact_sell_price(a));
     return 1;
 }
@@ -463,4 +508,22 @@ int artifact_pirate_drop(int station) {
         return a;
     }
     return -1;
+}
+
+int artifact_find(const char* name) {
+    if (!name) return -1;
+    for (int a = 0; a < ARTIFACT_COUNT; a++)
+        if (!strcmp(DEFS[a].name, name)) return a;
+    return -1;
+}
+
+int artifact_is_gear(int a) {
+    if (a < 0 || a >= ARTIFACT_COUNT) return 0;
+    for (int w = 0; w < WEAPON_COUNT; w++)
+        if (weapon_def((Weapon)w)->artifact && !strcmp(weapon_def((Weapon)w)->artifact, DEFS[a].name)) return 1;
+    for (int r = 0; r < ARMOR_COUNT; r++)
+        if (armor_def((Armor)r)->artifact && !strcmp(armor_def((Armor)r)->artifact, DEFS[a].name)) return 1;
+    for (int j = 0; j < JEWEL_COUNT; j++)
+        if (jewel_def((Jewel)j)->artifact && !strcmp(jewel_def((Jewel)j)->artifact, DEFS[a].name)) return 1;
+    return 0;
 }

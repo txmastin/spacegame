@@ -13,6 +13,8 @@
 #include "input.h"
 #include "render.h"
 #include "sprite.h"
+#include "skin.h"
+#include "vfx.h"
 #include "camera.h"
 #include "cargo.h"
 #include "bounty.h"
@@ -70,6 +72,7 @@ static int load_world(void) {
     if (world.player.skill[0] == 0) skills_init();
     if (world.player.weapons_owned == 0) gear_init();
     if (world.player.health <= 0) world.player.health = 1;
+    people_apply_layout();   // the shared layout says where people keep to
     station_mode_restore();
     return 1;
 }
@@ -122,6 +125,7 @@ int main(int argc, char** argv) {
     // init_space_mode(&player);  // initializes asteroids, enemies, player, etc.
 
     Uint32 last_time = SDL_GetTicks();
+    Uint32 clock_last = last_time;   // the game clock's own: start of the last frame
 
     while (running) {
         SDL_Event event;
@@ -138,8 +142,11 @@ int main(int argc, char** argv) {
 
         // One clock for both modes. A long stall (a dragged window) is not
         // counted, so the world never lurches forward by hours.
+        // Measured start to start: last_time is reset after the frame's pacing
+        // delay, so it would leave out nearly the whole frame.
         Uint32 frame_start = SDL_GetTicks();
-        float frame_seconds = (frame_start - last_time) / 1000.0f;
+        float frame_seconds = (frame_start - clock_last) / 1000.0f;
+        clock_last = frame_start;
         int paused = current_mode == MODE_MENU    ? 1
                    : current_mode == MODE_STATION ? station_mode_is_paused()
                                                   : space_mode_is_paused();
@@ -193,9 +200,22 @@ int main(int argc, char** argv) {
         } else if (current_mode == MODE_SPACE) {
             // With every port gone there is nothing to return to, so the run
             // simply never ends. That is the whole joke.
-            if (player.destroyed && station_any_alive()) {
+            /* The hull is gone. It comes apart for a moment on screen before
+               the tow: a blast where it was, and the field going on without
+               you. */
+            static Uint32 wrecked_at = 0;
+            if (player.destroyed && station_any_alive() && wrecked_at == 0) {
+                wrecked_at = SDL_GetTicks() | 1;
+                vfx_blast(VFX_SPACE, player.x + player.width / 2.0f, player.y + player.height / 2.0f,
+                          0.0f, 0.0f, 1.4f);
+            }
+            if (player.destroyed && station_any_alive() && SDL_GetTicks() - wrecked_at < 1800) {
+                space_mode_draw_wreck(&player, renderer, font);
+            } else if (player.destroyed && station_any_alive()) {
                 // Ship destroyed: contracts and hull are both forfeit. You are
                 // towed to the nearest port still standing.
+                wrecked_at = 0;
+                vfx_clear(VFX_SPACE);
                 float wx = player.x + player.width / 2.0f;
                 float wy = player.y + player.height / 2.0f;
                 world.player.station = station_nearest(wx, wy);
@@ -249,6 +269,8 @@ int main(int argc, char** argv) {
 
     input_shutdown();
     render_shutdown();          // the pinned camera's offscreen target
+    skin_shutdown();
+    vfx_shutdown();
     sprite_shutdown();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

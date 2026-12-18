@@ -3,8 +3,8 @@
 
 #include <stdio.h>
 
-// 1440 game minutes in 1800 real seconds.
-#define GAME_MINUTES_PER_SECOND (1440.0f / 1800.0f)
+// 1440 game minutes in 900 real seconds: 10 minutes of day, 5 of night.
+#define GAME_MINUTES_PER_SECOND (1440.0f / 900.0f)
 
 void clock_start(void) {
     world.time.minutes = 8 * 60;
@@ -34,6 +34,7 @@ int clock_is_night(void) {
     return h < LIGHTS_UP_HOUR || h >= LIGHTS_DOWN_HOUR;
 }
 
+// To the five minutes: a ticking minute is just noise.
 void clock_format(char* out, int size) {
-    snprintf(out, (size_t)size, "Day %d, %02d:%02d", clock_day(), clock_hour(), clock_minute());
+    snprintf(out, (size_t)size, "Day %d, %02d:%02d", clock_day(), clock_hour(), clock_minute() / 5 * 5);
 }

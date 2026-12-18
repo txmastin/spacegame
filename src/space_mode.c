@@ -20,6 +20,7 @@
 #include "npc.h"
 #include "bounty.h"
 #include "cave.h"
+#include "vfx.h"
 
 static Asteroid asteroids[ASTEROID_COUNT];
 static Enemy enemies[ENEMY_COUNT];
@@ -150,6 +151,34 @@ void init_space_mode(PlayerShip* player) {
     spawn_streak_stars(streak_stars, STREAK_STAR_COUNT);
 }
 
+/* The world, turned with the camera when it is pinned: everything up to the
+   hull bars and the HUD, which stay square to the screen. A wrecked ship is
+   not drawn; its explosion is. */
+static void draw_world(SDL_Renderer* renderer, const PlayerShip* player, int beam) {
+    world_pass_begin(renderer, player->angle);
+    draw_stars(renderer, stars, STAR_COUNT);
+    draw_streak_stars(renderer, streak_stars, STREAK_STAR_COUNT);
+    draw_station(renderer, player);
+    draw_cave_site(renderer, player);
+    if (!player->destroyed) draw_player_ship(renderer, player);
+    draw_asteroids(renderer, asteroids, ASTEROID_COUNT);
+    draw_npc_miners(renderer, npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT);
+    draw_fragments(renderer, fragments, FRAGMENT_MAX_COUNT, SDL_GetTicks());
+    draw_limpets(renderer, limpets, LIMPET_MAX_DRONES, ship_limpet_drones());
+    draw_enemies(renderer, enemies, ENEMY_COUNT);
+    draw_projectiles(renderer, projectiles, MAX_PROJECTILES);
+    if (beam && !player->destroyed)
+        draw_mining_beam(renderer, player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
+    vfx_draw(renderer, VFX_SPACE, camera_x(), camera_y(), 1.0f, world_pass_turn());
+    world_pass_end(renderer);
+}
+
+void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font) {
+    update_asteroids(asteroids, ASTEROID_COUNT, player->x, player->y);
+    draw_world(renderer, player, 0);
+    draw_ui_box(renderer, font, player);
+}
+
 SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
                               const InputState* input, TTF_Font* font) {
     SpaceAction action = SPACE_ACTION_NONE;
@@ -186,19 +215,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         }
 
         // Redraw the frozen scene, then the menu over it.
-        world_pass_begin(renderer, player->angle);
-        draw_stars(renderer, stars, STAR_COUNT);
-        draw_streak_stars(renderer, streak_stars, STREAK_STAR_COUNT);
-        draw_station(renderer, player);
-        draw_cave_site(renderer, player);
-        draw_player_ship(renderer, player);
-        draw_asteroids(renderer, asteroids, ASTEROID_COUNT);
-        draw_npc_miners(renderer, npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT);
-        draw_fragments(renderer, fragments, FRAGMENT_MAX_COUNT, SDL_GetTicks());
-        draw_limpets(renderer, limpets, LIMPET_MAX_DRONES, ship_limpet_drones());
-        draw_enemies(renderer, enemies, ENEMY_COUNT);
-        draw_projectiles(renderer, projectiles, MAX_PROJECTILES);
-        world_pass_end(renderer);
+        draw_world(renderer, player, 0);
 
         draw_player_status(renderer, player, SDL_GetTicks());
         int ui_bottom = draw_ui_box(renderer, font, player);
@@ -206,7 +223,8 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         draw_cargo_panel(renderer, font, 10, mission_bottom + 10);
         const char* pause_options[PAUSE_OPTION_COUNT];
         build_pause_options(pause_options);
-        draw_pause_menu(renderer, font, pause_options, PAUSE_OPTION_COUNT, pause_selected);
+        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_ROCKET, ICON_SETTINGS, ICON_EXIT };
+        draw_pause_menu(renderer, font, pause_options, pause_icons, PAUSE_OPTION_COUNT, pause_selected);
         return action;
     }
 
@@ -422,20 +440,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     // Everything from here to world_pass_end is the world, and turns with the
     // camera when it is pinned. The hull bars and the HUD come after, so they
     // stay square to the screen.
-    world_pass_begin(renderer, player->angle);
-    draw_stars(renderer, stars, STAR_COUNT);
-    draw_streak_stars(renderer, streak_stars, STREAK_STAR_COUNT);
-    draw_station(renderer, player);
-    draw_cave_site(renderer, player);
-    draw_player_ship(renderer, player);
-    draw_asteroids(renderer, asteroids, ASTEROID_COUNT);
-    draw_npc_miners(renderer, npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT);
-    draw_fragments(renderer, fragments, FRAGMENT_MAX_COUNT, now);
-    draw_limpets(renderer, limpets, LIMPET_MAX_DRONES, ship_limpet_drones());
-    draw_enemies(renderer, enemies, ENEMY_COUNT);
-    draw_projectiles(renderer, projectiles, MAX_PROJECTILES);
-    draw_mining_beam(renderer, player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
-    world_pass_end(renderer);
+    draw_world(renderer, player, 1);
 
     draw_player_status(renderer, player, now);
     int ui_bottom = draw_ui_box(renderer, font, player);

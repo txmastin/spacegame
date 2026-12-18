@@ -35,8 +35,10 @@ typedef struct {
     int menu_left, menu_right;   // switching tabs on a screen
     int pause, interact, launch;
     int toggle_contracts, toggle_hold;   // collapse/expand the flight HUD boxes
-    int debug_credits;
-    int debug_view;            // DEBUG: F3 shows the world's artifacts and rumors         // DEBUG: Select / F1 tops up the wallet
+    int end_turn;              // B: waits, your turn in a fight
+    int debug_credits;         // DEBUG: Select / F1 tops up the wallet
+    int debug_view;            // DEBUG: F3 shows the world's artifacts and rumors
+    int debug_give;            // DEBUG: F4 hands you any item or ability, on foot
 } InputState;
 
 void input_init(void);

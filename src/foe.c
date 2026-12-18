@@ -7,11 +7,24 @@
 
 static const FoeDef DEFS[FOE_KIND_COUNT] = {
     //  name              hp  weapon               skl prot  turn  mv tier sight  cr      color          small
-    { "Vent rat",          8, WEAPON_CLAWS,         10, 0,  2.0f, 4, 1, 4,    2,   6,  120, 100,  90,  1 },
-    { "Thug",             22, WEAPON_KNIFE,         30, 1,  2.4f, 3, 2, 6,   10,  40,  120,  60,  60,  0 },
-    { "Pirate",           28, WEAPON_LASER_PISTOL,  40, 1,  2.3f, 3, 3, 7,   30,  90,  110, 120,  60,  0 },
-    { "Pirate captain",   40, WEAPON_PLASMA_RIFLE,  55, 2,  2.2f, 3, 4, 7,  150, 300,  160,  50,  40,  0 },
+    { "Vent rat",          8, WEAPON_CLAWS,         10, 0,  2.0f, 4, 1, 4,    2,   6,  120, 100,  90,  1, NULL, 0, 0 },
+    { "Thug",             18, WEAPON_KNIFE,         25, 1,  2.4f, 3, 2, 6,   10,  40,  120,  60,  60,  0, NULL, 0, 0 },
+    { "Pirate",           22, WEAPON_LASER_PISTOL,  40, 1,  2.3f, 3, 3, 7,   30,  90,  110, 120,  60,  0, NULL, 0, 0 },
+    { "Pirate captain",   34, WEAPON_PLASMA_RIFLE,  55, 2,  2.2f, 3, 4, 7,  150, 300,  160,  50,  40,  0, NULL, 0, 0 },
+    // Hacked machines. The credits are what the salvage fetches.
+    { "Hacked sweeper",   10, WEAPON_BRUSHES,       15, 1,  1.8f, 4, 1, 3,    4,  10,  200, 200, 210,  1,
+      "robot_sweeper", 8, 100 },
+    { "Hacked drone",     12, WEAPON_ZAPPER,        35, 0,  2.0f, 5, 2, 7,   12,  30,  120, 125, 140,  0,
+      "robot_drone", 8, 110 },
+    { "Hacked butler",    18, WEAPON_SERVO_ARMS,    30, 1,  2.4f, 3, 2, 5,   20,  50,  220, 225, 230,  0,
+      "robot_butler", 8, 130 },
+    { "Rogue loader",     48, WEAPON_HYDRAULIC_CLAMP, 45, 4, 3.0f, 2, 4, 6, 120, 260,  230, 160,  40,  0,
+      "loader_mech", 1, 0 },
+    { "Hijacked turret",  20, WEAPON_AUTOGUN,       40, 2,  2.3f, 0, 3, 8,   40, 100,   90,  95, 110,  1,
+      "turret_dormant", 1, 0 },
 };
+
+int foe_is_robot(FoeKind kind) { return foe_def(kind)->art != NULL; }
 
 const FoeDef* foe_def(FoeKind kind) {
     return &DEFS[(kind >= 0 && kind < FOE_KIND_COUNT) ? kind : 0];
@@ -25,6 +38,13 @@ static const struct { int station, passage; FoeKind kind; int count; } SPAWNS[] 
     { 1, 1, FOE_THUG, 3 },              // Old Spire - Lantern Deck
     { 2, 0, FOE_PIRATE, 2 },            // Gate Ward - Drift End
     { 2, 0, FOE_PIRATE_CAPTAIN, 1 },
+    // Machines someone has got into, among the rest.
+    { 0, 0, FOE_SWEEPER, 2 },
+    { 0, 1, FOE_DRONE, 1 },
+    { 1, 0, FOE_SWEEPER, 1 },
+    { 1, 0, FOE_DRONE, 1 },
+    { 1, 1, FOE_BUTLER, 2 },
+    { 2, 0, FOE_TURRET, 1 },
 };
 #define SPAWN_COUNT ((int)(sizeof(SPAWNS) / sizeof(SPAWNS[0])))
 
@@ -34,11 +54,14 @@ static int roll(int n) {
     return n > 0 ? (int)((rng >> 8) % (unsigned)n) : 0;
 }
 
-// Enemies keep to the tunnels proper, out of sight of the districts.
+/* Enemies keep to the tunnels proper, out of sight of the districts: six
+   tiles clear where the passage is long enough, closer in a short one rather
+   than leaving them out. */
 #define CLEAR_OF_DISTRICTS 6
-static int near_district(int station, int x, int y) {
-    for (int dy = -CLEAR_OF_DISTRICTS; dy <= CLEAR_OF_DISTRICTS; dy++)
-        for (int dx = -CLEAR_OF_DISTRICTS; dx <= CLEAR_OF_DISTRICTS; dx++)
+#define CLEAR_AT_LEAST     3
+static int near_district(int station, int x, int y, int clear) {
+    for (int dy = -clear; dy <= clear; dy++)
+        for (int dx = -clear; dx <= clear; dx++)
             if (station_map_district_at_in(station, x + dx, y + dy) >= 0) return 1;
     return 0;
 }
@@ -60,16 +83,20 @@ void foes_generate(void) {
 
     for (int s = 0; s < SPAWN_COUNT; s++) {
         int station = SPAWNS[s].station;
-        // The passage's open floor.
+        // The passage's open floor, with room to spare for the whole line.
         static short xs[4096], ys[4096];
         int n = 0;
-        for (int y = 0; y < station_map_height_in(station); y++)
-            for (int x = 0; x < station_map_width_in(station) && n < 4096; x++)
-                if (station_map_passage_at_in(station, x, y) == SPAWNS[s].passage &&
-                    station_map_kind_in(station, x, y) == TILE_FLOOR &&
-                    !near_district(station, x, y)) {
-                    xs[n] = (short)x; ys[n] = (short)y; n++;
-                }
+        for (int clear = CLEAR_OF_DISTRICTS; clear >= CLEAR_AT_LEAST; clear--) {
+            n = 0;
+            for (int y = 0; y < station_map_height_in(station); y++)
+                for (int x = 0; x < station_map_width_in(station) && n < 4096; x++)
+                    if (station_map_passage_at_in(station, x, y) == SPAWNS[s].passage &&
+                        station_map_kind_in(station, x, y) == TILE_FLOOR &&
+                        !near_district(station, x, y, clear) && !near_another(station, x, y)) {
+                        xs[n] = (short)x; ys[n] = (short)y; n++;
+                    }
+            if (n >= SPAWNS[s].count * 3) break;
+        }
         if (n == 0) continue;
 
         // The group's group: every spawn line in the same passage fights as one.

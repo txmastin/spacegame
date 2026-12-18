@@ -1,3 +1,4 @@
+#include "skin.h"
 #include "start_menu.h"
 #include "sprite.h"
 #include "save.h"
@@ -236,15 +237,12 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
 
     if (view == VIEW_LOOK) {
         // A panel of five, each standing on a pad; the chosen one walks on the spot.
-        const SDL_Color white = { 230, 230, 235, 255 }, accent = { 120, 220, 255, 255 },
+        const SDL_Color white = { 230, 230, 235, 255 }, accent = SKIN_ACCENT,
                         dim = { 140, 140, 150, 255 };
         const int slot_w = 260, panel_w = slot_w * LOOK_CHOICES + 80, panel_h = 560;
         int px = (VIEW_WIDTH - panel_w) / 2, py = (VIEW_HEIGHT - panel_h) / 2;
         SDL_Rect panel = { px, py, panel_w, panel_h };
-        SDL_SetRenderDrawColor(r, 14, 16, 24, 235);
-        SDL_RenderFillRect(r, &panel);
-        SDL_SetRenderDrawColor(r, 70, 80, 100, 255);
-        SDL_RenderDrawRect(r, &panel);
+        skin_panel(r, panel, SKIN_CARD, 255);
 
         static char heading[80];
         snprintf(heading, sizeof(heading), "NEW CHARACTER - %s", name);
@@ -256,15 +254,7 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
             int feet = py + 380;
             int chosen = i == look_cursor;
             SDL_Rect pad = { cx - 90, feet - 210, 180, 240 };
-            SDL_SetRenderDrawColor(r, chosen ? 40 : 24, chosen ? 60 : 28, chosen ? 70 : 38, 255);
-            SDL_RenderFillRect(r, &pad);
-            if (chosen) {
-                Uint8 pulse = (Uint8)(150 + 100 * ((SDL_GetTicks() / 300) % 2));
-                SDL_SetRenderDrawColor(r, 90, pulse, 140, 255);
-                SDL_RenderDrawRect(r, &pad);
-                SDL_Rect inner = { pad.x + 1, pad.y + 1, pad.w - 2, pad.h - 2 };
-                SDL_RenderDrawRect(r, &inner);
-            }
+            skin_button(r, pad, chosen ? SKIN_BUTTON_ON : SKIN_BUTTON_NORMAL);
             // The sprite's tile is TILE_SCREEN wide with the feet on its bottom edge.
             deck_art_character(r, cx - TILE_SCREEN / 2, feet - TILE_SCREEN, &looks[i],
                                FACE_DOWN, chosen, (Uint32)i * 173u,
@@ -295,9 +285,11 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         } else if (!saves[s].compatible) {
             snprintf(lines[i], sizeof(lines[i]), "%-20s  (from an older version)", saves[s].name);
         } else {
-            const StationDef* st = geo_station(saves[s].station);
+            const char* where = saves[s].station == SAVE_AT_ASTEROID ? "An asteroid"
+                              : saves[s].station == SAVE_AT_HIDEOUT  ? "Pirate hideout"
+                              : geo_station(saves[s].station)->name;
             snprintf(lines[i], sizeof(lines[i]), "%-20s  Day %-4d %-14s %d cr", saves[s].name, saves[s].day,
-                     st ? st->name : "", saves[s].credits);
+                     where, saves[s].credits);
         }
         shown[i] = lines[i];
     }

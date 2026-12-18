@@ -26,6 +26,7 @@ typedef enum {
     DEST_AUTHORITY,  // the Port Authority's office: bounties and kill work
     DEST_HELION,     // Helion Technologies' office: precious metals
     DEST_BACKROOM,   // the black market's door; not open to you yet
+    DEST_ORDER,      // a Psionic Order hall: its teachers sell abilities
     DEST_COUNT
 } StationDest;
 

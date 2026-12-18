@@ -1,6 +1,8 @@
 #ifndef HANGAR_H
 #define HANGAR_H
 
+#include "icons.h"
+
 // Row model for the hangar screen. The station drives selection through it and
 // the UI renders it, so both sides always agree on the layout.
 
@@ -35,6 +37,7 @@ typedef struct {
     int  selectable;
     int  affordable;     // store rows only: player can pay for it right now
     int  owned;          // store rows only
+    Icon icon;           // beside the label; ICON_NONE for none
 } HangarRow;
 
 /* Two views over the same row buffer: the hangar fits and flies the ship, the

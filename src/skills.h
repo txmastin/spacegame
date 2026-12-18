@@ -35,6 +35,20 @@ int skill_uses_to_next(Skill s);
 // One successful use. Returns 1 if that raised the level.
 int skill_use(Skill s);
 
+/* Your level: one more for every SKILLS_PER_LEVEL skill levels gained. Every
+   skill starts at 1, so it comes straight from the skills and is never
+   stored. */
+#define SKILLS_PER_LEVEL 10
+int character_level(void);
+// Skill levels gained since your last character level.
+int character_level_progress(void);
+
+/* What just went up, oldest first, for the screen to announce: a skill, or
+   SKILL_NEWS_LEVEL for your level. SKILL_NEWS_NONE once there is nothing. */
+#define SKILL_NEWS_NONE  (-2)
+#define SKILL_NEWS_LEVEL (-1)
+int skills_take_news(void);
+
 int stat_health_max(void);
 int stat_psi_max(void);
 int stat_fatigue_max(void);

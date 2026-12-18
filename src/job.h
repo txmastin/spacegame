@@ -79,7 +79,7 @@ void job_title(int j, char* out, int size);
 // "Take it to Vale Ordonez in The Hub, Kestrel Port." -- what to do next.
 void job_next_step(int j, char* out, int size);
 // The line on the board: title, giver, pay.
-void job_board_line(int j, char* out, int size);
+void job_board_line(int j, int here, char* out, int size);   // here: the board's district
 // How the giver puts it, when you ask for work.
 void job_pitch(int j, char* out, int size);
 

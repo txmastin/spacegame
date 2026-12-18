@@ -58,11 +58,12 @@ typedef struct {
 
 void missions_init(void);
 
-/* Boards (station side), one per faction */
+/* Boards (station side): one per faction's office, district by district,
+   each with its own offers. A district without that office has none. */
 void     mission_board_generate(void);
-Mission* mission_board_get(MissionFaction faction, int index);
-int      mission_board_count(MissionFaction faction);
-int      mission_accept(MissionFaction faction, int index);  // 1 on success
+Mission* mission_board_get(int district, MissionFaction faction, int index);
+int      mission_board_count(int district, MissionFaction faction);
+int      mission_accept(int district, MissionFaction faction, int index);  // 1 on success
 
 /* Active list (carried into space) */
 Mission* mission_active_get(int index);

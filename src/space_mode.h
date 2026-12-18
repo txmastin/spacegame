@@ -17,6 +17,8 @@ void start_space_mode(void);
 SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
                               const InputState* input, TTF_Font* font);
 int space_mode_is_paused(void);
+// The scene with your ship gone, while it finishes blowing up.
+void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font);
 
 // Shows "Recovered: <name>" for a few seconds. -1 does nothing.
 void space_mode_artifact_recovered(int artifact);

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #define PACK  "assets/starship_interiors/"
+#define QUARTER (TILE_SCREEN / 4)   // a nudge (station_map.h), on screen
 #define CREW  PACK "characters/"
 
 static SDL_Renderer* renderer_seen = NULL;
@@ -202,6 +203,42 @@ static Art* prop_art(const PropDef* p) {
 }
 
 // One prop with the middle of its bottom edge at (cx, bottom), animated if it is.
+/* ---- hacked robots (foe.h) ---- */
+
+void deck_art_robot(SDL_Renderer* r, int tx, int ty, int sx, int sy, const char* name,
+                    int frames, int frame_ms, Uint32 phase, int mirror, int wrecked) {
+    renderer_seen = r;
+    int was = palette;
+    palette = palette_of(tx, ty);   // the same machines as stand about the deck here
+    Art* a = frames > 1 ? art("animated/%s_strip.png", name) : art("props/%s.png", name);
+    palette = was;
+    if (!a->tex) return;
+    if (frames < 1) frames = 1;
+
+    int w, h;
+    SDL_Texture* tex = oriented(a, frames, mirror ? ORIENT_MIRROR : 0, &w, &h);
+    int fw = w / frames;
+    Uint32 now = SDL_GetTicks();
+    int frame = (wrecked || frames == 1) ? 0 : sprite_frame_at(now, phase, frames, frame_ms);
+    SDL_Rect src = { frame * fw, 0, fw, h };
+    SDL_Rect dst = { sx + TILE_SCREEN / 2 - fw * TILE_SCALE / 2, sy + TILE_SCREEN - h * TILE_SCALE,
+                     fw * TILE_SCALE, h * TILE_SCALE };
+
+    if (wrecked) {
+        // Dead and dark, sagging onto the deck.
+        dst.y += TILE_SCALE * 2;
+        SDL_SetTextureColorMod(tex, 70, 64, 64);
+        SDL_RenderCopy(r, tex, &src, &dst);
+        SDL_SetTextureColorMod(tex, 255, 255, 255);
+        return;
+    }
+
+    // Whatever got into it shows as a red cast.
+    SDL_SetTextureColorMod(tex, 255, 150, 140);
+    SDL_RenderCopy(r, tex, &src, &dst);
+    SDL_SetTextureColorMod(tex, 255, 255, 255);
+}
+
 /* ---- caves: assets/Cave_Classic.png, one sheet of 16-pixel tiles ---- */
 
 static Art* cave_sheet(void) {
@@ -368,6 +405,7 @@ static Floor floor_at(int x, int y) {
                 case DEST_AUTHORITY: return FLOOR_RUBBER;
                 case DEST_HELION:    return FLOOR_HEX;
                 case DEST_BACKROOM:  return FLOOR_GRATE;
+                case DEST_ORDER:     return FLOOR_CHECKER;
                 default:             return FLOOR_DECK_CLEAN;
             }
     }
@@ -465,6 +503,12 @@ static void draw_pad(SDL_Renderer* r, int x, int y, int sx, int sy) {
 
 // A counter: a worktop with its front toward you, run together with its
 // neighbours, and a stripe in the colour of what it is for.
+static SDL_Color counter_accent(StationDest dest);
+
+SDL_Color deck_art_dest_color(StationDest dest) {
+    return counter_accent(dest);
+}
+
 static SDL_Color counter_accent(StationDest dest) {
     switch (dest) {
         case DEST_SHIPYARD:  return (SDL_Color){ 220, 150,  60, 255 };
@@ -478,6 +522,7 @@ static SDL_Color counter_accent(StationDest dest) {
         case DEST_AUTHORITY: return (SDL_Color){  90, 140, 230, 255 };
         case DEST_HELION:    return (SDL_Color){ 120, 220, 240, 255 };
         case DEST_BACKROOM:  return (SDL_Color){ 120,  90, 130, 255 };
+        case DEST_ORDER:     return (SDL_Color){ 180, 130, 255, 255 };
         default:             return (SDL_Color){ 120, 200, 230, 255 };
     }
 }
@@ -501,16 +546,6 @@ static void draw_counter(SDL_Renderer* r, int x, int y, int sx, int sy) {
     fill(r, sx, sy, l, 11, w, 1, accent);
     if (!left)  fill(r, sx, sy, 1, 3, 1, 12, (SDL_Color){ 70, 74, 88, 255 });
     if (!right) fill(r, sx, sy, 14, 3, 1, 12, (SDL_Color){ 70, 74, 88, 255 });
-}
-
-void deck_art_placard(SDL_Renderer* r, int sx, int sy, StationDest dest) {
-    SDL_Color accent = dest == DEST_NONE ? (SDL_Color){ 120, 210, 120, 255 } : counter_accent(dest);
-    fill(r, sx, sy, 3, 5, 10, 7, (SDL_Color){ 24, 22, 32, 255 });      // the frame
-    fill(r, sx, sy, 4, 6, 8, 5, (SDL_Color){ 196, 184, 140, 255 });    // brass
-    fill(r, sx, sy, 4, 6, 8, 1, accent);
-    fill(r, sx, sy, 5, 8, 6, 1, (SDL_Color){ 110, 98, 70, 255 });      // lettering
-    fill(r, sx, sy, 5, 10, 4, 1, (SDL_Color){ 110, 98, 70, 255 });
-    fill(r, sx, sy, 3, 12, 10, 1, (SDL_Color){ 0, 0, 0, 70 });         // its shadow
 }
 
 // The contract board: a corkboard on legs, pinned with notices. Two tiles
@@ -815,6 +850,13 @@ void deck_art_cave_light(SDL_Renderer* r, int cx, int cy) {
     SDL_SetTextureAlphaMod(a->tex, 255);
 }
 
+// In front of a tram stop: an arrow into each door. (The wall's own art has
+// the hazard trim along its foot.)
+static void draw_tram_deck(SDL_Renderer* r, int x, int y, int sx, int sy) {
+    if (station_map_kind(x, y - 1) == TILE_FACE && station_map_dest(x, y - 1) == DEST_TRAM)
+        put(r, art("props/floor_decal_arrow.png"), sx, sy);
+}
+
 void deck_art_tile(SDL_Renderer* r, int x, int y, int sx, int sy) {
     renderer_seen = r;
     if (station_map_is_cave()) {
@@ -835,6 +877,8 @@ void deck_art_tile(SDL_Renderer* r, int x, int y, int sx, int sy) {
 
         case TILE_FACE:
             draw_face(r, x, y, sx, sy, row);
+            // A tram stop's lift doors, set into the wall.
+            if (station_map_dest(x, y) == DEST_TRAM) put(r, art("tileset/tiles/airlock_%d.png", row - 1), sx, sy);
             return;
 
         case TILE_DOOR:
@@ -856,6 +900,7 @@ void deck_art_tile(SDL_Renderer* r, int x, int y, int sx, int sy) {
             draw_floor(r, x, y, sx, sy, floor_at(x, y));
             draw_region(r, x, y, sx, sy);
             draw_shadows(r, x, y, sx, sy);
+            draw_tram_deck(r, x, y, sx, sy);
             if (k == TILE_COUNTER) draw_counter(r, x, y, sx, sy);
             if (k == TILE_BOARD)   draw_board(r, x, y, sx, sy);
             return;
@@ -879,6 +924,28 @@ static int decal_bottom(const PropDef* p, int orient, int sy) {
     int w, h;
     turned_size(p, orient, &w, &h);
     return sy + TILE_SCREEN / 2 + h * TILE_SCALE / 2;
+}
+
+/* A tram stop's light bars: the pack's warning strip stood on end, its
+   lights running down the deck from the foot of the wall at each end of the
+   doors. In the deck beside them if there is deck there, else just inside. */
+static void tram_lights(SDL_Renderer* r, int x, int y, int cam_x, int cam_y) {
+    static int strip = -1;
+    if (strip < 0) strip = decor_find("warning_strip");
+    if (!strip || station_map_kind(x, y) != TILE_FACE || station_map_face_row(x, y) != 2 ||
+        station_map_dest(x, y) != DEST_TRAM)
+        return;
+    const PropDef* p = decor_prop(strip);
+    int bottom = (y + 1) * TILE_SCREEN - cam_y + p->w * TILE_SCALE;   // stood on end: its length down
+    for (int side = -1; side <= 1; side += 2) {
+        if (station_map_dest(x + side, y) == DEST_TRAM) continue;   // not this end
+        int edge = (side < 0 ? x : x + 1) * TILE_SCREEN - cam_x;
+        int beside = station_map_passable(x + side, y + 1);
+        int cx = beside ? edge + side * 14 : edge - side * 10;
+        draw_orient = 1 << 1;   // a quarter turn
+        draw_prop(r, strip, cx, bottom, (unsigned)(side + 1) * 370u);
+        draw_orient = 0;
+    }
 }
 
 void deck_art_marks(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, int cam_y) {
@@ -907,17 +974,23 @@ void deck_art_marks(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, 
             int d = station_map_decal(x, y);
             const PropDef* p = decor_prop(d);
             if (p && p->place != PLACE_AIR) {
+                int n = station_map_decor_nudge(x, y, DECOR_DECAL);
                 palette = palette_of(x, y);
                 draw_orient = station_map_decor_orient(x, y, DECOR_DECAL);
-                draw_prop(r, d, sx + TILE_SCREEN / 2, decal_bottom(p, draw_orient, sy), phase);
+                draw_prop(r, d, sx + TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER,
+                          decal_bottom(p, draw_orient, sy) + NUDGE_Y(n) * QUARTER, phase);
             }
+
+            tram_lights(r, x, y, cam_x, cam_y);
 
             int w = station_map_wall_prop(x, y);
             p = decor_prop(w);
             if (p && w != PROP_COVERED) {
+                int n = station_map_decor_nudge(x, y, DECOR_WALL);
                 palette = palette_of(x, y);
                 draw_orient = station_map_decor_orient(x, y, DECOR_WALL);
-                draw_prop(r, w, sx + TILE_SCREEN / 2, wall_bottom(p, draw_orient, sy), phase);
+                draw_prop(r, w, sx + TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER,
+                          wall_bottom(p, draw_orient, sy) + NUDGE_Y(n) * QUARTER, phase);
             }
             draw_orient = 0;
         }
@@ -945,6 +1018,25 @@ static Art* crate_art(int x, int y) {
     return pick(b && b->kind == BUILDING_RESIDENCE ? &HOME_CRATES : &STORE_CRATES, x, y);
 }
 
+// The set the dice pick a standing piece of this kind from, at (x, y).
+static const PropSet* dice_set(int kind, int x, int y) {
+    switch (kind) {
+        case TILE_BED:     return &BEDS;
+        case TILE_TABLE:   return &TABLES;
+        case TILE_PLANTER: return &PLANTERS;
+        default: {
+            const Building* b = building_of(x, y);
+            return b && b->kind == BUILDING_RESIDENCE ? &HOME_CRATES : &STORE_CRATES;
+        }
+    }
+}
+
+int deck_art_dice_piece(int x, int y) {
+    TileKind k = station_map_kind(x, y);
+    return decor_find(dice_set(k, x, y)->names[hash2(x, y) % (unsigned)dice_set(k, x, y)->count]);
+}
+
+
 // How far down from its top a piece's surface is, for setting things on it.
 static int surface_drop(const char* name) {
     if (!strcmp(name, "table_round_small")) return 10;
@@ -957,23 +1049,22 @@ static int surface_drop(const char* name) {
 static int surface_at(int x, int row, int sx, int sy, int* cx) {
     *cx = sx + TILE_SCREEN / 2;
     int id = station_map_prop(x, row);
-    switch (station_map_kind(x, row)) {
-        case TILE_CRATE: {
+    TileKind k = station_map_kind(x, row);
+    switch (k) {
+        case TILE_CRATE: case TILE_TABLE: case TILE_BED: case TILE_PLANTER: {
             if (id == PROP_COVERED) return -1;
             const PropDef* p = decor_prop(id);
             if (p) {
                 *cx = sx + decor_tiles_wide(id) * TILE_SCREEN / 2;
                 return sy + TILE_SCREEN - (p->h - surface_drop(p->name)) * TILE_SCALE;
             }
-            Art* a = crate_art(x, row);
-            return sy + TILE_SCREEN - (a->h - 8) * TILE_SCALE;
-        }
-        case TILE_TABLE: {
-            Art* a = pick(&TABLES, x, row);
-            return sy + TILE_SCREEN - (a->h - surface_drop("table_round_small")) * TILE_SCALE;
+            const PropSet* set = dice_set(k, x, row);
+            Art* a = pick(set, x, row);
+            return sy + TILE_SCREEN - (a->h - surface_drop(set->names[hash2(x, row) % (unsigned)set->count])) * TILE_SCALE;
         }
         case TILE_COUNTER: return sy + 6 * TILE_SCALE;
-        default:           return -1;
+        case TILE_VOID: case TILE_WALL: case TILE_FACE: return -1;
+        default:           return sy + TILE_SCREEN * 3 / 4;   // on the deck itself
     }
 }
 
@@ -986,8 +1077,11 @@ void deck_art_props_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, 
         int id = station_map_prop(x, row);
         if (id == PROP_COVERED) continue;
         if (!id && x < x0) continue;
+        int nudge = station_map_decor_nudge(x, row, DECOR_PROP);
+        sx += NUDGE_X(nudge) * QUARTER;
+        sy += NUDGE_Y(nudge) * QUARTER;
 
-        draw_orient = k == TILE_CRATE ? station_map_decor_orient(x, row, DECOR_PROP) : 0;
+        draw_orient = station_map_decor_orient(x, row, DECOR_PROP);
         if (id) {
             int wide = decor_tiles_wide(id);
             draw_prop(r, id, sx + wide * TILE_SCREEN / 2, sy + TILE_SCREEN, hash2(x, row) % 4000u);
@@ -1006,8 +1100,9 @@ void deck_art_props_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, 
         int surface = surface_at(x, row, sx, sy, &cx);
         if (surface < 0) continue;
         if (top) {
+            int tn = station_map_decor_nudge(x, row, DECOR_TOP);
             draw_orient = station_map_decor_orient(x, row, DECOR_TOP);
-            draw_prop(r, top, cx, surface, 0);
+            draw_prop(r, top, cx + NUDGE_X(tn) * QUARTER, surface + NUDGE_Y(tn) * QUARTER, 0);
             draw_orient = 0;
         }
     }
@@ -1015,31 +1110,43 @@ void deck_art_props_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, 
 
 /* ---- decorate mode ---- */
 
+// The dice's own standing piece at (x, y): a crate, or a table, bed or planter.
+static Art* dice_art(int x, int y) {
+    return pick(dice_set(station_map_kind(x, y), x, y), x, y);
+}
+
 // Where a piece at anchor (x, y) is drawn: the middle of its bottom edge.
-static int piece_spot(int layer, int id, int orient, int x, int y, int cam_x, int cam_y, int* cx, int* bottom) {
+static int piece_spot(int layer, int id, int orient, int nudge, int x, int y, int cam_x, int cam_y,
+                      int* cx, int* bottom) {
     int sx = x * TILE_SCREEN - cam_x, sy = y * TILE_SCREEN - cam_y;
     const PropDef* p = decor_prop(id);
+    int ok = 1;
     *cx = sx + TILE_SCREEN / 2;
     switch (layer) {
         case DECOR_PROP:
             if (p) *cx = sx + decor_tiles_wide(id) * TILE_SCREEN / 2;
             *bottom = sy + TILE_SCREEN;
-            return 1;
+            break;
         case DECOR_WALL:
             if (!p) return 0;
             *bottom = wall_bottom(p, orient, sy);
-            return 1;
+            break;
         case DECOR_DECAL:
             if (!p) return 0;
             *bottom = p->place == PLACE_AIR ? sy - TILE_SCREEN / 2 : decal_bottom(p, orient, sy);
-            return 1;
+            break;
         case DECOR_TOP: {
-            int s = surface_at(x, y, sx, sy, cx);
-            *bottom = s >= 0 ? s : sy + TILE_SCREEN / 2;
-            return 1;
+            // On whatever stands there, nudged as it is.
+            int pn = station_map_decor_nudge(x, y, DECOR_PROP);
+            int s = surface_at(x, y, sx + NUDGE_X(pn) * QUARTER, sy + NUDGE_Y(pn) * QUARTER, cx);
+            *bottom = s >= 0 ? s : sy + TILE_SCREEN * 3 / 4;
+            break;
         }
+        default: ok = 0;
     }
-    return 0;
+    *cx += NUDGE_X(nudge) * QUARTER;
+    *bottom += NUDGE_Y(nudge) * QUARTER;
+    return ok;
 }
 
 static void piece_size(int layer, int id, int orient, int x, int y, int* w, int* h) {
@@ -1051,7 +1158,7 @@ static void piece_size(int layer, int id, int orient, int x, int y, int* w, int*
         return;
     }
     if (layer == DECOR_PROP) {
-        Art* a = crate_art(x, y);
+        Art* a = dice_art(x, y);
         *w = (a->w ? a->w : 16) * TILE_SCALE;
         *h = (a->h ? a->h : 16) * TILE_SCALE;
         return;
@@ -1059,11 +1166,11 @@ static void piece_size(int layer, int id, int orient, int x, int y, int* w, int*
     *w = *h = TILE_SCREEN;
 }
 
-void deck_art_piece(SDL_Renderer* r, int layer, int id, int orient, int x, int y,
+void deck_art_piece(SDL_Renderer* r, int layer, int id, int orient, int nudge, int x, int y,
                     int cam_x, int cam_y, Uint8 alpha, SDL_Color tint) {
     renderer_seen = r;
     int cx, bottom;
-    if (!piece_spot(layer, id, orient, x, y, cam_x, cam_y, &cx, &bottom)) return;
+    if (!piece_spot(layer, id, orient, nudge, x, y, cam_x, cam_y, &cx, &bottom)) return;
     palette = palette_of(x, y);
     draw_orient = orient;
     draw_alpha = alpha;
@@ -1071,32 +1178,34 @@ void deck_art_piece(SDL_Renderer* r, int layer, int id, int orient, int x, int y
     if (decor_prop(id)) {
         draw_prop(r, id, cx, bottom, 0);
     } else if (layer == DECOR_PROP) {
-        stand(r, crate_art(x, y), x * TILE_SCREEN - cam_x, y * TILE_SCREEN - cam_y);
+        stand(r, crate_art(x, y), cx - TILE_SCREEN / 2, bottom - TILE_SCREEN);
     }
     draw_orient = 0;
     draw_alpha = 255;
     draw_tint = (SDL_Color){ 255, 255, 255, 255 };
 }
 
-void deck_art_top_on(SDL_Renderer* r, int prop_id, int top_id, int top_orient, int x, int y,
-                     int cam_x, int cam_y, Uint8 alpha, SDL_Color tint) {
+void deck_art_top_on(SDL_Renderer* r, int prop_id, int prop_nudge, int top_id, int top_orient, int top_nudge,
+                     int x, int y, int cam_x, int cam_y, Uint8 alpha, SDL_Color tint) {
     const PropDef* p = decor_prop(prop_id);
     if (!p || !decor_prop(top_id)) return;
-    int sx = x * TILE_SCREEN - cam_x, sy = y * TILE_SCREEN - cam_y;
+    int sx = x * TILE_SCREEN - cam_x + NUDGE_X(prop_nudge) * QUARTER;
+    int sy = y * TILE_SCREEN - cam_y + NUDGE_Y(prop_nudge) * QUARTER;
     palette = palette_of(x, y);
     draw_orient = top_orient;
     draw_alpha = alpha;
     draw_tint = tint;
-    draw_prop(r, top_id, sx + decor_tiles_wide(prop_id) * TILE_SCREEN / 2,
-              sy + TILE_SCREEN - (p->h - surface_drop(p->name)) * TILE_SCALE, 0);
+    draw_prop(r, top_id, sx + decor_tiles_wide(prop_id) * TILE_SCREEN / 2 + NUDGE_X(top_nudge) * QUARTER,
+              sy + TILE_SCREEN - (p->h - surface_drop(p->name)) * TILE_SCALE + NUDGE_Y(top_nudge) * QUARTER, 0);
     draw_orient = 0;
     draw_alpha = 255;
     draw_tint = (SDL_Color){ 255, 255, 255, 255 };
 }
 
-void deck_art_piece_bounds(int layer, int id, int orient, int x, int y, int cam_x, int cam_y, SDL_Rect* out) {
+void deck_art_piece_bounds(int layer, int id, int orient, int nudge, int x, int y, int cam_x, int cam_y,
+                           SDL_Rect* out) {
     int cx, bottom, w, h;
-    if (!piece_spot(layer, id, orient, x, y, cam_x, cam_y, &cx, &bottom)) {
+    if (!piece_spot(layer, id, orient, nudge, x, y, cam_x, cam_y, &cx, &bottom)) {
         *out = (SDL_Rect){ x * TILE_SCREEN - cam_x, y * TILE_SCREEN - cam_y, TILE_SCREEN, TILE_SCREEN };
         return;
     }
@@ -1178,16 +1287,20 @@ void deck_art_glows(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, 
     for (int y = y0; y <= y1 + 1; y++)
         for (int x = x0 - 3; x <= x1; x++) {
             int sx = x * TILE_SCREEN - cam_x, sy = y * TILE_SCREEN - cam_y;
-            int id = station_map_prop(x, y);
+            int id = station_map_prop(x, y), n = station_map_decor_nudge(x, y, DECOR_PROP);
             const PropDef* p = decor_prop(id);
             if (p && id != PROP_COVERED)
-                glow_for(r, id, sx + decor_tiles_wide(id) * TILE_SCREEN / 2,
-                         sy + TILE_SCREEN - p->h * TILE_SCALE / 2, alpha);
+                glow_for(r, id, sx + decor_tiles_wide(id) * TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER,
+                         sy + TILE_SCREEN - p->h * TILE_SCALE / 2 + NUDGE_Y(n) * QUARTER, alpha);
             int w = station_map_wall_prop(x, y);
+            n = station_map_decor_nudge(x, y, DECOR_WALL);
             p = decor_prop(w);
-            if (p && w != PROP_COVERED) glow_for(r, w, sx + TILE_SCREEN / 2, sy + TILE_SCREEN, alpha);
+            if (p && w != PROP_COVERED)
+                glow_for(r, w, sx + TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER, sy + TILE_SCREEN + NUDGE_Y(n) * QUARTER, alpha);
             int d = station_map_decal(x, y);
-            if (decor_prop(d)) glow_for(r, d, sx + TILE_SCREEN / 2, sy + TILE_SCREEN / 2, alpha);
+            n = station_map_decor_nudge(x, y, DECOR_DECAL);
+            if (decor_prop(d))
+                glow_for(r, d, sx + TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER, sy + TILE_SCREEN / 2 + NUDGE_Y(n) * QUARTER, alpha);
         }
 }
 
@@ -1206,8 +1319,9 @@ void deck_art_air(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, in
             float ph = (float)(hash2(x, y) % 1000u);
             int ox = (int)(sinf(t / 1900.0f + ph) * TILE_SCREEN * 1.2f);
             int oy = (int)(cosf(t / 1300.0f + ph) * TILE_SCREEN * 0.4f);
-            draw_prop(r, d, x * TILE_SCREEN - cam_x + TILE_SCREEN / 2 + ox,
-                      y * TILE_SCREEN - cam_y - TILE_SCREEN / 2 + oy, (unsigned)ph);
+            int n = station_map_decor_nudge(x, y, DECOR_DECAL);
+            draw_prop(r, d, x * TILE_SCREEN - cam_x + TILE_SCREEN / 2 + ox + NUDGE_X(n) * QUARTER,
+                      y * TILE_SCREEN - cam_y - TILE_SCREEN / 2 + oy + NUDGE_Y(n) * QUARTER, (unsigned)ph);
             draw_orient = 0;
         }
 }

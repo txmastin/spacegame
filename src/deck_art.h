@@ -34,14 +34,18 @@ void deck_art_cave_light(SDL_Renderer* r, int cx, int cy);
 
 /* For decorate mode (orient: ORIENT_MIRROR and quarter turns, as in
    station_map.h): one piece of `layer` (DECOR_*) drawn as it would stand
-   with its anchor at tile (x, y), see-through and tinted; the screen box it
-   covers; and a catalogue piece fitted into a box, for picking from. */
-void deck_art_piece(SDL_Renderer* r, int layer, int id, int orient, int x, int y,
+   with its anchor at tile (x, y) and nudged off it (NUDGE_PACK), see-through
+   and tinted; the screen box it covers; and a catalogue piece fitted into a
+   box, for picking from. */
+void deck_art_piece(SDL_Renderer* r, int layer, int id, int orient, int nudge, int x, int y,
                     int cam_x, int cam_y, Uint8 alpha, SDL_Color tint);
 // What sits on a floor piece, drawn on it while the piece is carried about.
-void deck_art_top_on(SDL_Renderer* r, int prop_id, int top_id, int top_orient, int x, int y,
-                     int cam_x, int cam_y, Uint8 alpha, SDL_Color tint);
-void deck_art_piece_bounds(int layer, int id, int orient, int x, int y, int cam_x, int cam_y, SDL_Rect* out);
+void deck_art_top_on(SDL_Renderer* r, int prop_id, int prop_nudge, int top_id, int top_orient, int top_nudge,
+                     int x, int y, int cam_x, int cam_y, Uint8 alpha, SDL_Color tint);
+void deck_art_piece_bounds(int layer, int id, int orient, int nudge, int x, int y, int cam_x, int cam_y,
+                           SDL_Rect* out);
+// The catalogue piece the dice drew for the standing piece at (x, y), when it has no id of its own.
+int  deck_art_dice_piece(int x, int y);
 void deck_art_prop_icon(SDL_Renderer* r, int id, SDL_Rect box);
 
 /* Doorways through a wall's front slide open when someone comes near, and
@@ -56,9 +60,13 @@ void deck_art_doors_step(Uint32 now_ms);
    people on that row, so anyone in a doorway passes between its posts. */
 void deck_art_door_fronts_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, int cam_y);
 
-/* A small placard on the wall at the tile whose corner is (sx, sy), striped
-   in the colour of what is inside: `dest`, or DEST_NONE for a home for sale. */
-void deck_art_placard(SDL_Renderer* r, int sx, int sy, StationDest dest);
+/* A hacked robot (foe.h's art) standing on tile (tx, ty), drawn at screen
+   (sx, sy) the way people are: red-cast, or a dark wreck. */
+void deck_art_robot(SDL_Renderer* r, int tx, int ty, int sx, int sy, const char* name,
+                    int frames, int frame_ms, Uint32 phase, int mirror, int wrecked);
+
+// The colour a counter or shop sign of `dest` is marked in.
+SDL_Color deck_art_dest_color(StationDest dest);
 
 /* People. Crew art is 16 x 32: feet on the tile, head in the tile above.
    Each Appearance is built into its own sprites the first time it is drawn. */

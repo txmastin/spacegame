@@ -5,6 +5,8 @@
 #include "foe.h"
 #include "camera.h"
 #include "ui.h"
+#include "skin.h"
+#include "vfx.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -130,7 +132,190 @@ static void draw_fighter_bars(SDL_Renderer* r, const Fighter* f, int is_you) {
     bar(r, sx + 6, sy + TILE_SCREEN + 2, TILE_SCREEN - 12, 5, fill, timer, back);
 }
 
+static int cast_ability = 0;
+void fight_draw_set_ability(int ability) { cast_ability = ability; }
+static int tech_shown = 0;
+void fight_draw_set_technique(int tech) { tech_shown = tech; }
+
+/* ---- effects played once for what happened ---- */
+
+// Where a blow lands on someone standing on tile (x, y): about chest high.
+#define BODY_Y 0.35f
+// The pack's art is drawn finer than the deck's; this brings it up to the people in it.
+#define FX_SIZE 1.5f
+
+static float frand_signed(void) { return (rand() % 1001) / 500.0f - 1.0f; }
+
+// The swing of a close weapon, played over the one it was aimed at.
+static Vfx swing_of(Weapon w) {
+    switch (w) {
+        case WEAPON_KNIFE: case WEAPON_SAINT_OF_KNIVES: return VFX_DAGGER_SLASH;
+        case WEAPON_PIPE: case WEAPON_BREACHING_MAUL:
+        case WEAPON_SERVO_ARMS: case WEAPON_HYDRAULIC_CLAMP: return VFX_HAMMER;
+        case WEAPON_CLAWS: return VFX_CLAW;
+        case WEAPON_SABRE: case WEAPON_DUELING_SABRE: return VFX_QUICK_SLASH;
+        default: return VFX_PUNCH;                     // fists, brushes
+    }
+}
+
+// What a round does where it lands.
+static Vfx impact_of(Weapon w) {
+    switch (w) {
+        case WEAPON_LASER_PISTOL: case WEAPON_LANTERN_PISTOL:
+        case WEAPON_HELION_RIFLE: return VFX_LASER_HIT;
+        case WEAPON_PLASMA_RIFLE: case WEAPON_FLARE_GUN: return VFX_PLASMA_HIT;
+        case WEAPON_ZAPPER: return VFX_ARC;
+        default: return VFX_BULLET_HIT;                // carbine, needle, autogun
+    }
+}
+
+static SDL_Color tint_of(Weapon w) {
+    if (w == WEAPON_FLARE_GUN) return (SDL_Color){ 255, 150, 110, 255 };
+    return (SDL_Color){ 255, 255, 255, 255 };
+}
+
+static void play_cast(const Effect* e, float fx, float fy, float tx, float ty, float toward);
+
+static void play(const Effect* e) {
+    float tx = e->x0 + 0.5f, ty = e->y0 + BODY_Y;          // the one it happened to
+    float fx = e->x1 + 0.5f, fy = e->y1 + BODY_Y;          // whoever did it
+    float toward = atan2f(ty - fy, tx - fx);
+    Weapon w = e->weapon >= 0 ? (Weapon)e->weapon : WEAPON_FISTS;
+    const WeaponDef* wd = weapon_def(w);
+
+    switch (e->kind) {
+        case FX_SHOT: {
+            // A flash at the muzzle, a little out in front of the shooter.
+            float sx = e->x0 + 0.5f, sy = e->y0 + BODY_Y;
+            float a = atan2f(e->y1 - e->y0, e->x1 - e->x0);
+            vfx_spawn(VFX_DECK, VFX_MUZZLE,
+                      sx + cosf(a) * 0.35f, sy + sinf(a) * 0.35f, a, 0.7f * FX_SIZE, 0);
+            break;
+        }
+        case FX_SLASH:
+            // A sweep: the blade goes all the way round, as far as it reaches.
+            if (e->x1 > 0.0f)
+                vfx_spawn(VFX_DECK, VFX_SPIN_SLASH, e->x0 + 0.5f, e->y0 + BODY_Y, 0.0f,
+                          FX_SIZE * (0.6f + 0.3f * e->x1), 0);
+            break;
+        case FX_HIT:
+        case FX_MISS: {
+            int hit = e->kind == FX_HIT;
+            if (wd->shape == ATTACK_SHOT) {
+                // A miss lands somewhere near, not on them.
+                float ix = tx, iy = ty;
+                if (!hit) { ix += frand_signed() * 0.45f; iy += frand_signed() * 0.45f; }
+                vfx_spawn_tinted(VFX_DECK, impact_of(w), ix, iy, toward, 0.8f * FX_SIZE, 0, tint_of(w));
+            } else if (wd->shape == ATTACK_JAB) {
+                vfx_spawn(VFX_DECK, swing_of(w), tx, ty, toward, 0.8f * FX_SIZE, 0);
+            }
+            // Something solid got hit: machines ring, people take the spark.
+            if (hit) {
+                if (e->robot) vfx_spawn(VFX_DECK, VFX_METAL_CLANG, tx, ty, toward, 0.7f * FX_SIZE, 40);
+                else          vfx_spawn(VFX_DECK, VFX_HIT_SPARK, tx, ty, 0.0f, 0.6f * FX_SIZE, 40);
+            }
+            break;
+        }
+        case FX_FALL:
+            if (e->robot)
+                vfx_spawn(VFX_DECK, VFX_MECH_EXPLOSION, tx, e->y0 + 0.5f, 0.0f, 0.55f * FX_SIZE, 60);
+            else if (e->ko)
+                vfx_spawn(VFX_DECK, VFX_KNOCKOUT, tx, ty, 0.0f, 0.7f * FX_SIZE, 40);
+            else
+                vfx_spawn(VFX_DECK, VFX_CRIT, tx, ty, 0.0f, 0.7f * FX_SIZE, 40);
+            break;
+        case FX_HOLD:
+            vfx_spawn(VFX_DECK, VFX_SHIELD_GAIN, tx, ty, 0.0f, 0.8f * FX_SIZE, 0);
+            break;
+        case FX_CAST:
+            play_cast(e, fx, fy, tx, ty, toward);
+            break;
+        case FX_FIZZLE:
+            vfx_spawn(VFX_DECK, VFX_FIZZLE, tx, ty, 0.0f, FX_SIZE, 0);
+            break;
+        case FX_SLAM:
+            vfx_spawn(VFX_DECK, VFX_SLAM, tx, ty, toward, 0.8f * FX_SIZE, 150);
+            break;
+        case FX_NOTICE:
+            vfx_spawn(VFX_DECK, VFX_ALERT, tx, e->y0 - 0.55f, 0.0f, 1.0f * FX_SIZE,
+                      (Uint32)(rand() % 200));
+            break;
+        default: break;
+    }
+}
+
+#define BOLT_SPEED 26.0f   // tiles a second
+
+// A psionic ability going off, from the caster at (fx, fy) to (tx, ty).
+static void play_cast(const Effect* e, float fx, float fy, float tx, float ty, float toward) {
+    float cx = fx + cosf(toward) * 0.3f, cy = fy + sinf(toward) * 0.3f;   // out in front
+    switch ((Ability)e->ability) {
+        case ABILITY_SPARK:
+        case ABILITY_FIREBOLT: {
+            int fire = e->ability == ABILITY_FIREBOLT;
+            vfx_spawn(VFX_DECK, fire ? VFX_CAST_FIRE : VFX_CAST_LIGHTNING, fx, fy, 0.0f, FX_SIZE, 0);
+            // A miss flies past: on, a little beyond and to the side.
+            float ex = tx, ey = ty;
+            if (!e->landed) { ex += frand_signed() * 0.6f; ey += frand_signed() * 0.6f; }
+            Uint32 ms = vfx_spawn_bolt(VFX_DECK, fire ? VFX_BOLT_FIRE : VFX_BOLT_LIGHTNING,
+                                       cx, cy, ex, ey, BOLT_SPEED, FX_SIZE * 0.8f);
+            vfx_spawn(VFX_DECK, fire ? VFX_FIRE_HIT : VFX_LIGHTNING_HIT, ex, ey,
+                      atan2f(ey - cy, ex - cx), FX_SIZE * (e->landed ? 0.9f : 0.5f), ms);
+            break;
+        }
+        case ABILITY_MEND:
+            vfx_spawn(VFX_DECK, VFX_CAST_HOLY, fx, fy, 0.0f, FX_SIZE, 0);
+            vfx_spawn(VFX_DECK, VFX_HEAL, e->x0 + 0.5f, e->y0 + 0.95f, 0.0f, FX_SIZE, 60);
+            break;
+        case ABILITY_FEAR:
+            vfx_spawn(VFX_DECK, VFX_CAST_SHADOW, fx, fy, 0.0f, FX_SIZE, 0);
+            vfx_spawn(VFX_DECK, VFX_CURSE, tx, ty, 0.0f, FX_SIZE * (e->landed ? 0.8f : 0.4f), 120);
+            break;
+        case ABILITY_PUSH:
+            vfx_spawn(VFX_DECK, VFX_CAST_ARCANE, fx, fy, 0.0f, FX_SIZE, 0);
+            vfx_spawn(VFX_DECK, VFX_AIR_BURST, cx, cy, toward, FX_SIZE, 0);
+            break;
+        default: break;
+    }
+}
+
+// Plays each thing that happened, once, however many frames it is reported for.
+static void play_new_effects(void) {
+    static int seen = 0;
+    int newest = seen;
+    for (int i = 0; i < combat_effect_count(); i++) {
+        const Effect* e = combat_effect(i);
+        if (e->serial <= seen) continue;
+        play(e);
+        if (e->serial > newest) newest = e->serial;
+    }
+    seen = newest;
+}
+
+// Stars over anyone knocked cold, for as long as the fight goes on; a
+// swirl over anyone too scared to fight.
+static void draw_stunned(SDL_Renderer* r) {
+    for (int i = 1; i < combat_fighter_count(); i++) {
+        const Fighter* f = combat_fighter(i);
+        int sx, sy;
+        station_draw_tile_to_screen((float)f->x, (float)f->y, &sx, &sy);
+        if (f->down == DOWN_NOT && f->afraid > 0) {
+            float t = f->step > 1.0f ? 1.0f : f->step;
+            float x = f->from_x + (f->x - f->from_x) * t, y = f->from_y + (f->y - f->from_y) * t;
+            int ax, ay;
+            station_draw_tile_to_screen(x, y, &ax, &ay);
+            vfx_draw_loop(r, VFX_AFRAID, ax + TILE_SCREEN / 2.0f, ay - TILE_SCREEN * 0.25f,
+                          FX_SIZE * 0.8f, (Uint32)i * 130u);
+        }
+        if (f->down != DOWN_OUT) continue;
+        vfx_draw_loop(r, VFX_STUN_STARS, sx + TILE_SCREEN / 2.0f, sy + TILE_SCREEN * 0.45f,
+                      0.8f * FX_SIZE, (Uint32)i * 170u);
+    }
+}
+
 static void draw_effects(SDL_Renderer* r, TTF_Font* font) {
+    play_new_effects();
+    draw_stunned(r);
     for (int i = 0; i < combat_effect_count(); i++) {
         const Effect* e = combat_effect(i);
         float k = 1.0f - e->age / e->life;
@@ -140,22 +325,26 @@ static void draw_effects(SDL_Renderer* r, TTF_Font* font) {
             case FX_SHOT:
                 tile_center((int)e->x0, (int)e->y0, &x0, &y0);
                 tile_center((int)e->x1, (int)e->y1, &x1, &y1);
-                SDL_SetRenderDrawColor(r, e->r, e->g, e->b, alpha);
-                thick_line(r, x0, y0, x1, y1, 4);
+                // The round's path, a quick streak between the flash and the hit.
+                SDL_SetRenderDrawColor(r, e->r, e->g, e->b, (Uint8)(alpha * 0.7f));
+                thick_line(r, x0, y0 - (int)(TILE_SCREEN * (0.5f - BODY_Y)),
+                           x1, y1 - (int)(TILE_SCREEN * (0.5f - BODY_Y)), 2);
                 break;
             case FX_SLASH: {
-                // A white flash over the tiles struck; a sweep covers its reach.
+                // A sweep tints the tiles it reaches; the swing itself is art.
                 int reach = (int)e->x1;
+                if (reach <= 0) break;
                 int cx = (int)e->x0, cy = (int)e->y0;
                 for (int y = cy - reach; y <= cy + reach; y++)
                     for (int x = cx - reach; x <= cx + reach; x++) {
                         if (abs(x - cx) + abs(y - cy) > reach) continue;
                         if (reach > 0 && x == cx && y == cy) continue;
                         if (!station_map_passable(x, y)) continue;
-                        fill_tile(r, x, y, e->r, e->g, e->b, (Uint8)(120 * k));
+                        fill_tile(r, x, y, e->r, e->g, e->b, (Uint8)(60 * k));
                     }
                 break;
             }
+            default: break;
             case FX_TEXT: {
                 tile_center((int)e->x0, (int)e->y0, &x0, &y0);
                 int tw = 0, th = 0;
@@ -185,11 +374,44 @@ void fight_draw_overlay(SDL_Renderer* r, TTF_Font* font, FightView view,
         outline_tile(r, cursor_x, cursor_y, ok ? 120 : 240, ok ? 255 : 80, ok ? 140 : 70, 255, 0);
     }
 
-    if (view == FIGHT_VIEW_ATTACK || view == FIGHT_VIEW_MENU) {
+    if (view == FIGHT_VIEW_ATTACK || view == FIGHT_VIEW_MENU || view == FIGHT_VIEW_ACTION) {
         // Your reach, faintly, so you can see what you could hit from here.
         for (int y = you->y - GRID_RADIUS; y <= you->y + GRID_RADIUS; y++)
             for (int x = you->x - GRID_RADIUS; x <= you->x + GRID_RADIUS; x++)
                 if (station_map_passable(x, y) && combat_in_reach(x, y)) fill_tile(r, x, y, 240, 90, 80, view == FIGHT_VIEW_ATTACK ? 45 : 18);
+    }
+    if (view == FIGHT_VIEW_PSI || view == FIGHT_VIEW_CAST) {
+        // How far the ability carries, and who it could go to.
+        for (int y = you->y - GRID_RADIUS; y <= you->y + GRID_RADIUS; y++)
+            for (int x = you->x - GRID_RADIUS; x <= you->x + GRID_RADIUS; x++)
+                if (station_map_passable(x, y) && combat_in_cast_range((Ability)cast_ability, x, y))
+                    fill_tile(r, x, y, 170, 110, 255, view == FIGHT_VIEW_CAST ? 45 : 22);
+        if (view == FIGHT_VIEW_CAST) {
+            int targets[COMBATANT_MAX];
+            int n = combat_cast_targets((Ability)cast_ability, targets, COMBATANT_MAX);
+            for (int i = 0; i < n; i++) {
+                const Fighter* t = combat_fighter(targets[i]);
+                int chosen = targets[i] == target;
+                outline_tile(r, t->x, t->y, chosen ? 200 : 150, chosen ? 140 : 120, 255, 255, chosen ? 0 : 6);
+            }
+        }
+    }
+    if (view == FIGHT_VIEW_SPECIAL || view == FIGHT_VIEW_TECH) {
+        // What it reaches, and who.
+        for (int y = you->y - GRID_RADIUS; y <= you->y + GRID_RADIUS; y++)
+            for (int x = you->x - GRID_RADIUS; x <= you->x + GRID_RADIUS; x++)
+                if (station_map_passable(x, y) && combat_in_tech_reach((Technique)tech_shown, x, y))
+                    fill_tile(r, x, y, 255, 190, 80, view == FIGHT_VIEW_TECH ? 45 : 22);
+        if (view == FIGHT_VIEW_TECH) {
+            int targets[COMBATANT_MAX];
+            int n = combat_tech_targets((Technique)tech_shown, targets, COMBATANT_MAX);
+            int all = technique_def((Technique)tech_shown)->aim == TECH_AIM_AROUND;
+            for (int i = 0; i < n; i++) {
+                const Fighter* t = combat_fighter(targets[i]);
+                int chosen = all || targets[i] == target;
+                outline_tile(r, t->x, t->y, 255, chosen ? 190 : 200, chosen ? 70 : 150, 255, chosen ? 0 : 6);
+            }
+        }
     }
     if (view == FIGHT_VIEW_ATTACK) {
         int targets[COMBATANT_MAX];
@@ -214,39 +436,74 @@ void fight_draw_overlay(SDL_Renderer* r, TTF_Font* font, FightView view,
     draw_effects(r, font);
 }
 
+// The line above the orders.
+static void menu_status(SDL_Renderer* r, TTF_Font* font, const char* status, int y) {
+    if (!status || !status[0]) return;
+    const int pad = 22;
+    int tw = 0, h = 0, th = TTF_FontHeight(font);
+    TTF_SizeText(font, status, &tw, &h);
+    SDL_Rect back = { VIEW_WIDTH / 2 - tw / 2 - pad, y - th - 30, tw + pad * 2, th + 16 };
+    skin_panel(r, back, SKIN_FRAME, 220);
+    draw_text(r, font, status, VIEW_WIDTH / 2 - tw / 2, y - th - 22, (SDL_Color){ 230, 230, 235, 255 }, 0);
+}
+
+static void menu_button(SDL_Renderer* r, TTF_Font* font, SDL_Rect box, const char* label,
+                        Icon icon, int enabled, int on) {
+    const int pad = 22;
+    int th = TTF_FontHeight(font);
+    skin_button(r, box, !enabled ? SKIN_BUTTON_OFF : on ? SKIN_BUTTON_ON : SKIN_BUTTON_NORMAL);
+    SDL_Color c = !enabled ? (SDL_Color){ 90, 90, 100, 255 }
+                : on ? SKIN_ACCENT : (SDL_Color){ 220, 220, 225, 255 };
+    int tx = box.x + pad;
+    if (icon != ICON_NONE) {
+        skin_icon(r, icon, tx, box.y + 12, th, c);
+        tx += th + 10;
+    }
+    draw_text(r, font, label, tx, box.y + 12, c, 0);
+}
+
 void fight_draw_menu(SDL_Renderer* r, TTF_Font* font, const char* const labels[],
-                     const int enabled[], int count, int selected, const char* status) {
-    const int pad = 18, gap = 14;
+                     const Icon icons[], const int enabled[], int count, int selected,
+                     const char* status) {
+    const int pad = 22, gap = 14;
     int widths[8], total = 0, th = TTF_FontHeight(font);
+    int icon_w = icons ? th + 10 : 0;
     for (int i = 0; i < count && i < 8; i++) {
         int tw = 0, h = 0;
         TTF_SizeText(font, labels[i], &tw, &h);
-        widths[i] = tw + pad * 2;
+        widths[i] = tw + pad * 2 + (icons && icons[i] != ICON_NONE ? icon_w : 0);
         total += widths[i] + (i ? gap : 0);
     }
 
     int y = VIEW_HEIGHT - 150;
-    if (status && status[0]) {
-        int tw = 0, h = 0;
-        TTF_SizeText(font, status, &tw, &h);
-        SDL_Rect back = { VIEW_WIDTH / 2 - tw / 2 - pad, y - th - 30, tw + pad * 2, th + 16 };
-        SDL_SetRenderDrawColor(r, 0, 0, 0, 170);
-        SDL_RenderFillRect(r, &back);
-        draw_text(r, font, status, VIEW_WIDTH / 2 - tw / 2, y - th - 22, (SDL_Color){ 230, 230, 235, 255 }, 0);
-    }
+    menu_status(r, font, status, y);
     if (count <= 0) return;
 
     int x = VIEW_WIDTH / 2 - total / 2;
     for (int i = 0; i < count && i < 8; i++) {
-        SDL_Rect box = { x, y, widths[i], th + 20 };
-        int on = i == selected;
-        SDL_SetRenderDrawColor(r, on ? 40 : 0, on ? 70 : 0, on ? 45 : 0, 200);
-        SDL_RenderFillRect(r, &box);
-        SDL_SetRenderDrawColor(r, on ? 150 : 80, on ? 255 : 90, on ? 150 : 90, 255);
-        SDL_RenderDrawRect(r, &box);
-        SDL_Color c = !enabled[i] ? (SDL_Color){ 90, 90, 100, 255 }
-                    : on ? (SDL_Color){ 150, 255, 150, 255 } : (SDL_Color){ 220, 220, 225, 255 };
-        draw_text(r, font, labels[i], x + pad, y + 10, c, 0);
+        menu_button(r, font, (SDL_Rect){ x, y, widths[i], th + 24 }, labels[i],
+                    icons ? icons[i] : ICON_NONE, enabled[i], i == selected);
         x += widths[i] + gap;
     }
+}
+
+void fight_draw_grid(SDL_Renderer* r, TTF_Font* font, const char* const labels[],
+                     const Icon icons[], const int enabled[], int count, int columns,
+                     int selected, const char* status) {
+    const int pad = 22, gap = 12;
+    int th = TTF_FontHeight(font), icon_w = icons ? th + 10 : 0, w = 0;
+    if (columns < 1) columns = 1;
+    for (int i = 0; i < count; i++) {
+        int tw = 0, h = 0;
+        TTF_SizeText(font, labels[i], &tw, &h);
+        int bw = tw + pad * 2 + (icons && icons[i] != ICON_NONE ? icon_w : 0);
+        if (bw > w) w = bw;
+    }
+    int rows = (count + columns - 1) / columns, bh = th + 24;
+    int y0 = VIEW_HEIGHT - 60 - rows * bh - (rows - 1) * gap;
+    menu_status(r, font, status, y0);
+    int x0 = VIEW_WIDTH / 2 - (columns * w + (columns - 1) * gap) / 2;
+    for (int i = 0; i < count; i++)
+        menu_button(r, font, (SDL_Rect){ x0 + (i % columns) * (w + gap), y0 + (i / columns) * (bh + gap), w, bh },
+                    labels[i], icons ? icons[i] : ICON_NONE, enabled[i], i == selected);
 }

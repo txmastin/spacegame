@@ -3,6 +3,7 @@
 #include "station_map.h"
 #include "geo.h"
 #include "clock.h"
+#include "food.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,7 @@ static const char* keeper_title(StationDest dest) {
         case DEST_AUTHORITY: return "Desk sergeant";
         case DEST_HELION:    return "Helion buyer";
         case DEST_BACKROOM:  return "Doorman";
+        case DEST_ORDER:     return "Order teacher";
         case DEST_SHIPYARD:  return "Shipwright";
         case DEST_OUTFITTER: return "Outfitter";
         case DEST_TRADER:    return "Ore broker";
@@ -67,6 +69,7 @@ static Faction keeper_faction(StationDest dest, Faction home) {
         case DEST_AUTHORITY: return FACTION_PORT_AUTHORITY;
         case DEST_HELION:    return FACTION_HELION;
         case DEST_BACKROOM:  return FACTION_BLACK_MARKET;
+        case DEST_ORDER:     return FACTION_PSIONIC_ORDER;
         default:             return home;
     }
 }
@@ -277,6 +280,15 @@ static void generate_district(int station, int district) {
     }
 }
 
+void people_apply_layout(void) {
+    for (int i = 0; i < world.people_count; i++) {
+        Person* p = &world.people[i];
+        int x, y;
+        if (station_map_person_spot(p->station, p->name, 0, &x, &y)) { p->day_x = (short)x;   p->day_y = (short)y; }
+        if (station_map_person_spot(p->station, p->name, 1, &x, &y)) { p->night_x = (short)x; p->night_y = (short)y; }
+    }
+}
+
 void people_generate(void) {
     rng = PEOPLE_SEED;
     memset(taken, 0, sizeof(taken));
@@ -287,6 +299,7 @@ void people_generate(void) {
         int n = geo_station_districts(s, districts, GEO_DISTRICT_COUNT);
         for (int i = 0; i < n; i++) generate_district(s, districts[i]);
     }
+    people_apply_layout();
 }
 
 /* ---- queries ---- */
@@ -298,11 +311,367 @@ Person* people_get(int index) {
     return &world.people[index];
 }
 
+/* ---- the day ---- */
+
+static int editing = 0;
+
+// The same hours every day, from who they are: no need to save them.
+static unsigned hours_hash(unsigned n) {
+    unsigned h = n * 2654435761u + 0x9E3779B9u;
+    h ^= h >> 16; h *= 0x85EBCA6Bu;
+    h ^= h >> 13; h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return h;
+}
+
+int people_is_night(int index) {
+    const Person* p = people_get(index);
+    if (!p) return clock_is_night();
+    if (editing) return clock_is_night();
+    // A bar that never closes keeps its keeper behind it all night.
+    if (p->work >= 0) {
+        const Building* b = station_map_building_in(p->station, p->work);
+        if (b && b->dest == DEST_LOUNGE && food_bar_all_night(b->district)) return 0;
+    }
+    unsigned up = hours_hash((unsigned)index * 2u), down = hours_hash((unsigned)index * 2u + 1u);
+    // Minutes past midnight. Keepers open up by six and stay till ten.
+    int keeper = p->work >= 0;
+    int wake = keeper ? 5 * 60 + (int)(up % 60) : 5 * 60 + (int)(up % 240);
+    int bed  = keeper ? 22 * 60 + (int)(down % 120) : 20 * 60 + (int)(down % 240);
+    int now = clock_hour() * 60 + clock_minute();
+    return now >= bed || now < wake;
+}
+
+static void anchor_of(int i, int* x, int* y) {
+    const Person* p = &world.people[i];
+    if (people_is_night(i)) { *x = p->night_x; *y = p->night_y; }
+    else                    { *x = p->day_x;   *y = p->day_y;   }
+}
+
+/* On the current station each person is a walker with somewhere to be. */
+#define ROUTE_MAX 360
+#define STROLL_REACH 3          // tiles from their spot
+#define STROLL_STEP  0.40f      // seconds a tile, ambling
+#define COMMUTE_STEP 0.26f      // seconds a tile, going somewhere
+#define GIVE_WAY     2.5f       // blocked this long, they find another way
+#define GIVE_UP      30.0f      // and this long, they're simply there
+
+typedef struct {
+    int    live;                // set up for the station you're on
+    int    night;               // the spot they're settled on, or heading to
+    Walker w;
+    float  wait;                // before the next stroll
+    float  blocked;
+    float  stuck;               // blocked, all told, on this walk
+    int    away;                // off their spot on a stroll
+    short  rx[ROUTE_MAX], ry[ROUTE_MAX];
+    int    route_len, route_at;
+    float  step_seconds;
+} Motion;
+
+static Motion motion[PEOPLE_MAX];
+static int motion_station = -1;
+
+void people_set_editing(int on) {
+    editing = on;
+    people_motion_reset();
+}
+
+void people_motion_reset(void) {
+    for (int i = 0; i < PEOPLE_MAX; i++) motion[i].live = 0;
+    motion_station = -1;
+}
+
+static float frand01(void) { return (float)rand() / (float)RAND_MAX; }
+
+// Somebody else standing there, or about to be.
+static int someone_at(int self, int x, int y) {
+    int station = station_map_current();
+    for (int i = 0; i < world.people_count; i++) {
+        if (i == self || world.people[i].station != station || !world.people[i].alive) continue;
+        int px, py;
+        people_tile(i, &px, &py);
+        if (px == x && py == y) return 1;
+    }
+    return 0;
+}
+
+static int someone_near(int self, int x, int y) {
+    int station = station_map_current();
+    for (int i = 0; i < world.people_count; i++) {
+        if (i == self || world.people[i].station != station || !world.people[i].alive) continue;
+        int px, py, ax, ay;
+        people_tile(i, &px, &py);
+        anchor_of(i, &ax, &ay);
+        if (abs(px - x) + abs(py - y) <= 1 || (ax == x && ay == y)) return 1;
+    }
+    return 0;
+}
+
+/* The way from (sx, sy) to (tx, ty) on the current station, breadth first.
+   `building`: stay inside it (-2 for anywhere). The end may be a bed.
+   `self` >= 0: around everyone else standing about, for a way past. */
+static int someone_at(int self, int x, int y);
+static int route_around(Motion* m, int sx, int sy, int tx, int ty, int building, int limit, int self) {
+    static short from[48][320];
+    static short qx[48 * 320], qy[48 * 320];
+    int w = station_map_width(), h = station_map_height();
+    if (w > 320 || h > 48) return 0;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) from[y][x] = -1;
+    int head = 0, tail = 0;
+    qx[tail] = (short)sx; qy[tail++] = (short)sy;
+    from[sy][sx] = (short)(sy * w + sx);
+    static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+    int found = 0;
+    while (head < tail && !found) {
+        int x = qx[head], y = qy[head++];
+        for (int k = 0; k < 4; k++) {
+            int nx = x + DX[k], ny = y + DY[k];
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h || from[ny][nx] >= 0) continue;
+            int end = nx == tx && ny == ty;
+            if (!end && !station_map_passable(nx, ny)) continue;
+            if (!end && self >= 0 && someone_at(self, nx, ny)) continue;
+            if (building != -2 && station_map_building_at(nx, ny) != building) continue;
+            from[ny][nx] = (short)(y * w + x);
+            if (end) { found = 1; break; }
+            qx[tail] = (short)nx; qy[tail++] = (short)ny;
+        }
+    }
+    if (!found) return 0;
+    int n = 0, x = tx, y = ty;
+    while (!(x == sx && y == sy)) {
+        if (n >= limit || n >= ROUTE_MAX) return 0;
+        m->rx[n] = (short)x; m->ry[n] = (short)y; n++;
+        int f = from[y][x];
+        x = f % w; y = f / w;
+    }
+    // Backwards: turn it round.
+    for (int i = 0; i < n / 2; i++) {
+        short t = m->rx[i]; m->rx[i] = m->rx[n - 1 - i]; m->rx[n - 1 - i] = t;
+        t = m->ry[i]; m->ry[i] = m->ry[n - 1 - i]; m->ry[n - 1 - i] = t;
+    }
+    m->route_len = n;
+    m->route_at = 0;
+    return 1;
+}
+
+static int route(Motion* m, int sx, int sy, int tx, int ty, int building, int limit) {
+    return route_around(m, sx, sy, tx, ty, building, limit, -1);
+}
+
+// Somewhere to stand for a moment, near their spot: open floor, out of
+// doorways and off seats, not on top of anyone.
+static int stroll_target(int i, int ax, int ay, int* tx, int* ty) {
+    int building = station_map_building_at(ax, ay);
+    int cx[64], cy[64], n = 0;
+    for (int y = ay - STROLL_REACH; y <= ay + STROLL_REACH; y++)
+        for (int x = ax - STROLL_REACH; x <= ax + STROLL_REACH; x++) {
+            int d = abs(x - ax) + abs(y - ay);
+            if (d < 1 || d > STROLL_REACH || n >= 64) continue;
+            if (station_map_kind(x, y) != TILE_FLOOR || station_map_keep_clear(x, y)) continue;
+            if (station_map_building_at(x, y) != building) continue;
+            // Open floor all round, so nobody is ever in the way for long.
+            int open = 0;
+            for (int oy = -1; oy <= 1; oy++)
+                for (int ox = -1; ox <= 1; ox++) open += station_map_passable(x + ox, y + oy);
+            if (open < 8) continue;
+            if (someone_near(i, x, y)) continue;
+            cx[n] = x; cy[n++] = y;
+        }
+    if (!n) return 0;
+    int k = rand() % n;
+    *tx = cx[k]; *ty = cy[k];
+    return 1;
+}
+
+// Spot-bound: behind a counter, or asleep.
+static int stays_put(int i, int ax, int ay) {
+    if (station_map_kind(ax, ay) == TILE_BED) return 1;
+    for (int b = 0; b < station_map_building_count(); b++) {
+        const Building* bd = station_map_building(b);
+        if (bd->keeper_x == ax && bd->keeper_y == ay) return 1;
+    }
+    (void)i;
+    return 0;
+}
+
+// How they stand on their spot: to their counter, if they're behind one.
+static Facing rest_facing(int x, int y, Facing otherwise) {
+    static const int DX[4] = { 0, 0, -1, 1 }, DY[4] = { -1, 1, 0, 0 };
+    static const Facing TO[4] = { FACE_UP, FACE_DOWN, FACE_LEFT, FACE_RIGHT };
+    for (int k = 0; k < 4; k++)
+        if (station_map_kind(x + DX[k], y + DY[k]) == TILE_COUNTER) return TO[k];
+    return otherwise;
+}
+
+static void set_up(int i) {
+    Motion* m = &motion[i];
+    int ax, ay;
+    anchor_of(i, &ax, &ay);
+    walker_place(&m->w, ax, ay, rest_facing(ax, ay, FACE_DOWN));
+    m->live = 1;
+    m->night = people_is_night(i);
+    m->wait = 4.0f + frand01() * 20.0f;
+    m->blocked = 0.0f;
+    m->away = 0;
+    m->route_len = m->route_at = 0;
+}
+
+static void go(Motion* m, float step_seconds) {
+    m->step_seconds = step_seconds;
+    m->blocked = m->stuck = 0.0f;
+}
+
+static void move_one(int i, float dt, int px, int py) {
+    Motion* m = &motion[i];
+    Walker* w = &m->w;
+    if (w->moving) {
+        w->progress += dt / m->step_seconds;
+        if (w->progress < 1.0f) return;
+        w->moving = 0;
+        w->progress = 0.0f;
+        w->from_x = w->x; w->from_y = w->y;
+    }
+    if (m->route_at < m->route_len) {
+        int nx = m->rx[m->route_at], ny = m->ry[m->route_at];
+        // Their own spot may be a stool or a bed: that last step is always theirs.
+        int ax, ay;
+        anchor_of(i, &ax, &ay);
+        int own = nx == ax && ny == ay;
+        int clear = !(nx == px && ny == py) && !someone_at(i, nx, ny) &&
+                    (own || station_map_walkable(nx, ny));
+        if (!clear) {
+            m->blocked += dt;
+            m->stuck += dt;
+            int tx = m->rx[m->route_len - 1], ty = m->ry[m->route_len - 1];
+            if (m->stuck >= GIVE_UP && !someone_at(i, tx, ty) && !(tx == px && ty == py)) {
+                // Wedged for good: they get there all the same.
+                walker_place(w, tx, ty, rest_facing(tx, ty, w->facing));
+                m->route_len = m->route_at = 0;
+                m->stuck = m->blocked = 0.0f;
+                return;
+            }
+            if (m->blocked < GIVE_WAY) return;
+            // Round them, if there's a way; else wait on.
+            m->blocked = 0.0f;
+            int was_at = m->route_at, was_len = m->route_len;
+            if (!route_around(m, w->x, w->y, tx, ty, -2, ROUTE_MAX, i)) { m->route_at = was_at; m->route_len = was_len; }
+            return;
+        }
+        m->blocked = 0.0f;
+        int dx = nx - w->x, dy = ny - w->y;
+        w->facing = dx < 0 ? FACE_LEFT : dx > 0 ? FACE_RIGHT : dy < 0 ? FACE_UP : FACE_DOWN;
+        w->from_x = w->x; w->from_y = w->y;
+        w->x = nx; w->y = ny;
+        w->moving = 1;
+        m->route_at++;
+        return;
+    }
+    m->route_len = m->route_at = 0;
+    // Back on their spot: turned to their counter again.
+    int ax, ay;
+    anchor_of(i, &ax, &ay);
+    if (w->x == ax && w->y == ay) w->facing = rest_facing(ax, ay, w->facing);
+}
+
+void people_motion_update(float dt, int px, int py, int still) {
+    if (editing) return;
+    int station = station_map_current();
+    if (station != motion_station) { people_motion_reset(); motion_station = station; }
+
+    for (int i = 0; i < world.people_count; i++) {
+        const Person* p = &world.people[i];
+        if (p->station != station || !p->alive) continue;
+        Motion* m = &motion[i];
+        if (!m->live) set_up(i);
+        if (i == still) {
+            // Finish the step they're on, then turn to you.
+            if (m->w.moving) { m->route_len = m->route_at = 0; move_one(i, dt, px, py); continue; }
+            int dx = px - m->w.x, dy = py - m->w.y;
+            if (dx || dy)
+                m->w.facing = abs(dx) > abs(dy) ? (dx < 0 ? FACE_LEFT : FACE_RIGHT)
+                                                : (dy < 0 ? FACE_UP : FACE_DOWN);
+            continue;
+        }
+
+        int ax, ay;
+        anchor_of(i, &ax, &ay);
+        int night = people_is_night(i);
+
+        // Their hour: off to the other spot, the whole way on foot.
+        if (night != m->night) {
+            m->night = night;
+            m->away = 0;
+            if (!route(m, m->w.x, m->w.y, ax, ay, -2, ROUTE_MAX)) {
+                // No way there: they turn up later all the same.
+                if (!m->w.moving) walker_place(&m->w, ax, ay, rest_facing(ax, ay, FACE_DOWN));
+                m->route_len = m->route_at = 0;
+            }
+            go(m, COMMUTE_STEP);
+        }
+
+        int busy = m->w.moving || m->route_at < m->route_len;
+        if (busy) { move_one(i, dt, px, py); continue; }
+
+        // Not quite home after a walk that ended short: try again shortly.
+        int home = m->w.x == ax && m->w.y == ay;
+        m->wait -= dt;
+        if (m->wait > 0.0f) continue;
+        m->wait = 12.0f + frand01() * 36.0f;
+
+        if (!home && !m->away) {
+            if (route(m, m->w.x, m->w.y, ax, ay, -2, ROUTE_MAX)) go(m, COMMUTE_STEP);
+            continue;
+        }
+        if (m->away) {
+            // Back to their spot, mostly; now and then a little further about.
+            int tx = ax, ty = ay;
+            if (frand01() < 0.15f) stroll_target(i, ax, ay, &tx, &ty);
+            else m->away = 0;
+            if (route(m, m->w.x, m->w.y, tx, ty, station_map_building_at(ax, ay), 12)) go(m, STROLL_STEP);
+            else m->away = 1;
+            m->wait = 3.0f + frand01() * 6.0f;
+            continue;
+        }
+        if (stays_put(i, ax, ay)) continue;
+        // On their spot: a few steps about, now and then.
+        if (frand01() < 0.45f) {
+            int tx, ty;
+            if (stroll_target(i, ax, ay, &tx, &ty) &&
+                route(m, m->w.x, m->w.y, tx, ty, station_map_building_at(ax, ay), 8)) {
+                go(m, STROLL_STEP);
+                m->away = 1;
+                m->wait = 3.0f + frand01() * 7.0f;
+            }
+        }
+    }
+}
+
 void people_tile(int index, int* x, int* y) {
     const Person* p = people_get(index);
     if (!p || !p->alive) { *x = *y = -1; return; }
-    if (clock_is_night()) { *x = p->night_x; *y = p->night_y; }
-    else                  { *x = p->day_x;   *y = p->day_y;   }
+    if (!editing && p->station == motion_station && motion[index].live) {
+        *x = motion[index].w.x; *y = motion[index].w.y;
+        return;
+    }
+    anchor_of(index, x, y);
+}
+
+int people_draw_spot(int index, float* x, float* y, Facing* facing, int* moving) {
+    const Person* p = people_get(index);
+    if (!p || !p->alive) return 0;
+    if (!editing && p->station == motion_station && motion[index].live) {
+        walker_position(&motion[index].w, x, y);
+        *facing = motion[index].w.facing;
+        *moving = motion[index].w.moving;
+        return 1;
+    }
+    int tx, ty;
+    anchor_of(index, &tx, &ty);
+    *x = (float)tx; *y = (float)ty;
+    *facing = p->station == station_map_current() ? rest_facing(tx, ty, FACE_DOWN) : FACE_DOWN;
+    *moving = 0;
+    return 1;
 }
 
 int people_at(int station, int x, int y) {

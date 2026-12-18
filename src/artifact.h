@@ -72,6 +72,10 @@ int artifact_holder_district(const Holder* h);
 // What is on the shelf of a building, and what you carry.
 int artifact_on_shelf(int station, int building, int out[], int max);
 int artifact_carried(int out[], int max);
+// By its exact name (ArtifactDef.name); -1 if there is none.
+int artifact_find(const char* name);
+// A weapon, armor or jewel you can use (gear.h), rather than only carry.
+int artifact_is_gear(int a);
 
 // Who the person holds, if anything (-1).
 int artifact_of_person(int person);
@@ -79,8 +83,18 @@ int artifact_of_person(int person);
 /* Buying and selling at a counter. Buying costs the full value; a shop pays
    half. Return 1 on success. */
 int artifact_buy(int a);
+// DEBUG: straight into your hands, from wherever it was. 0 if you had it already.
+int artifact_dev_give(int a);
+// Sells it at the counter in `building`: an armory shelves it; anywhere else
+// the keeper buys it for themselves, and it goes on from them.
 int artifact_sell(int a, int station, int building);
 int artifact_sell_price(int a);
+// Whether a shop (an armory) would shelve it: weapons, armor and jewelry.
+int artifact_shop_takes(int a);
+/* The kind of counter that buys it from you (a StationDest): the armory for
+   gear, the Order for relics, the Port Authority for records, an outfitter
+   for tools, a shipyard for ship parts. */
+int artifact_buyer(int a);
 
 /* You destroyed a pirate near `station`. If the crews there hold something,
    it may have been aboard. Returns the artifact recovered, or -1. */

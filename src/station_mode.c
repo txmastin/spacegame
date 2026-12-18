@@ -1,4 +1,8 @@
 #include "station_mode.h"
+#include "vfx.h"
+#include "psionics.h"
+#include "technique.h"
+#include "food.h"
 #include "station_draw.h"
 #include "station_map.h"
 #include "people.h"
@@ -8,9 +12,9 @@
 #include "world.h"
 #include "save.h"
 #include "ui.h"
+#include "skin.h"
 #include "mission.h"
 #include "hangar.h"
-#include "lounge.h"
 #include "contracts.h"
 #include "ship.h"
 #include "input.h"
@@ -18,6 +22,7 @@
 #include "camera.h"
 #include "decorate_mode.h"
 #include "cave.h"
+#include "stock.h"
 #include "clock.h"
 #include "flight.h"
 #include "artifact.h"
@@ -52,9 +57,14 @@ typedef enum {
     SCREEN_COUNTER,   // a shop's curios, before its usual screen
     SCREEN_FIGHT,     // a fight on the tiles where you stand
     SCREEN_CHARACTER, // your skills, from the pause menu
+    SCREEN_INVENTORY, // what you own and carry, from the pause menu: wield and wear it here
     SCREEN_ARMORY,    // weapons and armor for on foot
+    SCREEN_ORDER,     // an Order hall's teacher: psionic abilities
+    SCREEN_TRAINING,  // a mercenary teaching special attacks, from talking
+    SCREEN_DEV_GIVE,  // DEBUG: F4, any item or ability, free
     SCREEN_BOARD,     // the contract board: local work
     SCREEN_JOBS,      // your jobs, from the pause menu
+    SCREEN_WAIT,      // letting time pass, from the pause menu
     SCREEN_ACROSS     // at a staffed counter: do business, or talk
 } Screen;
 
@@ -74,16 +84,100 @@ static int  board_district = -1;
 
 /* A fight's own controls: whose turn it is, and what you are choosing. */
 static FightView fight_view = FIGHT_VIEW_WATCH;
+static int wait_queued;   // B pressed before your turn came: it waits as soon as it does
 static int fight_selected = 0;
 static int fight_cursor_x, fight_cursor_y;
 static int fight_target = 0;   // index into the current targets
-enum { FIGHT_MOVE, FIGHT_ATTACK, FIGHT_WAIT, FIGHT_SWITCH, FIGHT_OPTION_COUNT };
+static int fight_ability = 0;  // index into the abilities you know
+
+// The abilities you know, in their usual order.
+static int known_abilities(Ability out[]) {
+    int n = 0;
+    for (int a = 0; a < ABILITY_COUNT; a++) if (ability_known((Ability)a)) out[n++] = (Ability)a;
+    return n;
+}
+
+static Ability chosen_ability(void) {
+    Ability known[ABILITY_COUNT];
+    int n = known_abilities(known);
+    if (n == 0) return ABILITY_SPARK;
+    if (fight_ability >= n) fight_ability = 0;
+    return known[fight_ability];
+}
+
+static int fight_tech = 0;     // index into the techniques you know
+static int fight_food = 0;     // index into what you carry
+
+static int carried_food(Food out[]) {
+    int n = 0;
+    for (int f = 0; f < FOOD_COUNT; f++) if (food_carried((Food)f) > 0) out[n++] = (Food)f;
+    return n;
+}
+
+static Icon icon_for_food(Food f) { return food_def(f)->drink ? ICON_POTION : ICON_DISH; }
+
+// Lists of choices in a fight are grids this wide.
+#define FIGHT_LIST_COLUMNS 3
+// Left and right step through a grid; up and down jump a row.
+static int grid_step(int at, int n, const InputState* input) {
+    if (n <= 0) return 0;
+    if (input->step_x) at = (at + input->step_x + n) % n;
+    if (input->step_y) {
+        int to = at + input->step_y * FIGHT_LIST_COLUMNS;
+        if (to >= 0 && to < n) at = to;
+    }
+    return at;
+}
+
+static int known_techniques(Technique out[]) {
+    int n = 0;
+    for (int t = 0; t < TECH_COUNT; t++) if (technique_known((Technique)t)) out[n++] = (Technique)t;
+    return n;
+}
+
+static Technique chosen_technique(void) {
+    Technique known[TECH_COUNT];
+    int n = known_techniques(known);
+    if (n == 0) return TECH_OVERHEAD_SLAM;
+    if (fight_tech >= n) fight_tech = 0;
+    return known[fight_tech];
+}
+
+static const char* tech_refusal(TechCheck c) {
+    switch (c) {
+        case TECH_UNKNOWN:   return "You don't know that one.";
+        case TECH_NOT_NOW:   return "Not your turn.";
+        case TECH_TIRED:     return "Too tired.";
+        case TECH_NO_GUN:    return "That needs a gun in hand.";
+        case TECH_NO_TARGET: return "Nobody it would reach.";
+        default:             return "";
+    }
+}
+
+static const char* cast_refusal(CastCheck c) {
+    switch (c) {
+        case CAST_UNKNOWN:   return "You don't know that one.";
+        case CAST_USED:      return "You've already acted this turn.";
+        case CAST_NO_PSI:    return "Not enough psi.";
+        case CAST_NO_TARGET: return "Nobody in range you can see.";
+        case CAST_UNHURT:    return "You're not hurt.";
+        default:             return "";
+    }
+}
+// The orders, two by two: Action Move / Items Run. B waits. Action opens a
+// row of its own: Attack Special Psionics.
+enum { FIGHT_ACTION, FIGHT_MOVE, FIGHT_ITEMS, FIGHT_RUN, FIGHT_OPTION_COUNT };
+#define FIGHT_COLUMNS 2
+enum { ACTION_ATTACK, ACTION_SPECIAL, ACTION_PSI, ACTION_COUNT };
+static int fight_action = ACTION_ATTACK;
 
 /* Health comes back slowly with time: a point every few game minutes. */
 #define REGEN_MINUTES 12
 static unsigned regen_from = 0;
 
 static int armory_selected = 0;
+static int order_selected = 0;
+static int training_selected = 0;
 static void build_armory(void);
 
 /* The counter menu: the shop itself first, then what is on its shelf, then
@@ -100,7 +194,8 @@ static int  counter_building = -1;
 
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
-enum { PAUSE_RESUME, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+enum { PAUSE_RESUME, PAUSE_WAIT, PAUSE_INVENTORY, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT,
+       PAUSE_OPTION_COUNT };
 static int pause_selected = 0;
 static int pause_from = 0;   // the screen under the pause menu (a Screen)
 static int quit_requested = 0;
@@ -117,7 +212,7 @@ static MissionFaction board_tab = MFACTION_DEVELOPMENT;   /* whose office is ope
 static int hangar_selected = 0;
 static int outfitter_selected = 0;
 static int shipyard_selected = 0;
-static int lounge_selected = 0;
+static int bar_selected = 0;
 static int launch_requested = 0;
 
 /* Set when a purchase could be fitted right now, so the store can ask. */
@@ -137,7 +232,9 @@ static StationDest travel_via = DEST_NONE;
 #define FADE_IN_MS  600
 
 typedef enum { FADE_NONE, FADE_OUT, FADE_IN } FadePhase;
-typedef enum { ARRIVE_TRAVEL, ARRIVE_COURSE, ARRIVE_KNOCKED_OUT } ArrivalKind;
+typedef enum { ARRIVE_TRAVEL, ARRIVE_COURSE, ARRIVE_KNOCKED_OUT, ARRIVE_WAIT } ArrivalKind;
+static int wait_minutes = 0;   // ARRIVE_WAIT
+static int wait_selected = 0;
 
 static FadePhase   fade = FADE_NONE;
 static Uint32      fade_started = 0;
@@ -156,9 +253,6 @@ static Uint32 notice_until = 0;
 static int pad(void) { return input_controller_connected(); }
 static const char* use_key(void)  { return pad() ? "A" : "E"; }
 static const char* back_key(void) { return pad() ? "B" : "ESC"; }
-static const char* walk_hint(void) {
-    return pad() ? "STICK move   B run   A use" : "WASD move   SHIFT run   E use";
-}
 
 static void show_notice(const char* fmt, ...) {
     va_list args;
@@ -221,6 +315,7 @@ static void close_screens(void) {
 }
 
 void station_mode_reset(void) {
+    people_motion_reset();   // everyone on their spot
     // Back at a port, however you got here: any cave is behind you.
     if (cave_is_inside()) cave_leave();
     // Whether you docked or were towed in, you step off in the hangar.
@@ -267,6 +362,7 @@ void station_mode_enter_cave(void) {
 }
 
 void station_mode_restore(void) {
+    people_motion_reset();   // everyone on their spot
     // Saved partway through a cave: back into it, where you stood.
     if (cave_is_inside()) {
         PlayerRecord saved = world.player;
@@ -311,7 +407,6 @@ static void refresh_panel(void) {
         case DEST_OUTFITTER: hangar_build_store();       break;
         case DEST_SHIPYARD:  hangar_build_shipyard();    break;
         case DEST_HANGAR:    hangar_build_loadout();     break;
-        case DEST_LOUNGE:    lounge_build(station_map_current(), open_building); break;
         default:
             if (office_faction(open_dest) >= 0)
                 contracts_build(board_tab, open_dest == DEST_TRADER);
@@ -325,18 +420,42 @@ static void open_shop(StationDest dest, int building) {
     screen = SCREEN_SHOP;
     open_dest = dest;
     open_building = building;
+    // Each counter carries its own district's stock, and posts its own board.
+    const Building* b = building >= 0 ? station_map_building(building) : NULL;
+    stock_at(b ? b->district : geo_port_district(world.player.station));
     if (office_faction(dest) >= 0) board_tab = (MissionFaction)office_faction(dest);
     refresh_panel();
     board_selected = contracts_first_selectable();
-    lounge_selected = lounge_first_selectable();
+    bar_selected = 0;
     if (dest == DEST_OUTFITTER)     outfitter_selected = hangar_first_selectable();
     else if (dest == DEST_SHIPYARD) shipyard_selected = hangar_first_selectable();
     else                            hangar_selected = hangar_default_row();
 }
 
+static void build_armory(void);
+
+// A counter's own screen: the armory and the Order have their own, the rest
+// the shop.
+static void open_business(StationDest dest, int building) {
+    if (dest == DEST_ORDER) {
+        order_selected = 0;
+        screen = SCREEN_ORDER;
+        return;
+    }
+    if (dest == DEST_ARMORY) {
+        build_armory();
+        armory_selected = 0;
+        screen = SCREEN_ARMORY;
+        return;
+    }
+    open_shop(dest, building);
+}
+
+// Counters that deal in artifacts: the armory shelves gear; the others buy
+// their own kind (artifact_buyer).
 static int shelves_curios(StationDest dest) {
-    return dest == DEST_SHIPYARD || dest == DEST_OUTFITTER ||
-           dest == DEST_TRADER   || dest == DEST_LOUNGE;
+    return dest == DEST_ARMORY || dest == DEST_ORDER || dest == DEST_AUTHORITY ||
+           dest == DEST_OUTFITTER || dest == DEST_SHIPYARD;
 }
 
 static void build_counter(void) {
@@ -357,11 +476,13 @@ static void build_counter(void) {
                  artifact_def(items[i])->name, artifact_def(items[i])->value);
     }
     n = artifact_carried(items, COUNTER_MAX);
-    for (int i = 0; i < n && counter_count < COUNTER_MAX; i++, counter_count++) {
+    for (int i = 0; i < n && counter_count < COUNTER_MAX; i++) {
+        if (artifact_buyer(items[i]) != (int)counter_dest) continue;   // not what they deal in
         counter_kind[counter_count] = COUNTER_SELL;
         counter_artifact[counter_count] = items[i];
         snprintf(counter_label[counter_count], sizeof(counter_label[0]), "Sell  %-32s %5d cr",
                  artifact_def(items[i])->name, artifact_sell_price(items[i]));
+        counter_count++;
     }
     if (counter_selected >= counter_count) counter_selected = counter_count - 1;
 }
@@ -369,7 +490,13 @@ static void build_counter(void) {
 /* A shop that has curios on its shelf, or could buy yours, asks which you
    came for. Anywhere else goes straight to the usual screen. */
 static void build_board(void) {
+    // This district's notices first, then the rest of the station's: the
+    // districts without a board of their own post here too.
     board_row_count = job_posted_in(board_district, board_rows, BOARD_ROWS);
+    int station = geo_district(board_district)->station;
+    for (int d = 0; d < GEO_DISTRICT_COUNT && board_row_count < BOARD_ROWS; d++)
+        if (d != board_district && geo_district(d)->station == station)
+            board_row_count += job_posted_in(d, board_rows + board_row_count, BOARD_ROWS - board_row_count);
     if (board_cursor >= board_row_count) board_cursor = board_row_count - 1;
     if (board_cursor < 0) board_cursor = 0;
 }
@@ -393,24 +520,27 @@ static void draw_board(SDL_Renderer* r, TTF_Font* font) {
     static char lines[BOARD_ROWS][128];
     const char* rows[BOARD_ROWS];
     for (int i = 0; i < board_row_count; i++) {
-        job_board_line(board_rows[i], lines[i], sizeof(lines[i]));
+        job_board_line(board_rows[i], board_district, lines[i], sizeof(lines[i]));
         rows[i] = lines[i];
     }
     char title[96];
     snprintf(title, sizeof(title), "Contracts - %s", geo_district(board_district)->name);
-    const char* intro[2] = { "Notices pinned up by people around here. The pay is on the slip.",
+    const char* intro[2] = { "Notices pinned up by people from all over the station. The pay is on the slip.",
                              board_row_count > 0 ? "" : "Nothing local today." };
     char footer[96];
     int mine[JOB_MAX];
     snprintf(footer, sizeof(footer), "Jobs taken: %d of %d.  Pick one to take it.",
              job_active(mine, JOB_MAX), JOB_ACTIVE_MAX);
-    draw_list_screen(r, font, title, intro, 2, rows, board_row_count,
-                     board_row_count ? board_cursor : -1, footer);
+    Icon icons[BOARD_ROWS];
+    for (int i = 0; i < board_row_count; i++) icons[i] = ICON_PAPER;
+    draw_list_screen_icons(r, font, title, intro, 2, rows, icons, board_row_count,
+                           board_row_count ? board_cursor : -1, footer);
 }
 
 static void draw_jobs(SDL_Renderer* r, TTF_Font* font) {
     static char lines[UI_LIST_MAX][160];
     const char* rows[UI_LIST_MAX];
+    Icon icons[UI_LIST_MAX] = { ICON_NONE };
     int mine[JOB_MAX];
     int n = job_active(mine, JOB_MAX), count = 0;
     for (int i = 0; i < n && count + 1 < UI_LIST_MAX; i++) {
@@ -418,14 +548,16 @@ static void draw_jobs(SDL_Renderer* r, TTF_Font* font) {
         job_title(mine[i], lines[count], sizeof(lines[count]));
         size_t len = strlen(lines[count]);
         snprintf(lines[count] + len, sizeof(lines[count]) - len, "  (%d cr)", job->reward);
+        icons[count] = ICON_NOTEPAD;
         rows[count] = lines[count]; count++;
         char next[140];
         job_next_step(mine[i], next, sizeof(next));
-        snprintf(lines[count], sizeof(lines[count]), "    %s", next);
+        snprintf(lines[count], sizeof(lines[count]), "%s", next);
         rows[count] = lines[count]; count++;
     }
     if (count == 0) { snprintf(lines[0], sizeof(lines[0]), "No jobs. Try a contract board, or ask around."); rows[0] = lines[0]; count = 1; }
-    draw_list_screen(r, font, "JOBS", rows, count, NULL, 0, -1, "Ask \"Got any work?\" or check a district's contract board.");
+    draw_list_screen_icons(r, font, "JOBS", NULL, 0, rows, icons, count, -1,
+                           "Ask \"Got any work?\" or check a district's contract board.");
 }
 
 static void open_counter(StationDest dest, int building) {
@@ -437,17 +569,12 @@ static void open_counter(StationDest dest, int building) {
         screen = SCREEN_BOARD;
         return;
     }
-    if (dest == DEST_ARMORY) {
-        build_armory();
-        armory_selected = 0;
-        screen = SCREEN_ARMORY;
-        return;
-    }
-    int items[1];
+    int items[ARTIFACT_COUNT];
     int station = station_map_current();
-    if (!shelves_curios(dest) ||
-        (artifact_on_shelf(station, building, items, 1) == 0 && artifact_carried(items, 1) == 0)) {
-        open_shop(dest, building);
+    int sellable = 0, carried = artifact_carried(items, ARTIFACT_COUNT);
+    for (int i = 0; i < carried; i++) sellable += artifact_buyer(items[i]) == (int)dest;
+    if (!shelves_curios(dest) || (artifact_on_shelf(station, building, items, 1) == 0 && sellable == 0)) {
+        open_business(dest, building);
         return;
     }
     counter_dest = dest;
@@ -465,14 +592,17 @@ static void update_counter(const InputState* input) {
     int a = counter_artifact[counter_selected];
     switch (counter_kind[counter_selected]) {
         case COUNTER_SHOP:
-            open_shop(counter_dest, counter_building);
+            open_business(counter_dest, counter_building);
             return;
         case COUNTER_BUY:
             if (!artifact_buy(a)) { show_notice("Not enough credits."); return; }
             show_notice("Bought %s.", artifact_def(a)->name);
             break;
         case COUNTER_SELL:
-            artifact_sell(a, station_map_current(), counter_building);
+            if (!artifact_sell(a, station_map_current(), counter_building)) {
+                show_notice("Nobody here to buy it.");
+                return;
+            }
             show_notice("Sold %s.", artifact_def(a)->name);
             break;
     }
@@ -482,14 +612,18 @@ static void update_counter(const InputState* input) {
 
 static void draw_counter(SDL_Renderer* r, TTF_Font* font) {
     const char* lines[COUNTER_MAX];
-    for (int i = 0; i < counter_count; i++) lines[i] = counter_label[i];
+    Icon icons[COUNTER_MAX];
+    for (int i = 0; i < counter_count; i++) {
+        lines[i] = counter_label[i];
+        icons[i] = counter_kind[i] == COUNTER_SHOP ? ICON_BAG : icon_for_artifact(counter_artifact[i]);
+    }
     char title[96];
     snprintf(title, sizeof(title), "%s - %s", station_dest_name(counter_dest),
              station_map_area_name(player.x, player.y));
     const char* intro[1] = { "\"Something caught your eye?\"" };
     char footer[48];
     snprintf(footer, sizeof(footer), "You have %d cr.", credits_get());
-    draw_list_screen(r, font, title, intro, 1, lines, counter_count, counter_selected, footer);
+    draw_list_screen_icons(r, font, title, intro, 1, lines, icons, counter_count, counter_selected, footer);
 }
 
 static void open_talk(int person) {
@@ -609,15 +743,47 @@ static void update_hangar_panel(const InputState* input) {
     }
 }
 
-// A bar: who is in tonight. Picking someone starts a conversation.
+// A bar: its own menu, a few credits a go, for your pockets.
 static void update_lounge_panel(const InputState* input) {
-    if (input->menu_up)   lounge_selected = lounge_next_selectable(lounge_selected, -1);
-    if (input->menu_down) lounge_selected = lounge_next_selectable(lounge_selected, +1);
+    Food menu[FOOD_COUNT];
+    int n = food_menu(stock_district(), menu, FOOD_COUNT);
+    if (n == 0) return;
+    if (bar_selected < 0 || bar_selected >= n) bar_selected = 0;
+    if (input->menu_up)   bar_selected = (bar_selected - 1 + n) % n;
+    if (input->menu_down) bar_selected = (bar_selected + 1) % n;
+    if (!input->menu_confirm) return;
 
-    if (input->menu_confirm) {
-        int person = lounge_activate(lounge_selected);
-        if (person >= 0) open_talk(person);
+    Food f = menu[bar_selected];
+    if (food_carried(f) >= FOOD_CARRY_MAX)
+        show_notice("You can't carry any more %s.", food_def(f)->name);
+    else if (!food_buy(f))
+        show_notice("Not enough credits.");
+    else
+        show_notice("Bought %s. You have %d.", food_def(f)->name, food_carried(f));
+}
+
+static void draw_bar(SDL_Renderer* r, TTF_Font* font) {
+    Food menu[FOOD_COUNT];
+    int n = food_menu(stock_district(), menu, FOOD_COUNT);
+    static char lines[FOOD_COUNT][112];
+    const char* rows[FOOD_COUNT];
+    Icon icons[FOOD_COUNT];
+    for (int i = 0; i < n; i++) {
+        const FoodDef* d = food_def(menu[i]);
+        char effect[48], have[16] = "";
+        food_effect_text(menu[i], effect, sizeof(effect));
+        if (food_carried(menu[i])) snprintf(have, sizeof(have), "have %d", food_carried(menu[i]));
+        snprintf(lines[i], sizeof(lines[i]), "%-19s %-30s %-7s %3d cr", d->name, effect, have, d->price);
+        rows[i] = lines[i];
+        icons[i] = d->drink ? ICON_POTION : ICON_DISH;
     }
+    int sel = bar_selected >= 0 && bar_selected < n ? bar_selected : 0;
+    char title[96], footer[96];
+    snprintf(title, sizeof(title), "%s - %s%s", food_bar_name(stock_district()), geo_district(stock_district())->name,
+             food_bar_all_night(stock_district()) ? "  (open all night)" : "");
+    snprintf(footer, sizeof(footer), "You have %d cr. Eat or drink it in a fight: Items.", credits_get());
+    const char* intro[1] = { n ? food_def(menu[sel])->blurb : "" };
+    draw_list_screen_icons(r, font, title, intro, 1, rows, icons, n, sel, footer);
 }
 
 static void update_talk(const InputState* input) {
@@ -627,8 +793,14 @@ static void update_talk(const InputState* input) {
     if (input->menu_up)   talk_selected = (talk_selected - 1 + count) % count;
     if (input->menu_down) talk_selected = (talk_selected + 1) % count;
 
-    if (input->menu_confirm && !talk_choose(talk_selected)) close_screens();
+    if (input->menu_confirm && !talk_choose(talk_selected)) { close_screens(); return; }
+    if (talk_take_training()) {
+        training_selected = 0;
+        screen = SCREEN_TRAINING;
+    }
 }
+
+static void open_inventory(void);   // the inventory, below
 
 static void update_pause(const InputState* input) {
     // Start or ESC toggles it off; B backs out. ESC also raises cancel, and
@@ -644,7 +816,13 @@ static void update_pause(const InputState* input) {
     if (!input->menu_confirm) return;
     switch (pause_selected) {
         case PAUSE_RESUME: screen = (Screen)pause_from;                  break;
+        case PAUSE_WAIT:
+            if (pause_from == SCREEN_FIGHT) { show_notice("Not in the middle of a fight."); break; }
+            wait_selected = 0;
+            screen = SCREEN_WAIT;
+            break;
         case PAUSE_CHARACTER: screen = SCREEN_CHARACTER;                 break;
+        case PAUSE_INVENTORY: open_inventory();                          break;
         case PAUSE_JOBS:   screen = SCREEN_JOBS;                         break;
         case PAUSE_FLIGHT: flight_next_model();                          break;
         case PAUSE_CAMERA: camera_set_pinned(!camera_is_pinned());       break;
@@ -665,6 +843,13 @@ static void arrive(void) {
         close_screens();
         station_map_set_current(arrival_travel.station);
         place_at_arrival(arrival_travel.district, arrival_travel.via);
+    } else if (arrival_kind == ARRIVE_WAIT) {
+        // Time passes; time heals (the regeneration catches it up).
+        clock_advance(wait_minutes);
+        people_motion_reset();   // everyone where their hours have put them
+        char when[32];
+        clock_format(when, sizeof(when));
+        show_notice("%s.", when);
     } else if (arrival_kind == ARRIVE_KNOCKED_OUT) {
         // Somebody drags you to the hangar medbay. Your pockets get lighter
         // on the way, and the day moves on without you.
@@ -708,6 +893,51 @@ static int fade_alpha(void) {
               (float)(fade == FADE_OUT ? FADE_OUT_MS : FADE_IN_MS);
     if (t > 1.0f) t = 1.0f;
     return (int)(255.0f * (fade == FADE_OUT ? t : 1.0f - t));
+}
+
+/* ---- waiting ---- */
+
+#define WAIT_OPTIONS 4
+static int wait_option_minutes(int option) {
+    int now = clock_hour() * 60 + clock_minute();
+    switch (option) {
+        case 0:  return 60;
+        case 1:  return 3 * 60;
+        case 2:  return (6 * 60 - now + MINUTES_PER_DAY) % MINUTES_PER_DAY;    // till morning
+        default: return (18 * 60 - now + MINUTES_PER_DAY) % MINUTES_PER_DAY;   // till evening
+    }
+}
+
+static void update_wait(const InputState* input) {
+    if (input->menu_up)   wait_selected = (wait_selected - 1 + WAIT_OPTIONS) % WAIT_OPTIONS;
+    if (input->menu_down) wait_selected = (wait_selected + 1) % WAIT_OPTIONS;
+    if (!input->menu_confirm) return;
+    int minutes = wait_option_minutes(wait_selected);
+    if (minutes <= 0) minutes = MINUTES_PER_DAY;   // already that hour: a whole day round
+    wait_minutes = minutes;
+    arrival_kind = ARRIVE_WAIT;
+    screen = SCREEN_NONE;
+    start_fade("Time passes...");
+}
+
+static void draw_wait(SDL_Renderer* r, TTF_Font* font) {
+    static char lines[WAIT_OPTIONS][48];
+    const char* rows[WAIT_OPTIONS];
+    Icon icons[WAIT_OPTIONS];
+    static const char* const WHAT[WAIT_OPTIONS] = { "An hour", "Three hours", "Until morning (06:00)", "Until evening (18:00)" };
+    for (int i = 0; i < WAIT_OPTIONS; i++) {
+        int m = wait_option_minutes(i);
+        if (m <= 0) m = MINUTES_PER_DAY;
+        snprintf(lines[i], sizeof(lines[i]), "%-22s %2dh %02dm", WHAT[i], m / 60, m % 60);
+        rows[i] = lines[i];
+        icons[i] = ICON_RELOAD;
+    }
+    char now[32], intro[64];
+    clock_format(now, sizeof(now));
+    snprintf(intro, sizeof(intro), "It's %s. You heal as time passes.", now);
+    const char* intro_lines[1] = { intro };
+    draw_list_screen_icons(r, font, "WAIT", intro_lines, 1, rows, icons, WAIT_OPTIONS, wait_selected,
+                           "Shops open as their keepers come in, from 05:00.");
 }
 
 static void update_travel(const InputState* input) {
@@ -773,6 +1003,13 @@ static int person_across(int fx, int fy) {
     int px, py;
     people_tile(p, &px, &py);
     return station_map_kind(px, py) == TILE_BED ? -1 : p;
+}
+
+// A counter meant to be staffed with nobody behind it: closed.
+static int counter_closed(int fx, int fy, int across) {
+    if (across >= 0) return 0;
+    const Building* bd = station_map_building(station_map_building_at(fx, fy));
+    return bd && bd->keeper_x >= 0;
 }
 
 static void use_dest(StationDest dest, int district, int building) {
@@ -863,6 +1100,10 @@ static void interact_ahead(void) {
         screen = SCREEN_ACROSS;
         return;
     }
+    if (counter_closed(fx, fy, across)) {
+        show_notice("Closed. Nobody's behind the counter.");
+        return;
+    }
     use_dest(dest, station_map_district_at(fx, fy), station_map_building_at(fx, fy));
 }
 
@@ -890,7 +1131,8 @@ static void update_walking(const InputState* input, float dt) {
     if (!player.moving && combat_try_start(player.x, player.y, player.facing)) {
         screen = SCREEN_FIGHT;
         fight_view = FIGHT_VIEW_WATCH;
-        fight_selected = FIGHT_ATTACK;
+        wait_queued = 0;
+        fight_selected = FIGHT_ACTION;
     }
 }
 
@@ -925,7 +1167,13 @@ static void finish_fight(void) {
                 show_notice("Job done. Go back and tell them.");
             else if (won > 0) show_notice("The fight is over. +%d cr", won);
             else              show_notice("The fight is over.");
-            if (won > 0) credits_add(won);
+            if (won > 0) {
+                credits_add(won);
+                // What they had on them, in a little shower over your head.
+                for (int i = 0; i < 4; i++)
+                    vfx_spawn(VFX_DECK, VFX_COIN_PICKUP, player.x + 0.5f + (i - 1.5f) * 0.25f,
+                              player.y - 0.2f - (i % 2) * 0.2f, 0.0f, 1.0f, (Uint32)i * 90u);
+            }
             save_write();
             break;
         }
@@ -941,10 +1189,19 @@ static void finish_fight(void) {
     }
 }
 
-static int fight_option_enabled(int option) {
+static int action_enabled(int action) {
     int targets[COMBATANT_MAX];
-    if (option == FIGHT_ATTACK) return combat_targets(targets, COMBATANT_MAX) > 0;
+    if (action == ACTION_ATTACK)  return combat_targets(targets, COMBATANT_MAX) > 0;
+    if (action == ACTION_PSI)     return ability_known_count() > 0 && !combat_player_attacked();
+    if (action == ACTION_SPECIAL) return technique_known_count() > 0;
+    return 0;
+}
+
+static int fight_option_enabled(int option) {
+    if (option == FIGHT_ACTION) return 1;   // what's inside says why not
     if (option == FIGHT_MOVE)   return !combat_player_moved();
+    if (option == FIGHT_ITEMS)  return food_carried_total() > 0;
+    if (option == FIGHT_RUN)    return combat_player_can_run();
     return 1;
 }
 
@@ -964,23 +1221,41 @@ static void update_fight(const InputState* input, float dt) {
         return;
     }
 
+    // B waits: now if it's your turn, else as soon as it is.
+    if (input->end_turn && !combat_player_ready()) wait_queued = 1;
     if (!combat_player_ready()) { fight_view = FIGHT_VIEW_WATCH; return; }
+    if (wait_queued) {
+        wait_queued = 0;
+        combat_player_wait();
+        fight_view = FIGHT_VIEW_WATCH;
+        return;
+    }
     if (fight_view == FIGHT_VIEW_WATCH) {
         fight_view = FIGHT_VIEW_MENU;
         // Land on whatever is still worth doing.
-        if (!fight_option_enabled(fight_selected) || fight_selected == FIGHT_WAIT) {
-            if      (fight_option_enabled(FIGHT_ATTACK)) fight_selected = FIGHT_ATTACK;
-            else if (fight_option_enabled(FIGHT_MOVE))   fight_selected = FIGHT_MOVE;
-            else                                         fight_selected = FIGHT_WAIT;
-        }
+        if (!fight_option_enabled(fight_selected) || fight_selected == FIGHT_ITEMS || fight_selected == FIGHT_RUN)
+            fight_selected = action_enabled(ACTION_ATTACK) ? FIGHT_ACTION : FIGHT_MOVE;
     }
     const Fighter* you = combat_fighter(0);
+
+    // B waits: the key from anywhere in the turn; a pad's B (which is also
+    // "back") only from the top of the menu.
+    if (input->end_turn || (fight_view == FIGHT_VIEW_MENU && input->menu_cancel)) {
+        combat_player_wait();
+        fight_view = FIGHT_VIEW_WATCH;
+        return;
+    }
 
     switch (fight_view) {
         case FIGHT_VIEW_MENU:
             if (input->step_x || input->step_y) {
-                int d = input->step_x ? input->step_x : input->step_y;
-                fight_selected = (fight_selected + d + FIGHT_OPTION_COUNT) % FIGHT_OPTION_COUNT;
+                // Across, or up and down, wrapping round within the grid.
+                int col = fight_selected % FIGHT_COLUMNS, row = fight_selected / FIGHT_COLUMNS;
+                int rows = (FIGHT_OPTION_COUNT + FIGHT_COLUMNS - 1) / FIGHT_COLUMNS;
+                col = (col + input->step_x + FIGHT_COLUMNS) % FIGHT_COLUMNS;
+                row = (row + input->step_y + rows) % rows;
+                int pick = row * FIGHT_COLUMNS + col;
+                if (pick < FIGHT_OPTION_COUNT) fight_selected = pick;
             }
             if (!input->menu_confirm && !input->interact) return;
             switch (fight_selected) {
@@ -990,23 +1265,104 @@ static void update_fight(const InputState* input, float dt) {
                     fight_cursor_x = you->x;
                     fight_cursor_y = you->y;
                     break;
-                case FIGHT_ATTACK:
-                    if (!fight_option_enabled(FIGHT_ATTACK)) {
-                        show_notice(combat_player_attacked() ? "You've already attacked this turn." : "Nothing in reach.");
+                case FIGHT_ACTION:
+                    fight_view = FIGHT_VIEW_ACTION;
+                    if (!action_enabled(fight_action))
+                        fight_action = action_enabled(ACTION_ATTACK)  ? ACTION_ATTACK
+                                     : action_enabled(ACTION_SPECIAL) ? ACTION_SPECIAL
+                                     : action_enabled(ACTION_PSI)     ? ACTION_PSI : ACTION_ATTACK;
+                    break;
+                case FIGHT_ITEMS:
+                    if (food_carried_total() == 0) {
+                        show_notice("Nothing on you to eat or drink. Bars sell it.");
                         break;
                     }
-                    fight_view = FIGHT_VIEW_ATTACK;
-                    fight_target = 0;
+                    fight_view = FIGHT_VIEW_ITEMS;
                     break;
-                case FIGHT_WAIT:
-                    combat_player_wait();
+                case FIGHT_RUN:
+                    if (!combat_player_can_run()) {
+                        show_notice("Too close to run. Get %d tiles from them first.", RUN_DISTANCE + 1);
+                        break;
+                    }
+                    combat_player_run();
                     fight_view = FIGHT_VIEW_WATCH;
-                    break;
-                case FIGHT_SWITCH:
-                    combat_player_switch_weapon();
                     break;
             }
             return;
+
+        case FIGHT_VIEW_ACTION: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
+            int d = input->step_x ? input->step_x : input->step_y;
+            if (d) fight_action = (fight_action + d + ACTION_COUNT) % ACTION_COUNT;
+            if (!input->menu_confirm && !input->interact) return;
+            switch (fight_action) {
+                case ACTION_ATTACK:
+                    if (!action_enabled(ACTION_ATTACK)) { show_notice("Nothing in reach. Move closer first."); break; }
+                    fight_view = FIGHT_VIEW_ATTACK;
+                    fight_target = 0;
+                    break;
+                case ACTION_SPECIAL:
+                    if (technique_known_count() == 0) {
+                        show_notice("You know no special attacks. Mercenaries teach them, for a price.");
+                        break;
+                    }
+                    fight_view = FIGHT_VIEW_SPECIAL;
+                    break;
+                case ACTION_PSI:
+                    if (ability_known_count() == 0) {
+                        show_notice("You know no psionics. The Order teaches them in its halls.");
+                        break;
+                    }
+                    fight_view = FIGHT_VIEW_PSI;
+                    break;
+            }
+            return;
+        }
+
+        case FIGHT_VIEW_ITEMS: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
+            Food have[FOOD_COUNT];
+            int n = carried_food(have);
+            if (n == 0) { fight_view = FIGHT_VIEW_MENU; return; }
+            if (fight_food >= n) fight_food = 0;
+            fight_food = grid_step(fight_food, n, input);
+            if (!input->menu_confirm && !input->interact) return;
+            Food f = have[fight_food];
+            if (!combat_food_helps(f)) { show_notice("You don't need that right now."); return; }
+            combat_player_eat(f);
+            fight_view = FIGHT_VIEW_WATCH;
+            return;
+        }
+
+        case FIGHT_VIEW_SPECIAL: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_ACTION; return; }
+            Technique known[TECH_COUNT];
+            int n = known_techniques(known);
+            if (n == 0) { fight_view = FIGHT_VIEW_ACTION; return; }
+            fight_tech = grid_step(fight_tech, n, input);
+            if (!input->menu_confirm && !input->interact) return;
+            Technique t = chosen_technique();
+            TechCheck check = combat_can_use(t);
+            if (check != TECH_OK) { show_notice("%s", tech_refusal(check)); return; }
+            fight_view = FIGHT_VIEW_TECH;
+            fight_target = 0;
+            return;
+        }
+
+        case FIGHT_VIEW_TECH: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_SPECIAL; return; }
+            Technique t = chosen_technique();
+            int targets[COMBATANT_MAX];
+            int n = combat_tech_targets(t, targets, COMBATANT_MAX);
+            if (n == 0) { fight_view = FIGHT_VIEW_SPECIAL; return; }
+            int d = input->step_x ? input->step_x : input->step_y;
+            if (d) fight_target = (fight_target + d + n) % n;
+            if (fight_target >= n) fight_target = 0;
+            if (!input->menu_confirm && !input->interact) return;
+            combat_player_technique(t, targets[fight_target]);
+            fight_view = FIGHT_VIEW_WATCH;
+            return;
+        }
 
         case FIGHT_VIEW_MOVE: {
             if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
@@ -1023,11 +1379,46 @@ static void update_fight(const InputState* input, float dt) {
             return;
         }
 
+        case FIGHT_VIEW_PSI: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_ACTION; return; }
+            Ability known[ABILITY_COUNT];
+            int n = known_abilities(known);
+            if (n == 0) { fight_view = FIGHT_VIEW_MENU; return; }
+            fight_ability = grid_step(fight_ability, n, input);
+            if (!input->menu_confirm && !input->interact) return;
+            Ability a = chosen_ability();
+            CastCheck check = combat_can_cast(a);
+            if (check != CAST_OK) { show_notice("%s", cast_refusal(check)); return; }
+            if (ability_def(a)->aim == AIM_SELF) {
+                combat_player_cast(a, 0);
+                fight_view = FIGHT_VIEW_WATCH;
+                return;
+            }
+            fight_view = FIGHT_VIEW_CAST;
+            fight_target = 0;
+            return;
+        }
+
+        case FIGHT_VIEW_CAST: {
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_PSI; return; }
+            Ability a = chosen_ability();
+            int targets[COMBATANT_MAX];
+            int n = combat_cast_targets(a, targets, COMBATANT_MAX);
+            if (n == 0) { fight_view = FIGHT_VIEW_PSI; return; }
+            int d = input->step_x ? input->step_x : input->step_y;
+            if (d) fight_target = (fight_target + d + n) % n;
+            if (fight_target >= n) fight_target = 0;
+            if (!input->menu_confirm && !input->interact) return;
+            combat_player_cast(a, targets[fight_target]);
+            fight_view = FIGHT_VIEW_WATCH;
+            return;
+        }
+
         case FIGHT_VIEW_ATTACK: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
+            if (input->menu_cancel) { fight_view = FIGHT_VIEW_ACTION; return; }
             int targets[COMBATANT_MAX];
             int n = combat_targets(targets, COMBATANT_MAX);
-            if (n == 0) { fight_view = FIGHT_VIEW_MENU; return; }
+            if (n == 0) { fight_view = FIGHT_VIEW_ACTION; return; }
             int d = input->step_x ? input->step_x : input->step_y;
             if (d) fight_target = (fight_target + d + n) % n;
             if (fight_target >= n) fight_target = 0;
@@ -1044,25 +1435,123 @@ static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
     int targets[COMBATANT_MAX];
     int n = combat_targets(targets, COMBATANT_MAX);
     int target = (fight_view == FIGHT_VIEW_ATTACK && n > 0) ? targets[fight_target % n] : -1;
+    Ability ability = chosen_ability();
+    if (fight_view == FIGHT_VIEW_CAST) {
+        n = combat_cast_targets(ability, targets, COMBATANT_MAX);
+        target = n > 0 ? targets[fight_target % n] : -1;
+    }
+    Technique tech = chosen_technique();
+    if (fight_view == FIGHT_VIEW_TECH) {
+        n = combat_tech_targets(tech, targets, COMBATANT_MAX);
+        target = n > 0 ? targets[fight_target % n] : -1;
+    }
+    fight_draw_set_ability(ability);
+    fight_draw_set_technique(tech);
     fight_draw_overlay(r, font, fight_view, fight_cursor_x, fight_cursor_y, target);
 
-    char weapon[40], status[96];
-    snprintf(weapon, sizeof(weapon), "Weapon: %s", weapon_def(gear_weapon())->name);
-    int moved = combat_player_moved(), attacked = combat_player_attacked();
-    const char* labels[FIGHT_OPTION_COUNT] = { "Move", "Attack", moved || attacked ? "End turn" : "Wait", weapon };
+    char status[192];
+    const char* labels[FIGHT_OPTION_COUNT] = { "Action", "Move", "Items", "Run" };
+    const Icon icons[FIGHT_OPTION_COUNT] = { ICON_LIGHTNING, ICON_MOVE, ICON_BAG, ICON_BOOT };
+    char psi[48] = "";
+    int at = 0;
+    if (technique_known_count() > 0)
+        at += snprintf(psi + at, sizeof(psi) - (size_t)at, "   Fatigue %d/%d", combat_player_fatigue(), combat_player_fatigue_max());
+    if (ability_known_count() > 0)
+        snprintf(psi + at, sizeof(psi) - (size_t)at, "   Psi %d/%d", combat_player_psi(), combat_player_psi_max());
     int enabled[FIGHT_OPTION_COUNT];
     for (int i = 0; i < FIGHT_OPTION_COUNT; i++) enabled[i] = fight_option_enabled(i);
 
     switch (fight_view) {
         case FIGHT_VIEW_MENU:
-            fight_draw_menu(r, font, labels, enabled, FIGHT_OPTION_COUNT, fight_selected,
-                            moved    ? "Moved. Attack, or end your turn." :
-                            attacked ? "Attacked. Move, or end your turn." :
-                                       "Your turn: a move and an attack.");
+            snprintf(status, sizeof(status), "Your turn.   B wait%s", psi);
+            fight_draw_grid(r, font, labels, icons, enabled, FIGHT_OPTION_COUNT, FIGHT_COLUMNS, fight_selected, status);
+            break;
+        case FIGHT_VIEW_ACTION: {
+            const char* acts[ACTION_COUNT] = { "Attack", "Special", "Psionics" };
+            const Icon pics[ACTION_COUNT] = { icon_for_weapon(gear_weapon()), ICON_STAR, ICON_MAGIC };
+            int ok[ACTION_COUNT];
+            for (int i = 0; i < ACTION_COUNT; i++) ok[i] = action_enabled(i);
+            snprintf(status, sizeof(status), "%s   %s back%s", weapon_def(gear_weapon())->name, back_key(), psi);
+            fight_draw_grid(r, font, acts, pics, ok, ACTION_COUNT, ACTION_COUNT, fight_action, status);
+            break;
+        }
+        case FIGHT_VIEW_PSI: {
+            Ability known[ABILITY_COUNT];
+            int count = known_abilities(known);
+            static char names[ABILITY_COUNT][32];
+            const char* rows[ABILITY_COUNT];
+            Icon pics[ABILITY_COUNT];
+            int ok[ABILITY_COUNT];
+            for (int i = 0; i < count; i++) {
+                snprintf(names[i], sizeof(names[i]), "%s %d", ability_def(known[i])->name, ability_cost(known[i]));
+                rows[i] = names[i];
+                pics[i] = icon_for_ability(known[i]);
+                ok[i] = combat_can_cast(known[i]) == CAST_OK;
+            }
+            CastCheck check = combat_can_cast(ability);
+            snprintf(status, sizeof(status), "%s%s",
+                     check == CAST_OK ? ability_def(ability)->blurb : cast_refusal(check), psi);
+            fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_ability, status);
+            break;
+        }
+        case FIGHT_VIEW_SPECIAL: {
+            Technique known[TECH_COUNT];
+            int count = known_techniques(known);
+            static char names[TECH_COUNT][32];
+            const char* rows[TECH_COUNT];
+            Icon pics[TECH_COUNT];
+            int ok[TECH_COUNT];
+            for (int i = 0; i < count; i++) {
+                snprintf(names[i], sizeof(names[i]), "%s %d%s", technique_def(known[i])->name,
+                         technique_def(known[i])->cost, technique_synergy(known[i]) ? " *" : "");
+                rows[i] = names[i];
+                pics[i] = icon_for_technique(known[i]);
+                ok[i] = combat_can_use(known[i]) == TECH_OK;
+            }
+            TechCheck check = combat_can_use(tech);
+            const TechniqueDef* td = technique_def(tech);
+            char why[96];
+            if (check != TECH_OK) snprintf(why, sizeof(why), "%s", tech_refusal(check));
+            else if (technique_synergy(tech) && !td->needs_synergy) snprintf(why, sizeof(why), "* %s", td->with);
+            else snprintf(why, sizeof(why), "%s", td->blurb);
+            snprintf(status, sizeof(status), "%s%s", why, psi);
+            fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_tech, status);
+            break;
+        }
+        case FIGHT_VIEW_ITEMS: {
+            Food have[FOOD_COUNT];
+            int count = carried_food(have);
+            static char names[FOOD_COUNT][40];
+            const char* rows[FOOD_COUNT];
+            Icon pics[FOOD_COUNT];
+            int ok[FOOD_COUNT];
+            for (int i = 0; i < count; i++) {
+                snprintf(names[i], sizeof(names[i]), "%s x%d", food_def(have[i])->name, food_carried(have[i]));
+                rows[i] = names[i];
+                pics[i] = icon_for_food(have[i]);
+                ok[i] = combat_food_helps(have[i]);
+            }
+            char what[64] = "";
+            if (count > 0) food_effect_text(have[fight_food < count ? fight_food : 0], what, sizeof(what));
+            snprintf(status, sizeof(status), "%s   %s back   HP %d/%d%s", what, back_key(),
+                     combat_fighter(0)->health, combat_fighter(0)->health_max, psi);
+            fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_food < count ? fight_food : 0, status);
+            break;
+        }
+        case FIGHT_VIEW_TECH:
+            snprintf(status, sizeof(status), "%s: %s   %s use   %s back", technique_def(tech)->name,
+                     technique_def(tech)->aim == TECH_AIM_AROUND ? "everyone marked" : "pick a target",
+                     use_key(), back_key());
+            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
+            break;
+        case FIGHT_VIEW_CAST:
+            snprintf(status, sizeof(status), "%s: pick a target   %s cast   %s back",
+                     ability_def(ability)->name, use_key(), back_key());
+            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
             break;
         case FIGHT_VIEW_MOVE:
             snprintf(status, sizeof(status), "Where to?   %s go   %s back", use_key(), back_key());
-            fight_draw_menu(r, font, labels, enabled, 0, -1, status);
+            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
             break;
         case FIGHT_VIEW_ATTACK:
         {
@@ -1073,10 +1562,10 @@ static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
                              : (walk > 0 ? "Close in and strike" : "Pick a target");
             snprintf(status, sizeof(status), "%s   %s strike   %s back", what, use_key(), back_key());
         }
-            fight_draw_menu(r, font, labels, enabled, 0, -1, status);
+            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
             break;
         default:
-            fight_draw_menu(r, font, labels, enabled, 0, -1, combat_result() == COMBAT_ONGOING ? "" : "");
+            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, combat_result() == COMBAT_ONGOING ? "" : "");
             break;
     }
 }
@@ -1086,11 +1575,26 @@ static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
 static void draw_character(SDL_Renderer* r, TTF_Font* font) {
     static char lines[UI_LIST_MAX][80];
     const char* rows[UI_LIST_MAX];
+    Icon icons[UI_LIST_MAX] = { ICON_NONE };
     int n = 0;
+    icons[n] = ICON_STAR;
+    snprintf(lines[n++], 80, "Level %d    %d/%d skill levels to the next",
+             character_level(), character_level_progress(), SKILLS_PER_LEVEL);
+    icons[n] = ICON_HEART;
     snprintf(lines[n++], 80, "Health %d/%d    Psi %d    Fatigue %d",
              world.player.health, stat_health_max(), stat_psi_max(), stat_fatigue_max());
+    icons[n] = icon_for_weapon(gear_weapon());
     snprintf(lines[n++], 80, "%s, %s", weapon_def(gear_weapon())->name, armor_def(gear_armor())->name);
+    for (int s = 0; s < JEWEL_SLOTS; s++)
+        if (gear_jewel(s) != JEWEL_COUNT) {
+            char gifts[48];
+            gear_jewel_describe(gear_jewel(s), gifts, sizeof(gifts));
+            icons[n] = icon_for_jewel(gear_jewel(s));
+            snprintf(lines[n++], 80, "%s: %s", jewel_def(gear_jewel(s))->name, gifts);
+        }
     for (int g = 0; g < (int)GROUP_COUNT && n < UI_LIST_MAX; g++) {
+        static const Icon GROUP_ICONS[GROUP_COUNT] = { ICON_SWORDS, ICON_MAGIC, ICON_BOOT };
+        icons[n] = GROUP_ICONS[g];
         char row[80] = "";
         int len = snprintf(row, sizeof(row), "%-9s", skill_group_stat((SkillGroup)g));
         for (int s = 0; s < SKILL_COUNT; s++) {
@@ -1102,13 +1606,143 @@ static void draw_character(SDL_Renderer* r, TTF_Font* font) {
         snprintf(lines[n++], 80, "%s", row);
     }
     for (int i = 0; i < n; i++) rows[i] = lines[i];
-    draw_list_screen(r, font, world.player.name[0] ? world.player.name : "CHARACTER", rows, n, NULL, 0, -1,
+    draw_list_screen_icons(r, font, world.player.name[0] ? world.player.name : "CHARACTER", NULL, 0, rows, icons, n, -1,
                      "Skills grow with use, against things that can still hurt you.");
+}
+
+/* ---- the inventory: everything you own, from the pause menu ----
+
+   Weapons and armor to wield and wear, then whatever you are carrying that
+   is not for using (artifacts: worth something to someone). */
+
+enum { INV_WEAPON, INV_ARMOR, INV_JEWEL, INV_ARTIFACT };
+#define INVENTORY_ROWS (WEAPON_COUNT + ARMOR_COUNT + JEWEL_COUNT + 16)
+static char inventory_label[INVENTORY_ROWS][96];
+static int  inventory_kind[INVENTORY_ROWS];
+static int  inventory_item[INVENTORY_ROWS];
+static int  inventory_count = 0;
+static int  inventory_selected = 0;
+
+static void build_inventory(void) {
+    static const char* const SHAPES[] = { "jab", "sweep", "shot" };
+    inventory_count = 0;
+    for (int w = 0; w < WEAPON_COUNT; w++) {
+        if (w == WEAPON_CLAWS || !gear_owns_weapon((Weapon)w)) continue;
+        const WeaponDef* d = weapon_def((Weapon)w);
+        snprintf(inventory_label[inventory_count], 96, "%-16s %-6s %2d-%-2d  %s", d->name,
+                 SHAPES[d->shape], d->damage_min, d->damage_max, (int)gear_weapon() == w ? "wielded" : "");
+        inventory_kind[inventory_count] = INV_WEAPON;
+        inventory_item[inventory_count++] = w;
+    }
+    for (int a = 0; a < ARMOR_COUNT; a++) {
+        if (a != ARMOR_NONE && !gear_owns_armor((Armor)a)) continue;
+        const ArmorDef* d = armor_def((Armor)a);
+        if (a == ARMOR_NONE)
+            snprintf(inventory_label[inventory_count], 96, "%-16s %-6s         %s", d->name, "",
+                     (int)gear_armor() == a ? "worn" : "");
+        else
+            snprintf(inventory_label[inventory_count], 96, "%-16s %-6s  +%d    %s", d->name,
+                     d->heavy ? "heavy" : "light", d->protection, (int)gear_armor() == a ? "worn" : "");
+        inventory_kind[inventory_count] = INV_ARMOR;
+        inventory_item[inventory_count++] = a;
+    }
+    for (int j = 0; j < JEWEL_COUNT; j++) {
+        if (!gear_owns_jewel((Jewel)j)) continue;
+        char gifts[64];
+        gear_jewel_describe((Jewel)j, gifts, sizeof(gifts));
+        snprintf(inventory_label[inventory_count], 96, "%-18s %-22s %s", jewel_def((Jewel)j)->name, gifts,
+                 gear_wearing_jewel((Jewel)j) ? "worn" : "");
+        inventory_kind[inventory_count] = INV_JEWEL;
+        inventory_item[inventory_count++] = j;
+    }
+    // Carried, not for using: the artifacts that are not gear of some kind.
+    int carried[16];
+    int n = artifact_carried(carried, 16);
+    for (int i = 0; i < n && inventory_count < INVENTORY_ROWS; i++) {
+        if (artifact_is_gear(carried[i])) continue;
+        const ArtifactDef* d = artifact_def(carried[i]);
+        snprintf(inventory_label[inventory_count], 96, "%-24s %s", d->name, artifact_kind_name(d->kind));
+        inventory_kind[inventory_count] = INV_ARTIFACT;
+        inventory_item[inventory_count++] = carried[i];
+    }
+    if (inventory_selected >= inventory_count) inventory_selected = inventory_count - 1;
+    if (inventory_selected < 0) inventory_selected = 0;
+}
+
+static void open_inventory(void) {
+    screen = SCREEN_INVENTORY;
+    inventory_selected = 0;
+    build_inventory();
+}
+
+static void update_inventory(const InputState* input) {
+    if (inventory_count <= 0) return;
+    if (input->menu_up)   inventory_selected = (inventory_selected - 1 + inventory_count) % inventory_count;
+    if (input->menu_down) inventory_selected = (inventory_selected + 1) % inventory_count;
+    if (!input->menu_confirm) return;
+
+    int item = inventory_item[inventory_selected];
+    switch (inventory_kind[inventory_selected]) {
+        case INV_WEAPON: gear_equip_weapon((Weapon)item); break;
+        case INV_ARMOR:  gear_equip_armor((Armor)item);   break;
+        case INV_JEWEL: {
+            Jewel off = gear_toggle_jewel((Jewel)item);
+            if (off != JEWEL_COUNT) show_notice("Took off the %s to make room.", jewel_def(off)->name);
+            break;
+        }
+        default: return;   // artifacts are carried, not used
+    }
+    build_inventory();
+    save_write();
+}
+
+static void draw_inventory(SDL_Renderer* r, TTF_Font* font) {
+    const char* rows[INVENTORY_ROWS];
+    Icon icons[INVENTORY_ROWS];
+    for (int i = 0; i < inventory_count; i++) {
+        rows[i] = inventory_label[i];
+        int item = inventory_item[i];
+        switch (inventory_kind[i]) {
+            case INV_WEAPON: icons[i] = icon_for_weapon(item);   break;
+            case INV_ARMOR:  icons[i] = icon_for_armor(item);    break;
+            case INV_JEWEL:  icons[i] = icon_for_jewel(item);    break;
+            default:         icons[i] = icon_for_artifact(item); break;
+        }
+    }
+    // Underneath: what the highlighted piece is, or what to do with the list.
+    char footer[160];
+    if (inventory_count > 0 && inventory_kind[inventory_selected] == INV_ARTIFACT) {
+        const ArtifactDef* d = artifact_def(inventory_item[inventory_selected]);
+        snprintf(footer, sizeof(footer), "Worth about %d cr. \"%s\"", d->value, d->about);
+    } else {
+        snprintf(footer, sizeof(footer), "Pick something to wield or wear it. Two pieces of jewelry at once.   %s back",
+                 back_key());
+    }
+    char intro[160];
+    int len = snprintf(intro, sizeof(intro), "Wielding %s, wearing %s", weapon_def(gear_weapon())->name,
+                       gear_armor() == ARMOR_NONE ? "no armor" : armor_def(gear_armor())->name);
+    for (int s = 0; s < JEWEL_SLOTS; s++)
+        if (gear_jewel(s) != JEWEL_COUNT)
+            len += snprintf(intro + len, sizeof(intro) - (size_t)len, ", %s", jewel_def(gear_jewel(s))->name);
+    snprintf(intro + len, sizeof(intro) - (size_t)len, ".");
+    // What's in your pockets to eat and drink, for a fight.
+    char pockets[200];
+    int at = snprintf(pockets, sizeof(pockets), "Food and drink:");
+    if (food_carried_total() == 0) snprintf(pockets + at, sizeof(pockets) - (size_t)at, " none.");
+    for (int f = 0, first = 1; f < FOOD_COUNT && at < (int)sizeof(pockets); f++) {
+        if (!food_carried((Food)f)) continue;
+        at += snprintf(pockets + at, sizeof(pockets) - (size_t)at, "%s %d %s", first ? "" : ",",
+                       food_carried((Food)f), food_def((Food)f)->name);
+        first = 0;
+    }
+    const char* intro_lines[2] = { intro, pockets };
+    draw_list_screen_icons(r, font, "INVENTORY", intro_lines, 2, rows, icons, inventory_count,
+                           inventory_selected, footer);
 }
 
 /* ---- the armory: weapons and armor for on foot ---- */
 
-#define ARMORY_ROWS (WEAPON_COUNT + ARMOR_COUNT)
+#define ARMORY_ROWS (WEAPON_COUNT + ARMOR_COUNT + JEWEL_COUNT)
 static char armory_label[ARMORY_ROWS][96];
 static int  armory_kind[ARMORY_ROWS];    // 0 weapon, 1 armor
 static int  armory_item[ARMORY_ROWS];
@@ -1121,23 +1755,37 @@ static void build_armory(void) {
         const WeaponDef* d = weapon_def((Weapon)w);
         if (d->price <= 0 && !gear_owns_weapon((Weapon)w)) continue;
         if (w == WEAPON_FISTS || w == WEAPON_CLAWS) continue;
+        // What this armory carries, and anything of yours, to take up again.
+        if (!stock_gear(stock_district(), d->name) && !gear_owns_weapon((Weapon)w)) continue;
         const char* state = (int)gear_weapon() == w ? "equipped" : gear_owns_weapon((Weapon)w) ? "owned" : "";
         char price[16];
         snprintf(price, sizeof(price), "%d cr", d->price);
-        snprintf(armory_label[armory_count], 96, "%-14s %-6s %2d-%-2d  %8s", d->name, SHAPES[d->shape],
+        snprintf(armory_label[armory_count], 96, "%-16s %-6s %2d-%-2d  %8s", d->name, SHAPES[d->shape],
                  d->damage_min, d->damage_max, state[0] ? state : price);
         armory_kind[armory_count] = 0;
         armory_item[armory_count++] = w;
     }
     for (int a = 1; a < ARMOR_COUNT; a++) {
         const ArmorDef* d = armor_def((Armor)a);
+        if (!stock_gear(stock_district(), d->name) && !gear_owns_armor((Armor)a)) continue;
         const char* state = (int)gear_armor() == a ? "worn" : gear_owns_armor((Armor)a) ? "owned" : "";
         char price[16];
         snprintf(price, sizeof(price), "%d cr", d->price);
-        snprintf(armory_label[armory_count], 96, "%-14s %-6s  +%d    %8s", d->name, d->heavy ? "heavy" : "light",
+        snprintf(armory_label[armory_count], 96, "%-16s %-6s  +%d    %8s", d->name, d->heavy ? "heavy" : "light",
                  d->protection, state[0] ? state : price);
         armory_kind[armory_count] = 1;
         armory_item[armory_count++] = a;
+    }
+    for (int j = 0; j < JEWEL_COUNT; j++) {
+        const JewelDef* d = jewel_def((Jewel)j);
+        if (!stock_gear(stock_district(), d->name) && !gear_owns_jewel((Jewel)j)) continue;
+        const char* state = gear_wearing_jewel((Jewel)j) ? "worn" : gear_owns_jewel((Jewel)j) ? "owned" : "";
+        char price[16], gifts[48];
+        snprintf(price, sizeof(price), "%d cr", d->price);
+        gear_jewel_describe((Jewel)j, gifts, sizeof(gifts));
+        snprintf(armory_label[armory_count], 96, "%-18s %-16s %8s", d->name, gifts, state[0] ? state : price);
+        armory_kind[armory_count] = 2;
+        armory_item[armory_count++] = j;
     }
     if (armory_selected >= armory_count) armory_selected = armory_count - 1;
 }
@@ -1153,11 +1801,21 @@ static void update_armory(const InputState* input) {
         if (gear_owns_weapon(w))       gear_equip_weapon(w);
         else if (gear_buy_weapon(w))   show_notice("Bought a %s.", weapon_def(w)->name);
         else                           show_notice("Not enough credits.");
-    } else {
+    } else if (armory_kind[armory_selected] == 1) {
         Armor a = (Armor)item;
         if (gear_owns_armor(a))        gear_equip_armor(gear_armor() == a ? ARMOR_NONE : a);
         else if (gear_buy_armor(a))    show_notice("Bought %s.", armor_def(a)->name);
         else                           show_notice("Not enough credits.");
+    } else {
+        Jewel j = (Jewel)item;
+        if (gear_owns_jewel(j)) {
+            Jewel off = gear_toggle_jewel(j);
+            if (off != JEWEL_COUNT) show_notice("Took off the %s to make room.", jewel_def(off)->name);
+        } else if (gear_buy_jewel(j)) {
+            show_notice(gear_wearing_jewel(j) ? "Bought the %s, and put it on." : "Bought the %s.", jewel_def(j)->name);
+        } else {
+            show_notice("Not enough credits.");
+        }
     }
     build_armory();
     save_write();
@@ -1165,12 +1823,201 @@ static void update_armory(const InputState* input) {
 
 static void draw_armory(SDL_Renderer* r, TTF_Font* font) {
     const char* rows[ARMORY_ROWS];
-    for (int i = 0; i < armory_count; i++) rows[i] = armory_label[i];
+    Icon icons[ARMORY_ROWS];
+    for (int i = 0; i < armory_count; i++) {
+        rows[i] = armory_label[i];
+        int item = armory_item[i];
+        icons[i] = armory_kind[i] == 0 ? icon_for_weapon(item)
+                 : armory_kind[i] == 1 ? icon_for_armor(item) : icon_for_jewel(item);
+    }
     char title[96], footer[64];
     snprintf(title, sizeof(title), "Armory - %s", station_map_area_name(player.x, player.y));
     snprintf(footer, sizeof(footer), "You have %d cr. Pick an owned piece to wear it.", credits_get());
     const char* intro[1] = { "\"Nothing here is legal past the passages. Everything here is needed there.\"" };
-    draw_list_screen(r, font, title, intro, 1, rows, armory_count, armory_selected, footer);
+    draw_list_screen_icons(r, font, title, intro, 1, rows, icons, armory_count, armory_selected, footer);
+}
+
+/* ---- an Order hall: its teachers sell what they know ---- */
+
+static void update_order(const InputState* input) {
+    if (input->menu_up)   order_selected = (order_selected - 1 + ABILITY_COUNT) % ABILITY_COUNT;
+    if (input->menu_down) order_selected = (order_selected + 1) % ABILITY_COUNT;
+    if (!input->menu_confirm) return;
+    Ability a = (Ability)order_selected;
+    if (ability_known(a))     show_notice("You already know %s.", ability_def(a)->name);
+    else if (ability_buy(a))  show_notice("You learned %s. It costs psi to use in a fight.", ability_def(a)->name);
+    else                      show_notice("Not enough credits.");
+}
+
+static void draw_order(SDL_Renderer* r, TTF_Font* font) {
+    static const char* const SKILL_SHORT[] = { "elemental", "healing", "illusion", "kinesis" };
+    static char labels[ABILITY_COUNT][112];
+    const char* rows[ABILITY_COUNT];
+    Icon icons[ABILITY_COUNT];
+    for (int a = 0; a < ABILITY_COUNT; a++) {
+        const AbilityDef* d = ability_def((Ability)a);
+        char price[16];
+        snprintf(price, sizeof(price), "%d cr", d->price);
+        snprintf(labels[a], sizeof(labels[a]), "%-9s %-9s %2d psi  %-40s %7s", d->name,
+                 SKILL_SHORT[d->skill - SKILL_ELEMENTAL], ability_cost((Ability)a), d->blurb,
+                 ability_known((Ability)a) ? "known" : price);
+        rows[a] = labels[a];
+        icons[a] = icon_for_ability(a);
+    }
+    char title[96], footer[96];
+    snprintf(title, sizeof(title), "Order Hall - %s", station_map_area_name(player.x, player.y));
+    snprintf(footer, sizeof(footer), "You have %d cr. Psi refills after every fight; yours is %d.",
+             credits_get(), stat_psi_max());
+    const char* intro[1] = { "\"Anyone can learn. Few practise. Practice is what makes it cheap.\"" };
+    draw_list_screen_icons(r, font, title, intro, 1, rows, icons, ABILITY_COUNT, order_selected, footer);
+}
+
+/* ---- a mercenary's training: special attacks ---- */
+
+static void update_training(const InputState* input) {
+    if (input->menu_up)   training_selected = (training_selected - 1 + TECH_COUNT) % TECH_COUNT;
+    if (input->menu_down) training_selected = (training_selected + 1) % TECH_COUNT;
+    if (!input->menu_confirm) return;
+    Technique t = (Technique)training_selected;
+    if (technique_known(t))     show_notice("You already know %s.", technique_def(t)->name);
+    else if (technique_buy(t)) { show_notice("You learned %s. It costs fatigue in a fight.", technique_def(t)->name); save_write(); }
+    else                        show_notice("Not enough credits.");
+}
+
+static void draw_training(SDL_Renderer* r, TTF_Font* font) {
+    static char labels[TECH_COUNT][128];
+    const char* rows[TECH_COUNT];
+    Icon icons[TECH_COUNT];
+    for (int t = 0; t < TECH_COUNT; t++) {
+        const TechniqueDef* d = technique_def((Technique)t);
+        char price[16];
+        snprintf(price, sizeof(price), "%d cr", d->price);
+        snprintf(labels[t], sizeof(labels[t]), "%-14s %2d fatigue  %-40s %7s", d->name, d->cost, d->blurb,
+                 technique_known((Technique)t) ? "known" : price);
+        rows[t] = labels[t];
+        icons[t] = icon_for_technique(t);
+    }
+    const TechniqueDef* d = technique_def((Technique)training_selected);
+    const Person* p = people_get(talk_person());
+    char title[96], with[96], footer[128];
+    snprintf(title, sizeof(title), "Training - %s", p ? p->name : "a mercenary");
+    snprintf(with, sizeof(with), "%s: %s", d->name, d->with);
+    snprintf(footer, sizeof(footer), "You have %d cr. Fatigue refills after every fight; yours is %d.",
+             credits_get(), stat_fatigue_max());
+    const char* intro[2] = { "\"The right weapon does half the work. Learn which.\"", with };
+    draw_list_screen_icons(r, font, title, intro, 2, rows, icons, TECH_COUNT, training_selected, footer);
+}
+
+/* ---- DEBUG: F4 hands you anything, for trying it out ----
+
+   Every ability, every piece of gear the shops could sell, and every
+   artifact (artifact weapons, armor and jewels are only those). Free, and
+   artifacts are taken from whoever had them. */
+
+enum { GIVE_ALL, GIVE_ABILITY, GIVE_WEAPON, GIVE_ARMOR, GIVE_JEWEL, GIVE_ARTIFACT, GIVE_TECHNIQUE, GIVE_FOOD };
+#define GIVE_ROWS (1 + ABILITY_COUNT + TECH_COUNT + FOOD_COUNT + WEAPON_COUNT + ARMOR_COUNT + JEWEL_COUNT + ARTIFACT_COUNT)
+static int give_kind[GIVE_ROWS], give_item[GIVE_ROWS];
+static int give_count = 0, give_selected = 0;
+
+static void build_give(void) {
+    give_count = 0;
+    #define ROW(k, i) do { give_kind[give_count] = (k); give_item[give_count++] = (i); } while (0)
+    ROW(GIVE_ALL, 0);
+    for (int a = 0; a < ABILITY_COUNT; a++) ROW(GIVE_ABILITY, a);
+    for (int t = 0; t < TECH_COUNT; t++) ROW(GIVE_TECHNIQUE, t);
+    for (int f = 0; f < FOOD_COUNT; f++) ROW(GIVE_FOOD, f);
+    for (int w = 0; w < WEAPON_COUNT; w++) {
+        const WeaponDef* d = weapon_def((Weapon)w);
+        if (!d->artifact && d->price > 0) ROW(GIVE_WEAPON, w);   // not fists, claws, robot parts
+    }
+    for (int a = 1; a < ARMOR_COUNT; a++)
+        if (!armor_def((Armor)a)->artifact) ROW(GIVE_ARMOR, a);
+    for (int j = 0; j < JEWEL_COUNT; j++)
+        if (!jewel_def((Jewel)j)->artifact) ROW(GIVE_JEWEL, j);
+    for (int a = 0; a < ARTIFACT_COUNT; a++) ROW(GIVE_ARTIFACT, a);
+    #undef ROW
+    if (give_selected >= give_count) give_selected = 0;
+}
+
+static int give_have(int kind, int item) {
+    switch (kind) {
+        case GIVE_ABILITY:  return ability_known((Ability)item);
+        case GIVE_TECHNIQUE: return technique_known((Technique)item);
+        case GIVE_FOOD:     return food_carried((Food)item) >= FOOD_CARRY_MAX;
+        case GIVE_WEAPON:   return gear_owns_weapon((Weapon)item);
+        case GIVE_ARMOR:    return gear_owns_armor((Armor)item);
+        case GIVE_JEWEL:    return gear_owns_jewel((Jewel)item);
+        case GIVE_ARTIFACT: return artifact_state(item)->holder.kind == HOLD_PLAYER;
+        default:            return 0;
+    }
+}
+
+static void give_one(int kind, int item) {
+    switch (kind) {
+        case GIVE_ABILITY:  ability_learn((Ability)item); break;
+        case GIVE_TECHNIQUE: technique_learn((Technique)item); break;
+        case GIVE_FOOD:     food_give((Food)item); break;
+        case GIVE_WEAPON:   world.player.weapons_owned |= 1u << item; break;
+        case GIVE_ARMOR:    world.player.armors_owned  |= 1u << item; break;
+        case GIVE_JEWEL:    world.player.jewels_owned  |= 1u << item; break;
+        case GIVE_ARTIFACT: artifact_dev_give(item); break;
+        default: break;
+    }
+}
+
+static const char* give_name(int kind, int item) {
+    switch (kind) {
+        case GIVE_ALL:      return "Everything below";
+        case GIVE_ABILITY:  return ability_def((Ability)item)->name;
+        case GIVE_TECHNIQUE: return technique_def((Technique)item)->name;
+        case GIVE_FOOD:     return food_def((Food)item)->name;
+        case GIVE_WEAPON:   return weapon_def((Weapon)item)->name;
+        case GIVE_ARMOR:    return armor_def((Armor)item)->name;
+        case GIVE_JEWEL:    return jewel_def((Jewel)item)->name;
+        default:            return artifact_def(item)->name;
+    }
+}
+
+static void update_give(const InputState* input) {
+    if (input->menu_up)    give_selected = (give_selected - 1 + give_count) % give_count;
+    if (input->menu_down)  give_selected = (give_selected + 1) % give_count;
+    // Left and right page through the long list.
+    if (input->menu_left)  give_selected = give_selected >= 10 ? give_selected - 10 : 0;
+    if (input->menu_right) give_selected = give_selected + 10 < give_count ? give_selected + 10 : give_count - 1;
+    if (!input->menu_confirm) return;
+
+    int kind = give_kind[give_selected], item = give_item[give_selected];
+    if (kind == GIVE_ALL) {
+        for (int i = 1; i < give_count; i++) give_one(give_kind[i], give_item[i]);
+        show_notice("DEV: you have everything.");
+    } else if (give_have(kind, item)) {
+        show_notice("DEV: you already have %s.", give_name(kind, item));
+    } else {
+        give_one(kind, item);
+        show_notice("DEV: gave you %s.", give_name(kind, item));
+    }
+    save_write();
+}
+
+static void draw_give(SDL_Renderer* r, TTF_Font* font) {
+    static const char* const KINDS[] = { "", "psionic", "weapon", "armor", "jewel", "artifact", "special", "food" };
+    static char labels[GIVE_ROWS][80];
+    static const char* rows[GIVE_ROWS];
+    static Icon icons[GIVE_ROWS];
+    for (int i = 0; i < give_count; i++) {
+        int kind = give_kind[i], item = give_item[i];
+        snprintf(labels[i], sizeof(labels[i]), "%-9s %-28s %s", KINDS[kind], give_name(kind, item),
+                 give_have(kind, item) ? "have" : "");
+        rows[i] = labels[i];
+        icons[i] = kind == GIVE_ABILITY ? icon_for_ability(item)
+                 : kind == GIVE_WEAPON  ? icon_for_weapon(item)
+                 : kind == GIVE_ARMOR   ? icon_for_armor(item)
+                 : kind == GIVE_JEWEL   ? icon_for_jewel(item)
+                 : kind == GIVE_ARTIFACT ? icon_for_artifact(item)
+                 : kind == GIVE_FOOD     ? icon_for_food((Food)item) : icon_for_technique(item);
+    }
+    draw_list_screen_icons(r, font, "DEV: GIVE", NULL, 0, rows, icons, give_count, give_selected,
+                           "Free. Left/right pages. F4 or ESC closes.");
 }
 
 void update_station_mode(const InputState* input) {
@@ -1178,17 +2025,24 @@ void update_station_mode(const InputState* input) {
     float dt = (now - last_tick) / 1000.0f;
     if (dt > 0.05f) dt = 0.05f;   // a long stall should not teleport anyone
     last_tick = now;
+    gear_check();   // anything worn that was sold or lost is put down
 
     if (update_fade()) return;
 
     // F2: decorate mode, which stops everything and takes the mouse.
     if (decorate_mode_take_toggle()) {
-        if (decorate_mode_is_open()) decorate_mode_close();
-        else if (screen == SCREEN_NONE && !station_map_is_cave()) decorate_mode_open();
+        if (decorate_mode_is_open()) { decorate_mode_close(); people_set_editing(0); }
+        else if (screen == SCREEN_NONE && !station_map_is_cave()) { people_set_editing(1); decorate_mode_open(); }
     }
     if (decorate_mode_is_open()) {
         decorate_mode_update();
         return;
+    }
+
+    // DEBUG: F4 hands you anything: gear, artifacts, abilities.
+    if (input->debug_give) {
+        if (screen == SCREEN_DEV_GIVE) close_screens();
+        else if (screen == SCREEN_NONE) { build_give(); screen = SCREEN_DEV_GIVE; }
     }
 
     // DEBUG: F3 opens the world view over everything; it takes the input.
@@ -1197,6 +2051,10 @@ void update_station_mode(const InputState* input) {
         debug_view_update(input);
         return;
     }
+
+    // People about their day; still while the game waits on you, and in a fight.
+    if (screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_cave())
+        people_motion_update(dt, player.x, player.y, talk_person());
 
     // Time heals, outside a fight.
     if (screen != SCREEN_FIGHT) {
@@ -1230,9 +2088,29 @@ void update_station_mode(const InputState* input) {
             if (input->menu_cancel || input->menu_confirm) screen = SCREEN_PAUSE;
             return;
 
+        case SCREEN_INVENTORY:
+            if (input->menu_cancel) { screen = SCREEN_PAUSE; return; }
+            update_inventory(input);
+            return;
+
         case SCREEN_ARMORY:
             if (input->menu_cancel) { close_screens(); return; }
             update_armory(input);
+            return;
+
+        case SCREEN_ORDER:
+            if (input->menu_cancel) { close_screens(); return; }
+            update_order(input);
+            return;
+
+        case SCREEN_TRAINING:
+            if (input->menu_cancel) { screen = SCREEN_TALK; return; }   // back to talking
+            update_training(input);
+            return;
+
+        case SCREEN_DEV_GIVE:
+            if (input->menu_cancel) { close_screens(); return; }
+            update_give(input);
             return;
 
         case SCREEN_BOARD:
@@ -1246,6 +2124,11 @@ void update_station_mode(const InputState* input) {
 
         case SCREEN_JOBS:
             if (input->menu_cancel || input->menu_confirm) screen = SCREEN_PAUSE;
+            return;
+
+        case SCREEN_WAIT:
+            if (input->menu_cancel) { screen = SCREEN_PAUSE; return; }
+            update_wait(input);
             return;
 
         case SCREEN_PAUSE:
@@ -1333,6 +2216,10 @@ static int describe_ahead(char* out, size_t size) {
         snprintf(out, size, "%s  %s / talk to %s", use_key(), station_dest_name(dest), people_get(across)->name);
         return 1;
     }
+    if (dest != DEST_NONE && counter_closed(fx, fy, across)) {
+        snprintf(out, size, "%s (closed)", station_dest_name(dest));
+        return 1;
+    }
     if (dest != DEST_NONE) {
         snprintf(out, size, "%s  %s", use_key(), station_dest_name(dest));
         return 1;
@@ -1406,6 +2293,7 @@ static void draw_talk(SDL_Renderer* r, TTF_Font* font) {
 
     const char* options[TALK_MAX_OPTIONS];
     int count = talk_option_count();
+    if (count > TALK_MAX_OPTIONS) count = TALK_MAX_OPTIONS;
     for (int i = 0; i < count; i++) options[i] = talk_option(i);
 
     draw_list_screen(r, font, title, intro, lines, options, count, talk_selected, NULL);
@@ -1428,7 +2316,7 @@ static void draw_travel(SDL_Renderer* r, TTF_Font* font) {
 }
 
 static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
-    SDL_Color accent = { 150, 255, 150, 255 };
+    SDL_Color accent = SKIN_ACCENT;
     draw_text(r, font, station_dest_name(open_dest), STATION_COLUMN_X, STATION_PANEL_Y, accent, 0);
 
     // Standing reference down the left: what you owe and what you carry.
@@ -1450,7 +2338,7 @@ static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
             draw_fleet_screen(r, font, hangar_selected);
             break;
         case DEST_LOUNGE:
-            draw_lounge_screen(r, font, lounge_selected);
+            draw_bar(r, font);
             break;
         default:
             if (office_faction(open_dest) >= 0) {
@@ -1489,14 +2377,16 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         char flight[40], camera[40];
         snprintf(flight, sizeof(flight), "Controls: %s", flight_model_name());
         snprintf(camera, sizeof(camera), "Camera: %s", camera_is_pinned() ? "Pinned" : "Fixed");
-        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Jobs", "Character", flight, camera, "Exit Game" };
-        draw_pause_menu(renderer, font, options, PAUSE_OPTION_COUNT, pause_selected);
+        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Wait", "Inventory", "Jobs", "Character", flight, camera,
+                                                    "Exit Game" };
+        static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_RELOAD, ICON_BAG, ICON_NOTEPAD, ICON_HELMET,
+                                                        ICON_ROCKET, ICON_SETTINGS, ICON_EXIT };
+        draw_pause_menu(renderer, font, options, icons, PAUSE_OPTION_COUNT, pause_selected);
     } else if (screen == SCREEN_NONE) {
         station_draw_top_bar(renderer, font, location);
         char prompt[96];
         if (describe_ahead(prompt, sizeof(prompt)))
             station_draw_prompt(renderer, font, prompt, VIEW_HEIGHT - 140);
-        station_draw_hint(renderer, font, walk_hint());
     } else {
         station_draw_dim(renderer);
         station_draw_top_bar(renderer, font, location);
@@ -1506,10 +2396,15 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_TRAVEL: draw_travel(renderer, font); break;
             case SCREEN_COUNTER: draw_counter(renderer, font); break;
             case SCREEN_CHARACTER: draw_character(renderer, font); break;
+            case SCREEN_INVENTORY: draw_inventory(renderer, font); break;
             case SCREEN_ARMORY: draw_armory(renderer, font); break;
+            case SCREEN_ORDER:  draw_order(renderer, font); break;
+            case SCREEN_TRAINING: draw_training(renderer, font); break;
+            case SCREEN_DEV_GIVE: draw_give(renderer, font); break;
             case SCREEN_BOARD:  draw_board(renderer, font);  break;
             case SCREEN_ACROSS: draw_across(renderer, font); break;
             case SCREEN_JOBS:   draw_jobs(renderer, font);   break;
+            case SCREEN_WAIT:   draw_wait(renderer, font);   break;
             default: break;
         }
         char back[24];

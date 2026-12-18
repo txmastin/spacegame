@@ -24,7 +24,7 @@
 #include "foe.h"
 #include "job.h"
 
-#define WORLD_VERSION 17
+#define WORLD_VERSION 22
 
 typedef struct {
     char name[24];           // the character's, chosen at the start
@@ -50,6 +50,10 @@ typedef struct {
     int            weapon;
     unsigned       armors_owned;              // bit per Armor
     int            armor;
+    unsigned       jewels_owned;              // bit per Jewel (bought ones; artifacts go by holder)
+    signed char    jewel[JEWEL_SLOTS];        // worn, JEWEL_COUNT for an empty slot
+    unsigned       abilities_known;           // bit per Ability (psionics.h), techniques from bit 24 (technique.h)
+    unsigned char  food[16];                  // how many of each Food you carry (food.h)
 } PlayerRecord;
 
 typedef struct {
@@ -60,7 +64,7 @@ typedef struct {
 } FleetRecord;
 
 typedef struct {
-    Mission board[MFACTION_COUNT][MISSION_BOARD_SIZE];
+    Mission board[GEO_DISTRICT_COUNT][MFACTION_COUNT][MISSION_BOARD_SIZE];   // each office its own
     Mission active[MAX_ACTIVE_MISSIONS];
     int     active_count;
 } MissionRecord;

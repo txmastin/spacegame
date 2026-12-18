@@ -1,8 +1,8 @@
 #ifndef CLOCK_H
 #define CLOCK_H
 
-/* The one clock, shared by every station and by space. A day lasts about 30
-   real minutes: 20 with the lights up (06:00-22:00) and 10 dimmed. Travel and
+/* The one clock, shared by every station and by space. A day lasts 15 real
+   minutes: 10 with the lights up (06:00-22:00) and 5 dimmed. Travel and
    rest move it forward in jumps. No graphics here. */
 
 #define MINUTES_PER_DAY   1440

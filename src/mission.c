@@ -1,3 +1,5 @@
+#include "geo.h"
+#include "stock.h"
 #include "mission.h"
 #include "world.h"
 #include "credits.h"
@@ -59,11 +61,10 @@ static void pirate_name(char* out, size_t size) {
 /* Somewhere inside the threat band the bounty is worth: out from one of the
    ports, checked against whichever port is nearest the spot, since that is
    what sets the threat there. */
-static void bounty_lair(Mission* m) {
+static void bounty_lair(Mission* m, int port) {
     float best_x = 0.0f, best_y = 0.0f;
     int best_miss = 1 << 30;
     for (int tries = 0; tries < 40; tries++) {
-        int port = rand() % station_count();
         float into_band = 0.15f + (rand() % 71) / 100.0f;   // clear of either edge
         float reach = THREAT_SAFE_RADIUS + (m->threat + into_band) * THREAT_DISTANCE_PER_LEVEL;
         float angle = (rand() % 6283) / 1000.0f;
@@ -77,7 +78,7 @@ static void bounty_lair(Mission* m) {
     m->y = best_y;
 }
 
-static void generate_mission(Mission* m, MissionFaction faction) {
+static void generate_mission(Mission* m, MissionFaction faction, int port) {
     memset(m, 0, sizeof(*m));
     m->faction    = faction;
     m->type       = (faction == MFACTION_PORT_AUTHORITY) ? MISSION_KILL : MISSION_MINE;
@@ -103,7 +104,7 @@ static void generate_mission(Mission* m, MissionFaction faction) {
             m->target = 1;
             m->reward = 300 + m->threat * 220;
             pirate_name(m->name, sizeof(m->name));
-            bounty_lair(m);
+            bounty_lair(m, port);   // out from the port that posted it
             m->id = (++next_id) ^ ((unsigned)rand() << 8);
             if (m->id == 0) m->id = 1;
             // Some have gone to ground, and have to be dug out on foot.
@@ -140,27 +141,41 @@ void missions_init(void) {
     mission_board_generate();
 }
 
-void mission_board_generate(void) {
-    for (int f = 0; f < MFACTION_COUNT; f++) {
-        if (!mission_faction_is_open((MissionFaction)f)) continue;
-        for (int i = 0; i < MISSION_BOARD_SIZE; i++)
-            generate_mission(&world.missions.board[f][i], (MissionFaction)f);
+// The counter where a faction posts its work.
+static StationDest office_of(MissionFaction faction) {
+    switch (faction) {
+        case MFACTION_DEVELOPMENT:    return DEST_TRADER;
+        case MFACTION_PORT_AUTHORITY: return DEST_AUTHORITY;
+        case MFACTION_HIGH_TECH:      return DEST_HELION;
+        case MFACTION_BLACKMARKET:    return DEST_BACKROOM;
+        default:                      return DEST_NONE;
     }
 }
 
-Mission* mission_board_get(MissionFaction faction, int index) {
-    if (faction < 0 || faction >= MFACTION_COUNT) return NULL;
-    if (index < 0 || index >= mission_board_count(faction)) return NULL;
-    return &world.missions.board[faction][index];
+void mission_board_generate(void) {
+    memset(world.missions.board, 0, sizeof(world.missions.board));
+    for (int d = 0; d < GEO_DISTRICT_COUNT; d++)
+        for (int f = 0; f < MFACTION_COUNT; f++) {
+            if (mission_board_count(d, (MissionFaction)f) == 0) continue;
+            for (int i = 0; i < mission_board_count(d, (MissionFaction)f); i++)
+                generate_mission(&world.missions.board[d][f][i], (MissionFaction)f, geo_district(d)->station);
+        }
 }
 
-int mission_board_count(MissionFaction faction) {
-    if (faction < 0 || faction >= MFACTION_COUNT) return 0;
-    return mission_faction_is_open(faction) ? MISSION_BOARD_SIZE : 0;
+Mission* mission_board_get(int district, MissionFaction faction, int index) {
+    if (index < 0 || index >= mission_board_count(district, faction)) return NULL;
+    return &world.missions.board[district][faction][index];
 }
 
-int mission_accept(MissionFaction faction, int index) {
-    Mission* m = mission_board_get(faction, index);
+int mission_board_count(int district, MissionFaction faction) {
+    if (district < 0 || district >= GEO_DISTRICT_COUNT) return 0;
+    if (faction < 0 || faction >= MFACTION_COUNT || !mission_faction_is_open(faction)) return 0;
+    if (!geo_district_has(district, office_of(faction))) return 0;
+    return stock_board_size(district);
+}
+
+int mission_accept(int district, MissionFaction faction, int index) {
+    Mission* m = mission_board_get(district, faction, index);
     if (!m || m->taken) return 0;
     if (world.missions.active_count >= MAX_ACTIVE_MISSIONS) return 0;
 

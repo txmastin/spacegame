@@ -5,6 +5,7 @@
 #include <SDL_ttf.h>
 #include "entity.h"
 #include "mission.h"
+#include "icons.h"
 
 // Draws one line of text at (x, y). If strike is non-zero a line is drawn
 // through it. Returns the height of the rendered line.
@@ -65,9 +66,6 @@ int draw_station_hold(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int 
 void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
                         const char* title, const char* blurb, int selected);
 
-// Draws the lounge roster with `selected` highlighted.
-void draw_lounge_screen(SDL_Renderer* renderer, TTF_Font* font, int selected);
-
 // A plain titled list in the station panel style, for the smaller screens
 // (travel, conversation). `intro` lines are plain text above the choices.
 // `selected` -1 shows no cursor; `footer` may be NULL.
@@ -77,8 +75,14 @@ void draw_list_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
                       const char* const lines[], int count, int selected,
                       const char* footer);
 
-// Draws a centred pause menu over the frozen scene.
+// The same with an icon beside each choice; `icons` runs parallel to `lines`.
+void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                            const char* const intro[], int intro_count,
+                            const char* const lines[], const Icon icons[], int count,
+                            int selected, const char* footer);
+
+// Draws a centred pause menu over the frozen scene. `icons` may be NULL.
 void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
-                     const char* const options[], int count, int selected);
+                     const char* const options[], const Icon icons[], int count, int selected);
 
 #endif // UI_H

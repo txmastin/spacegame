@@ -25,7 +25,7 @@ typedef struct {
 } PropDef;
 
 #define PROP_NONE     0
-#define PROP_COVERED  255    // part of a wider prop whose anchor is to the left
+#define PROP_COVERED  0xFFFF // part of a wider prop whose anchor is to the left
 
 int            decor_count(void);          // ids run 1 .. decor_count()
 const PropDef* decor_prop(int id);         // NULL for none or covered

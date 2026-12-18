@@ -6,6 +6,9 @@
 #include "camera.h"
 #include "geo.h"
 #include "ui.h"
+#include "people.h"
+#include "clock.h"
+#include "world.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -24,11 +27,15 @@ static int sel = 0, sel_layer, sel_x, sel_y;
 
 /* Something following the mouse: a new piece from the catalogue or a copy,
    or a piece lifted off the deck to be put down somewhere else. */
-typedef enum { HOLD_NONE, HOLD_NEW, HOLD_MOVE } Hold;
+typedef enum { HOLD_NONE, HOLD_NEW, HOLD_MOVE, HOLD_SOMEONE } Hold;
 static Hold hold = HOLD_NONE;
-static int held_layer, held_id, held_orient, grab_dx, grab_dy;
+static int held_layer, held_id, held_orient, held_nudge, held_kind;
+static int grab_qx, grab_qy;              // where it is held, in quarter tiles from its anchor's corner
 static int held_from_x, held_from_y;   // where a lifted piece came from
-static int held_top, held_top_orient;     // what was sitting on it, carried along
+static int held_top, held_top_orient, held_top_nudge;   // what was sitting on it, carried along
+
+// Someone picked out to be moved, or -1.
+static int sel_person = -1;
 
 // A press on a piece becomes a drag once the mouse has moved this far.
 #define DRAG_PIXELS 8
@@ -52,6 +59,9 @@ static int shown[256], shown_count = 0;
 #define UNDO_MAX 48
 static void* undo_maps[UNDO_MAX];
 static int undo_station[UNDO_MAX];
+// Everyone's spots too: moving people, and the beds they sleep in.
+typedef struct { short day_x, day_y, night_x, night_y; } Spots;
+static Spots undo_people[UNDO_MAX][PEOPLE_MAX];
 static int undo_count = 0;
 
 static int dirty[GEO_STATION_COUNT];
@@ -74,6 +84,20 @@ static int tile_of_mouse(int* tx, int* ty) {
     return *tx >= 0 && *ty >= 0 && *tx < station_map_width() && *ty < station_map_height();
 }
 
+// The mouse in quarter tiles of the deck.
+static void quarter_of_mouse(int* qx, int* qy) {
+    int wx = mouse_x + (int)cam_x, wy = mouse_y + (int)cam_y;
+    *qx = (wx >= 0 ? wx : wx - (TILE_SCREEN / 4 - 1)) / (TILE_SCREEN / 4);
+    *qy = (wy >= 0 ? wy : wy - (TILE_SCREEN / 4 - 1)) / (TILE_SCREEN / 4);
+}
+
+// A spot in quarter tiles as the nearest tile and how far off it it is.
+static void split_quarters(int q, int* tile, int* off) {
+    int t = q + 2;
+    *tile = (t >= 0 ? t : t - 3) / 4;
+    *off = q - *tile * 4;   // -2 .. 1
+}
+
 static int over_panel(void) {
     return panel_open && mouse_x >= VIEW_WIDTH - PANEL_W && mouse_y >= PANEL_TOP &&
            mouse_y < VIEW_HEIGHT - 96;
@@ -91,28 +115,116 @@ static int layer_for(int id) {
     }
 }
 
-static const char* piece_name(int layer, int id) {
+static const char* piece_name(int layer, int id, int kind) {
     const PropDef* p = decor_prop(id);
-    return p ? p->name : layer == DECOR_PROP ? "crate" : "?";
+    if (p) return p->name;
+    if (layer != DECOR_PROP) return "?";
+    return kind == TILE_TABLE ? "table" : kind == TILE_BED ? "bed" : kind == TILE_PLANTER ? "planter" : "crate";
 }
 
-/* Where a held piece would go with the mouse where it is: wall pieces hang
-   from a front's upper row, wide ones are held where they were grabbed. */
-static int held_anchor(int* ax, int* ay) {
-    int tx, ty;
+// What a new piece from the catalogue is to people: a bed to sleep in, a
+// table to sit at, or something in the way.
+static int kind_for_new(int id) {
+    const PropDef* p = decor_prop(id);
+    if (!p || layer_for(id) != DECOR_PROP) return TILE_CRATE;
+    if (!strncmp(p->name, "bed_", 4) && strcmp(p->name, "bed_double")) return TILE_BED;
+    if (!strcmp(p->name, "table_round_small")) return TILE_TABLE;
+    return TILE_CRATE;
+}
+
+// A standing piece's id, giving the dice's own furniture the one it is drawn with.
+static int own_id(int layer, int id, int x, int y) {
+    if (layer != DECOR_PROP || id != 0 || station_map_kind(x, y) == TILE_CRATE) return id;
+    int dice = deck_art_dice_piece(x, y);
+    return dice ? dice : id;
+}
+
+/* Where a held piece would go with the mouse where it is, to a quarter of a
+   tile: its anchor tile, and how far off it (NUDGE_PACK). Wall pieces hang
+   from a front's upper row and only slide along it; the rest are held where
+   they were grabbed. Alt keeps to whole tiles. */
+static int held_anchor(int* ax, int* ay, int* nudge) {
+    int tx, ty, qx, qy, nx, ny;
     if (!tile_of_mouse(&tx, &ty)) return 0;
+    quarter_of_mouse(&qx, &qy);
+    int whole = (SDL_GetModState() & KMOD_ALT) != 0;
     if (held_layer == DECOR_WALL) {
         // Onto the wall the mouse is on, by its upper row, from either row
         // of its front or the wall's top just above.
-        *ax = tx;
+        split_quarters(qx - 2, ax, &nx);
         *ay = ty;
-        if (station_map_face_row(tx, ty) == 2) (*ay)--;
-        else if (station_map_face_row(tx, ty) == 0 && station_map_face_row(tx, ty + 1) == 1) (*ay)++;
+        if (station_map_face_row(*ax, ty) == 2) (*ay)--;
+        else if (station_map_face_row(*ax, ty) == 0 && station_map_face_row(*ax, ty + 1) == 1) (*ay)++;
+        *nudge = whole ? 0 : NUDGE_PACK(nx, 0);
         return 1;
     }
-    *ax = tx - grab_dx;
-    *ay = ty - grab_dy;
+    split_quarters(qx - grab_qx, ax, &nx);
+    split_quarters(qy - grab_qy, ay, &ny);
+    *nudge = whole ? 0 : NUDGE_PACK(nx, ny);
     return 1;
+}
+
+// Held by the middle of its first tile, as a new piece is.
+static void grab_middle(void) {
+    grab_qx = held_layer == DECOR_PROP && held_id ? decor_tiles_wide(held_id) * 2 : 2;
+    grab_qy = 2;
+}
+
+static void remember(void);
+
+/* ---- people ---- */
+
+// Whoever's figure is under the mouse, frontmost; -1 if nobody.
+static int person_under_mouse(void) {
+    int cx = (int)cam_x, cy = (int)cam_y, best = -1, best_y = -1;
+    int station = station_map_current();
+    for (int i = 0; i < people_count(); i++) {
+        const Person* p = people_get(i);
+        if (p->station != station || !p->alive) continue;
+        int x, y;
+        people_tile(i, &x, &y);
+        if (x < 0) continue;
+        // Drawn standing on its tile, a tile and a half tall.
+        SDL_Rect b = { x * TILE_SCREEN - cx + 8, y * TILE_SCREEN - cy - TILE_SCREEN / 2, TILE_SCREEN - 16, TILE_SCREEN * 3 / 2 };
+        if (mouse_x < b.x || mouse_x >= b.x + b.w || mouse_y < b.y || mouse_y >= b.y + b.h) continue;
+        if (y > best_y) { best = i; best_y = y; }
+    }
+    return best;
+}
+
+// Where someone could be put: somewhere to stand, or a bed, with nobody else on it.
+static int person_fits(int person, int x, int y) {
+    if (!station_map_passable(x, y) && station_map_kind(x, y) != TILE_BED) return 0;
+    int other = people_at(station_map_current(), x, y);
+    return other < 0 || other == person;
+}
+
+static void put_person_down(void) {
+    hold = HOLD_NONE;
+    int tx, ty;
+    if (sel_person < 0 || !tile_of_mouse(&tx, &ty)) return;
+    if (!person_fits(sel_person, tx, ty)) { say("Nobody can stand there"); return; }
+    Person* p = people_get(sel_person);
+    int night = clock_is_night();
+    remember();
+    if (night) { p->night_x = (short)tx; p->night_y = (short)ty; }
+    else       { p->day_x = (short)tx;   p->day_y = (short)ty; }
+    if (!station_map_set_person_spot(p->name, night, tx, ty)) say("Too many people placed by hand on this station");
+    char line[96];
+    snprintf(line, sizeof(line), "%s keeps to here by %s now", p->name, night ? "night" : "day");
+    say(line);
+}
+
+// A bed moved: whoever slept in it follows it, in every game.
+static void sleepers_follow(int from_x, int from_y, int to_x, int to_y) {
+    int station = station_map_current();
+    for (int i = 0; i < people_count(); i++) {
+        Person* p = people_get(i);
+        if (p->station != station || p->night_x != from_x || p->night_y != from_y) continue;
+        p->night_x = (short)to_x;
+        p->night_y = (short)to_y;
+        station_map_set_person_spot(p->name, 1, to_x, to_y);
+    }
 }
 
 // Everything whose picture is under the mouse, frontmost first.
@@ -122,16 +234,18 @@ static int hits_under_mouse(Hit* out, int max) {
     int tx, ty, n = 0;
     if (!tile_of_mouse(&tx, &ty)) return 0;
     int cx = (int)cam_x, cy = (int)cam_y;
-    for (int y = ty - 2; y <= ty + 4; y++)
-        for (int x = tx - 4; x <= tx + 1; x++)
+    for (int y = ty - 2; y <= ty + 5; y++)
+        for (int x = tx - 4; x <= tx + 2; x++)
             for (int layer = 0; layer < DECOR_LAYERS; layer++) {
                 int ax, ay, id = station_map_decor_at(x, y, layer, &ax, &ay);
                 if (id < 0 || ax != x || ay != y) continue;
                 SDL_Rect b;
-                deck_art_piece_bounds(layer, id, station_map_decor_orient(x, y, layer), x, y, cx, cy, &b);
+                int nudge = station_map_decor_nudge(x, y, layer);
+                deck_art_piece_bounds(layer, id, station_map_decor_orient(x, y, layer), nudge, x, y, cx, cy, &b);
                 if (layer == DECOR_DECAL && decor_prop(id) && decor_prop(id)->place != PLACE_AIR) {
                     // Flat marks: the tile they lie on, however small they are.
-                    b = (SDL_Rect){ x * TILE_SCREEN - cx, y * TILE_SCREEN - cy, TILE_SCREEN, TILE_SCREEN };
+                    b = (SDL_Rect){ x * TILE_SCREEN - cx + NUDGE_X(nudge) * TILE_SCREEN / 4,
+                                    y * TILE_SCREEN - cy + NUDGE_Y(nudge) * TILE_SCREEN / 4, TILE_SCREEN, TILE_SCREEN };
                 }
                 if (mouse_x < b.x || mouse_x >= b.x + b.w || mouse_y < b.y || mouse_y >= b.y + b.h) continue;
                 if (n >= max) continue;
@@ -154,11 +268,16 @@ static void remember(void) {
         free(undo_maps[0]);
         memmove(undo_maps, undo_maps + 1, sizeof(undo_maps[0]) * (UNDO_MAX - 1));
         memmove(undo_station, undo_station + 1, sizeof(undo_station[0]) * (UNDO_MAX - 1));
+        memmove(undo_people, undo_people + 1, sizeof(undo_people[0]) * (UNDO_MAX - 1));
         undo_count--;
     }
     void* copy = malloc(size);
     if (!copy) return;
     station_map_decor_state_get(copy);
+    for (int i = 0; i < world.people_count; i++) {
+        const Person* p = &world.people[i];
+        undo_people[undo_count][i] = (Spots){ p->day_x, p->day_y, p->night_x, p->night_y };
+    }
     undo_maps[undo_count] = copy;
     undo_station[undo_count] = station_map_current();
     undo_count++;
@@ -175,6 +294,11 @@ static int take_back(void) {
     }
     undo_count--;
     station_map_decor_state_set(undo_maps[undo_count]);
+    for (int i = 0; i < world.people_count; i++) {
+        Person* p = &world.people[i];
+        const Spots* s = &undo_people[undo_count][i];
+        p->day_x = s->day_x; p->day_y = s->day_y; p->night_x = s->night_x; p->night_y = s->night_y;
+    }
     free(undo_maps[undo_count]);
     changes++;
     return 1;
@@ -260,6 +384,7 @@ static void mirror(void) {
 static void swap_kind(int step) {
     int ax, ay, id = sel ? station_map_decor_at(sel_x, sel_y, sel_layer, &ax, &ay) : -1;
     if (id < 0) return;
+    id = own_id(sel_layer, id, sel_x, sel_y);
     if (id == 0) { say("Plain crates have no catalogue entry to swap through"); return; }
     int orient = station_map_decor_orient(sel_x, sel_y, sel_layer);
     int n = decor_count();
@@ -283,12 +408,13 @@ static void delete_selected(void) {
 static void note_top(int layer, int x, int y) {
     int ax, ay;
     held_top = 0;
-    held_top_orient = 0;
+    held_top_orient = held_top_nudge = 0;
     if (layer != DECOR_PROP) return;
     int top = station_map_decor_at(x, y, DECOR_TOP, &ax, &ay);
     if (top > 0) {
         held_top = top;
         held_top_orient = station_map_decor_orient(x, y, DECOR_TOP);
+        held_top_nudge = station_map_decor_nudge(x, y, DECOR_TOP);
     }
 }
 
@@ -297,46 +423,55 @@ static void copy_selected(void) {
     if (id < 0) return;
     hold = HOLD_NEW;
     held_layer = sel_layer;
-    held_id = id;
+    held_id = own_id(sel_layer, id, sel_x, sel_y);
+    held_kind = sel_layer == DECOR_PROP ? station_map_kind(sel_x, sel_y) : 0;
     held_orient = station_map_decor_orient(sel_x, sel_y, sel_layer);
+    held_nudge = station_map_decor_nudge(sel_x, sel_y, sel_layer);
     note_top(sel_layer, sel_x, sel_y);
-    grab_dx = held_layer == DECOR_PROP && id ? (decor_tiles_wide(id) - 1) / 2 : 0;
-    grab_dy = 0;
+    grab_middle();
 }
 
 static void pick_up(void) {
     int ax, ay, id = station_map_decor_at(sel_x, sel_y, sel_layer, &ax, &ay);
     if (id < 0) return;
     // Held by wherever the press was, not where the mouse has got to since.
-    int tx = (press_x + (int)cam_x) / TILE_SCREEN, ty = (press_y + (int)cam_y) / TILE_SCREEN;
+    int qx = (press_x + (int)cam_x) / (TILE_SCREEN / 4), qy = (press_y + (int)cam_y) / (TILE_SCREEN / 4);
     remember();   // to put it back if it will not go down anywhere else
     hold = HOLD_MOVE;
     held_from_x = sel_x;
     held_from_y = sel_y;
     held_layer = sel_layer;
-    held_id = id;
+    held_id = own_id(sel_layer, id, sel_x, sel_y);
+    held_kind = sel_layer == DECOR_PROP ? station_map_kind(sel_x, sel_y) : 0;
     held_orient = station_map_decor_orient(sel_x, sel_y, sel_layer);
+    held_nudge = station_map_decor_nudge(sel_x, sel_y, sel_layer);
     note_top(sel_layer, sel_x, sel_y);
     // Held by the same spot on it all the way: a tall piece picked up by its
     // top stays the same height under the mouse.
-    grab_dx = tx - sel_x;
-    grab_dy = ty - sel_y;
-    int tw = held_layer == DECOR_PROP && id ? decor_tiles_wide(id) : 1;
-    if (grab_dx < 0) grab_dx = 0;
-    if (grab_dx > tw - 1) grab_dx = tw - 1;
+    grab_qx = qx - (sel_x * 4 + NUDGE_X(held_nudge));
+    grab_qy = qy - (sel_y * 4 + NUDGE_Y(held_nudge));
     station_map_decor_remove(sel_layer, sel_x, sel_y);
     sel = 0;
 }
 
+// Puts down what is held at (ax, ay); says what it is in the way of, if anything.
+static int put_held(int ax, int ay, int nudge) {
+    if (!station_map_decor_put(held_layer, held_id, held_orient, nudge, held_kind, ax, ay)) return 0;
+    const char* warn = station_map_decor_warning();
+    char line[128];
+    snprintf(line, sizeof(line), "%s", warn);
+    if (held_top) station_map_decor_put(DECOR_TOP, held_top, held_top_orient, held_top_nudge, 0, ax, ay);
+    if (line[0]) say(line);
+    sel = 1; sel_layer = held_layer; sel_x = ax; sel_y = ay;
+    return 1;
+}
+
 static void put_down(void) {
-    int ax, ay;
+    int ax, ay, nudge;
     if (hold == HOLD_NEW) {
-        if (!held_anchor(&ax, &ay)) return;
+        if (!held_anchor(&ax, &ay, &nudge)) return;
         remember();
-        if (station_map_decor_place(held_layer, held_id, held_orient, ax, ay)) {
-            if (held_top) station_map_decor_place(DECOR_TOP, held_top, held_top_orient, ax, ay);
-            sel = 1; sel_layer = held_layer; sel_x = ax; sel_y = ay;
-        } else {
+        if (!put_held(ax, ay, nudge)) {
             take_back();
             say("It doesn't fit there");
         }
@@ -344,9 +479,9 @@ static void put_down(void) {
     }
     if (hold == HOLD_MOVE) {
         hold = HOLD_NONE;
-        if (held_anchor(&ax, &ay) && station_map_decor_place(held_layer, held_id, held_orient, ax, ay)) {
-            if (held_top) station_map_decor_place(DECOR_TOP, held_top, held_top_orient, ax, ay);
-            sel = 1; sel_layer = held_layer; sel_x = ax; sel_y = ay;
+        if (held_anchor(&ax, &ay, &nudge) && put_held(ax, ay, nudge)) {
+            if (held_kind == TILE_BED && (ax != held_from_x || ay != held_from_y))
+                sleepers_follow(held_from_x, held_from_y, ax, ay);
             return;
         }
         // Back where it came from, as it was, still picked out.
@@ -423,6 +558,7 @@ void decorate_mode_open(void) {
     station_draw_hold_camera(1, x, y);
     is_open = 1;
     sel = 0;
+    sel_person = -1;
     hold = HOLD_NONE;
     pressing = panning = 0;
     last_tick = SDL_GetTicks();
@@ -433,6 +569,7 @@ void decorate_mode_open(void) {
 void decorate_mode_close(void) {
     if (hold == HOLD_MOVE) take_back();
     hold = HOLD_NONE;
+    sel_person = -1;
     if (panel_open) set_panel(0);
     is_open = 0;
     station_draw_hold_camera(0, 0, 0);
@@ -458,10 +595,10 @@ void decorate_mode_handle_event(const SDL_Event* e) {
                 cam_x = pan_cx - dx;
                 cam_y = pan_cy - dy;
             }
-            if (pressing && hold == HOLD_NONE && sel &&
-                abs(mouse_x - press_x) + abs(mouse_y - press_y) > DRAG_PIXELS) {
+            if (pressing && hold == HOLD_NONE && abs(mouse_x - press_x) + abs(mouse_y - press_y) > DRAG_PIXELS) {
                 pressing = 0;
-                pick_up();
+                if (sel_person >= 0) hold = HOLD_SOMEONE;
+                else if (sel) pick_up();
             }
             break;
 
@@ -487,16 +624,28 @@ void decorate_mode_handle_event(const SDL_Event* e) {
                     hold = HOLD_NEW;
                     held_id = shown[i];
                     held_layer = layer_for(held_id);
-                    held_orient = 0;
+                    held_kind = kind_for_new(held_id);
+                    held_orient = held_nudge = 0;
                     held_top = 0;
-                    grab_dx = held_layer == DECOR_PROP ? (decor_tiles_wide(held_id) - 1) / 2 : 0;
-                    grab_dy = 0;
+                    grab_middle();
                     sel = 0;
+                    sel_person = -1;
                 }
                 break;
             }
             if (hold == HOLD_NEW) { put_down(); break; }
             {
+                // People stand in front of everything: them first.
+                int person = person_under_mouse();
+                if (person >= 0) {
+                    sel_person = person;
+                    sel = 0;
+                    press_again = 0;
+                    pressing = 1;
+                    press_x = mouse_x; press_y = mouse_y;
+                    break;
+                }
+                sel_person = -1;
                 Hit hits[16];
                 int n = hits_under_mouse(hits, 16);
                 if (n == 0) { sel = 0; break; }
@@ -517,14 +666,16 @@ void decorate_mode_handle_event(const SDL_Event* e) {
         case SDL_MOUSEBUTTONUP:
             if (e->button.button == SDL_BUTTON_RIGHT || e->button.button == SDL_BUTTON_MIDDLE) {
                 if (panning && !pan_moved && e->button.button == SDL_BUTTON_RIGHT) {
-                    if (hold == HOLD_NEW) hold = HOLD_NONE;
-                    else sel = 0;
+                    if (hold == HOLD_NEW || hold == HOLD_SOMEONE) hold = HOLD_NONE;
+                    else { sel = 0; sel_person = -1; }
                 }
                 panning = 0;
                 break;
             }
             if (e->button.button == SDL_BUTTON_LEFT) {
-                if (hold == HOLD_MOVE) {
+                if (hold == HOLD_SOMEONE) {
+                    put_person_down();
+                } else if (hold == HOLD_MOVE) {
                     put_down();
                 } else if (pressing && press_again) {
                     Hit hits[16];
@@ -557,6 +708,7 @@ void decorate_mode_handle_event(const SDL_Event* e) {
             int ctrl = (e->key.keysym.mod & KMOD_CTRL) != 0;
             if (ctrl && k == SDLK_z) {
                 if (hold == HOLD_MOVE) { take_back(); hold = HOLD_NONE; }
+                else if (hold == HOLD_SOMEONE) hold = HOLD_NONE;
                 else if (take_back()) say("Undone");
                 sel = 0;
                 break;
@@ -566,7 +718,8 @@ void decorate_mode_handle_event(const SDL_Event* e) {
             if (e->key.repeat && k != SDLK_BACKSPACE) break;
             if (k == SDLK_TAB) { set_panel(!panel_open); break; }
             if (k == SDLK_ESCAPE) {
-                if (hold == HOLD_NEW) hold = HOLD_NONE;
+                if (hold == HOLD_NEW || hold == HOLD_SOMEONE) hold = HOLD_NONE;
+                else if (sel_person >= 0) sel_person = -1;
                 else if (panel_open && filter[0]) { filter[0] = '\0'; refresh_shown(); }
                 else if (panel_open) set_panel(0);
                 else sel = 0;
@@ -685,29 +838,48 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
     // The piece picked out.
     int ax, ay, id = sel ? station_map_decor_at(sel_x, sel_y, sel_layer, &ax, &ay) : -1;
     if (id < 0) sel = 0;
+    Uint8 pulse = (Uint8)(170 + 85 * ((SDL_GetTicks() / 300) % 2));
     if (sel) {
         SDL_Rect b;
-        deck_art_piece_bounds(sel_layer, id, station_map_decor_orient(sel_x, sel_y, sel_layer), sel_x, sel_y, cx, cy, &b);
-        Uint8 pulse = (Uint8)(170 + 85 * ((SDL_GetTicks() / 300) % 2));
+        deck_art_piece_bounds(sel_layer, id, station_map_decor_orient(sel_x, sel_y, sel_layer),
+                              station_map_decor_nudge(sel_x, sel_y, sel_layer), sel_x, sel_y, cx, cy, &b);
         outline(r, b, 255, 220, 90, pulse, 3);
     }
+    if (sel_person >= 0 && hold != HOLD_SOMEONE) {
+        int px, py;
+        people_tile(sel_person, &px, &py);
+        outline(r, (SDL_Rect){ px * TILE_SCREEN - cx + 8, py * TILE_SCREEN - cy - TILE_SCREEN / 2,
+                               TILE_SCREEN - 16, TILE_SCREEN * 3 / 2 }, 255, 220, 90, pulse, 3);
+    }
 
-    // Whatever is in hand, where it would go: green if it fits there, red if not.
-    if (hold != HOLD_NONE && on_map) {
-        int hx, hy;
-        if (held_anchor(&hx, &hy)) {
-            static int cache_key[7] = { -1 }, cache_fits = 0;
-            int key[7] = { held_layer, held_id, held_orient, hx, hy, station_map_current(), changes };
+    // Someone being moved: where they would stand.
+    if (hold == HOLD_SOMEONE && on_map) {
+        int fits = person_fits(sel_person, tx, ty);
+        Appearance look = deck_art_person_appearance(sel_person);
+        deck_art_character(r, tx * TILE_SCREEN - cx, ty * TILE_SCREEN - cy, &look, FACE_DOWN, 0, 0, (SDL_Color){ 210, 255, 210, 255 });
+        fill(r, (SDL_Rect){ tx * TILE_SCREEN - cx, ty * TILE_SCREEN - cy, TILE_SCREEN, TILE_SCREEN },
+             fits ? 120 : 255, fits ? 255 : 90, 120, 70);
+    }
+
+    // Whatever is in hand, where it would go: green if it fits there, amber
+    // if it is in the way of something, red if it cannot go there at all.
+    if ((hold == HOLD_NEW || hold == HOLD_MOVE) && on_map) {
+        int hx, hy, hn;
+        if (held_anchor(&hx, &hy, &hn)) {
+            static int cache_key[9] = { -1 }, cache_fits = 0;
+            int key[9] = { held_layer, held_id, held_orient, hn, held_kind, hx, hy, station_map_current(), changes };
             if (memcmp(key, cache_key, sizeof(key))) {
-                cache_fits = station_map_decor_fits(held_layer, held_id, held_orient, hx, hy);
+                cache_fits = station_map_decor_fits(held_layer, held_id, held_orient, hn, held_kind, hx, hy);
                 memcpy(cache_key, key, sizeof(key));
             }
-            SDL_Color tint = cache_fits ? (SDL_Color){ 190, 255, 190, 255 } : (SDL_Color){ 255, 110, 110, 255 };
-            deck_art_piece(r, held_layer, held_id, held_orient, hx, hy, cx, cy, 210, tint);
-            if (held_top) deck_art_top_on(r, held_id, held_top, held_top_orient, hx, hy, cx, cy, 210, tint);
+            SDL_Color tint = cache_fits == 1 ? (SDL_Color){ 190, 255, 190, 255 }
+                           : cache_fits == 2 ? (SDL_Color){ 255, 220, 140, 255 }
+                                             : (SDL_Color){ 255, 110, 110, 255 };
+            deck_art_piece(r, held_layer, held_id, held_orient, hn, hx, hy, cx, cy, 210, tint);
+            if (held_top) deck_art_top_on(r, held_id, hn, held_top, held_top_orient, held_top_nudge, hx, hy, cx, cy, 210, tint);
             SDL_Rect b;
-            deck_art_piece_bounds(held_layer, held_id, held_orient, hx, hy, cx, cy, &b);
-            outline(r, b, cache_fits ? 120 : 255, cache_fits ? 255 : 90, 120, 160, 1);
+            deck_art_piece_bounds(held_layer, held_id, held_orient, hn, hx, hy, cx, cy, &b);
+            outline(r, b, tint.r, tint.g, tint.b, 160, 1);
         }
     }
 
@@ -719,15 +891,22 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
              on_map ? station_map_area_name(tx, ty) : "");
     draw_text(r, font, line, 40, 32, accent, 0);
     if (dirty[st]) draw_text(r, font, "unsaved changes", VIEW_WIDTH - 300, 32, warn, 0);
-    if (hold != HOLD_NONE) {
+    if (sel_person >= 0) {
+        const Person* p = people_get(sel_person);
+        int px, py;
+        people_tile(sel_person, &px, &py);
+        snprintf(line, sizeof(line), "%s, %s: by %s at %d, %d%s", p->name, p->title, clock_is_night() ? "night" : "day",
+                 px, py, hold == HOLD_SOMEONE ? "  (moving)" : "");
+        draw_text(r, font, line, 40, 62, white, 0);
+    } else if (hold != HOLD_NONE) {
         char how[40];
         describe_orient(how, sizeof(how), held_orient);
-        snprintf(line, sizeof(line), "holding %s%s (%s)", piece_name(held_layer, held_id), how, LAYER_LABELS[held_layer]);
+        snprintf(line, sizeof(line), "holding %s%s (%s)", piece_name(held_layer, held_id, held_kind), how, LAYER_LABELS[held_layer]);
         draw_text(r, font, line, 40, 62, white, 0);
     } else if (sel) {
         char how[40];
         describe_orient(how, sizeof(how), station_map_decor_orient(sel_x, sel_y, sel_layer));
-        snprintf(line, sizeof(line), "%s%s (%s) at %d, %d", piece_name(sel_layer, id), how,
+        snprintf(line, sizeof(line), "%s%s (%s) at %d, %d", piece_name(sel_layer, id, station_map_kind(sel_x, sel_y)), how,
                  LAYER_LABELS[sel_layer], sel_x, sel_y);
         draw_text(r, font, line, 40, 62, white, 0);
     } else if (on_map) {
@@ -739,10 +918,10 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
 
     // Down the bottom: the keys.
     fill(r, (SDL_Rect){ 0, VIEW_HEIGHT - 88, VIEW_WIDTH, 88 }, 0, 0, 0, 190);
-    draw_text(r, font, "Click pick   Drag move   M mirror   R turn   [ ] swap   C copy   Del remove   "
-                       "Tab pieces   Right-drag / WASD pan", 40, VIEW_HEIGHT - 80, dim, 0);
-    draw_text(r, font, "Ctrl+Z undo   Ctrl+S save as this station's default   F2 back to the game",
-              40, VIEW_HEIGHT - 48, dim, 0);
+    draw_text(r, font, "Click pick   Drag move (people too; Alt: whole tiles)   M mirror   R turn   [ ] swap   "
+                       "C copy   Del remove   Tab pieces", 40, VIEW_HEIGHT - 80, dim, 0);
+    draw_text(r, font, "Right-drag / WASD pan   Ctrl+Z undo   Ctrl+S save as this station's default   "
+                       "F2 back to the game", 40, VIEW_HEIGHT - 48, dim, 0);
 
     if (message[0] && !SDL_TICKS_PASSED(SDL_GetTicks(), message_until)) {
         int w = 0, h = 0;

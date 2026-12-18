@@ -8,6 +8,8 @@
 // can be delivered against; the offers sit below. Input and rendering both read
 // this, so the two can never disagree about what a row means.
 
+#include "icons.h"
+
 #define CONTRACT_MAX_ROWS 32
 
 typedef enum {
@@ -27,6 +29,7 @@ typedef struct {
     int  affordable;       // bounty row: you can cover the fine right now
     int  tinted;           // colour the row by its ore
     OreType ore;
+    Icon icon;             // beside the label; ICON_NONE for none
 } ContractRow;
 
 // Builds the rows for one faction's office. `sells_ore` adds the Ore

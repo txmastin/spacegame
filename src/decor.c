@@ -5,6 +5,14 @@
 static const PropDef CATALOG[] = {
     { "", 0, 0, 0, 0, PLACE_FLOOR, GLOW_NONE },   // id 0: nothing
 #include "decor_catalog.inc"
+    /* The furniture the map is built with: beds, the bar's small tables.
+       Listed so a moved one keeps its look, and so more can be put down. */
+    { "bed_blue",          20, 38, 0, 0, PLACE_FLOOR, GLOW_NONE },
+    { "bed_green",         20, 38, 0, 0, PLACE_FLOOR, GLOW_NONE },
+    { "bed_red",           20, 38, 0, 0, PLACE_FLOOR, GLOW_NONE },
+    { "bed_amber",         20, 38, 0, 0, PLACE_FLOOR, GLOW_NONE },
+    { "bed_violet",        20, 38, 0, 0, PLACE_FLOOR, GLOW_NONE },
+    { "table_round_small", 22, 26, 0, 0, PLACE_FLOOR, GLOW_NONE },
     /* Built into a wall's front rather than hung on it: the tileset's two-row
        pieces, tileset/tiles/<name>_0.png over <name>_1.png. Last, so they
        are easy to tell apart (decor_is_wall_tile). */
@@ -49,9 +57,8 @@ static const PropDef CATALOG[] = {
     { "cursed_bones",       30, 23, 0, 0, PLACE_DECAL, GLOW_NONE },
 };
 #define CATALOG_COUNT ((int)(sizeof(CATALOG) / sizeof(CATALOG[0])))
-/* Prop ids are a byte on the map, with 0 none and 255 PROP_COVERED: the
-   catalogue can never pass 254. Full now; widen Tile's fields to grow it. */
-typedef char catalog_fits_in_a_byte[(CATALOG_COUNT - 1 <= 254) ? 1 : -1];
+/* Prop ids are two bytes on the map, with 0 none and PROP_COVERED the top. */
+typedef char catalog_fits[(CATALOG_COUNT - 1 < PROP_COVERED) ? 1 : -1];
 #define CURSED_PIECES 11
 #define CAVE_PIECES   18
 #define WALL_TILES     8
@@ -275,7 +282,7 @@ static const ThemeDef THEMES[THEME_COUNT] = {
 };
 
 #define LIST_MAX 40
-static unsigned char lists[THEME_COUNT][LIST_KINDS][LIST_MAX];
+static unsigned short lists[THEME_COUNT][LIST_KINDS][LIST_MAX];
 static int list_size[THEME_COUNT][LIST_KINDS];
 static int built = 0;
 
@@ -292,7 +299,7 @@ static void build(void) {
                 while (*s && *s != ' ' && n < 39) name[n++] = *s++;
                 name[n] = '\0';
                 int id = n ? decor_find(name) : 0;
-                if (id && list_size[t][l] < LIST_MAX) lists[t][l][list_size[t][l]++] = (unsigned char)id;
+                if (id && list_size[t][l] < LIST_MAX) lists[t][l][list_size[t][l]++] = (unsigned short)id;
             }
         }
 }

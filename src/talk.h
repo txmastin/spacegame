@@ -10,7 +10,7 @@ int  talk_person(void);           // -1 when nobody is being talked to
 
 const char* talk_reply(void);     // what they last said
 
-#define TALK_MAX_OPTIONS 6
+#define TALK_MAX_OPTIONS 10  // at least every question there is (talk.c checks)
 int         talk_option_count(void);
 const char* talk_option(int index);
 
@@ -18,5 +18,9 @@ const char* talk_option(int index);
 int talk_choose(int index);
 
 void talk_end(void);
+
+// After a choice: they offered to teach you to fight (a mercenary). Reading
+// it clears it; the station opens their training then.
+int talk_take_training(void);
 
 #endif // TALK_H
