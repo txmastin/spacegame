@@ -1,6 +1,10 @@
 #ifndef STATION_MAP_H
 #define STATION_MAP_H
 
+// The biggest a station's map can be, in tiles.
+#define STATION_MAP_MAX_W 448
+#define STATION_MAP_MAX_H  64
+
 #include <stddef.h>
 
 #include "geo.h"
@@ -32,7 +36,8 @@ typedef enum {
 typedef enum {
     BUILDING_SHOP,       // a counter: one of the StationDest screens
     BUILDING_FOR_SALE,   // an empty home the player could buy
-    BUILDING_RESIDENCE   // where people live
+    BUILDING_RESIDENCE,  // where people live
+    BUILDING_HOSTEL      // beds for rent: travellers, and you (one per station, by the port)
 } BuildingKind;
 
 #define BUILDING_MAX_BEDS   3
@@ -47,6 +52,9 @@ typedef struct {
     int door_dx, door_dy;          // which way the door faces, out of the building
     int arrive_x, arrive_y;        // in front of the counter; -1 if none
     int keeper_x, keeper_y;        // behind the counter; -1 if unstaffed
+    int refines;                   // an ore trader with a refiner
+    int refiner_x, refiner_y;      // where its refiner goes if it has none; -1 if not a refiner shop
+    int refiner_use_x, refiner_use_y;   // where you stand to use one there
     int bed_count;
     int bed_x[BUILDING_MAX_BEDS], bed_y[BUILDING_MAX_BEDS];
     int seat_count;                // bar stools
@@ -60,8 +68,9 @@ void station_map_init(void);
    with landing pads along both long walls. Pads are numbered; the station
    does not know what is parked on them (see bay.h). */
 #define BERTH_MAX 10
-#define BERTHS_PER_ROW 5           // pads 0-4 along the top wall, 5-9 along the bottom
+#define BERTHS_PER_ROW 4           // along each long wall: three small pads, then a large one
 int  station_map_berth_count(void);
+int  station_map_berth_is_large(int berth);   // a large pad, for a big ship (battlecruisers and up)
 int  station_map_berth_at(int x, int y);            // the pad under (x, y), or -1
 void station_map_berth_rect(int berth, int* x0, int* y0, int* x1, int* y1);
 // Where to stand to use a pad, and which way the pad is from there (+1 below, -1 above).
@@ -157,6 +166,19 @@ int station_map_walkable(int x, int y);
 // Somewhere nobody should stand about: by a door, a seat, a bed, a counter's
 // keeper, a tram stop or a board.
 int station_map_keep_clear(int x, int y);
+
+/* The ore refiner on this tile of the current map, as its building; -1 if
+   there is none. A refiner is the "refiner" piece standing in an ore
+   trader's shop, wherever it has been put, so decorate mode moves it like
+   anything else. A shop with none is given one on its usual spot. */
+int station_map_refiner_at(int x, int y);
+
+// The station's hostel, as its building; -1 if it has none.
+int station_map_hostel(int station);
+
+/* A quiet spot on `station`: open floor out in a service passage, away from
+   doors, for a drop. `pick` chooses among them. Returns 0 if there is none. */
+int station_map_quiet_spot(int station, unsigned pick, int* x, int* y);
 
 int             station_map_building_count(void);
 const Building* station_map_building(int b);

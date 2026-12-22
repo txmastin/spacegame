@@ -54,16 +54,19 @@ void contracts_build(MissionFaction faction, int sells_ore) {
         if (m->faction != faction) continue;
 
         int ready = mission_deliverable(i);
-        if (ready <= 0) continue;
+        // Raw ore of the kind they want counts for nothing yet: say so.
+        int raw = (m->type == MISSION_MINE && !m->complete) ? cargo_raw(m->ore) : 0;
+        if (ready <= 0 && raw <= 0) continue;
 
-        ContractRow* row = push_row(CONTRACT_ROW_ACTIVE, 1);
+        ContractRow* row = push_row(CONTRACT_ROW_ACTIVE, ready > 0);
         if (!row) return;
 
         char desc[64];
         mission_describe(m, desc, sizeof(desc));
         snprintf(row->label, sizeof(row->label), "%s", desc);
         snprintf(row->value, sizeof(row->value), "%d/%d", m->progress, m->target);
-        snprintf(row->status, sizeof(row->status), "DELIVER %d", ready);
+        if (ready > 0) snprintf(row->status, sizeof(row->status), "DELIVER %d", ready);
+        else           snprintf(row->status, sizeof(row->status), "%d raw: refine", raw);
         row->tinted = 1;
         row->ore = m->ore;
         row->icon = icon_for_mission(m->type);
@@ -73,11 +76,14 @@ void contracts_build(MissionFaction faction, int sells_ore) {
     // The exchange buys whatever is left in the hold.
     if (sells_ore) {
         int value = cargo_value();
-        ContractRow* sale = push_row(CONTRACT_ROW_SELL, cargo_units() > 0);
+        // Refined ore only: raw has to go through a refiner first.
+        int refined = cargo_refined_units(), raw = cargo_raw_units();
+        ContractRow* sale = push_row(CONTRACT_ROW_SELL, refined > 0);
         if (!sale) return;
-        snprintf(sale->label, sizeof(sale->label), "Sell the hold (%d units)", cargo_units());
+        snprintf(sale->label, sizeof(sale->label), "Sell refined ore (%d units)", refined);
         snprintf(sale->value, sizeof(sale->value), "%d cr", value);
-        snprintf(sale->status, sizeof(sale->status), "%s", cargo_units() > 0 ? "SELL" : "hold empty");
+        snprintf(sale->status, sizeof(sale->status), "%s",
+                 refined > 0 ? "SELL" : raw > 0 ? "refine it first" : "hold empty");
         sale->affordable = 1;
         sale->icon = ICON_CREDITS;
         row_is_sale[row_count - 1] = 1;

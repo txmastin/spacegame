@@ -1,4 +1,5 @@
 #include "skin.h"
+#include "tap.h"
 #include "start_menu.h"
 #include "sprite.h"
 #include "save.h"
@@ -8,18 +9,24 @@
 #include "camera.h"
 #include "deck_art.h"
 #include "station_draw.h"
+#include "station_map.h"
+#include "clock.h"
+#include "world.h"
 #include <stdlib.h>
+#include <math.h>
+#include <SDL_ttf.h>
+#include "rockart.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #define NAME_MAX_LEN 20
 
-typedef enum { VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE } View;
+typedef enum { VIEW_TITLE, VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE } View;
 
 #define LOOK_CHOICES 5
 
-static View     view = VIEW_LIST;
+static View     view = VIEW_TITLE;
 static SaveInfo saves[SAVE_SLOTS];
 static int      rows[SAVE_SLOTS + 2];   // a slot, or ROW_NEW / ROW_QUIT
 static int      row_count = 0;
@@ -32,6 +39,8 @@ static int      look_cursor = 0;
 
 // What raw events asked for this frame.
 static int typed_enter = 0, typed_escape = 0, want_delete = 0, want_reroll = 0;
+static int any_press = 0;           // any key, button, click or touch: leaves the title
+static Uint32 title_started = 0;
 
 enum { ROW_NEW = -1, ROW_QUIT = -2 };
 
@@ -62,8 +71,13 @@ static void suggest_name(void) {
     name_suggested = 1;
 }
 
+static void backdrop_build(void);
+
 void start_menu_open(void) {
-    view = VIEW_LIST;
+    backdrop_build();
+    view = VIEW_TITLE;
+    title_started = SDL_GetTicks();
+    any_press = 0;
     cursor = 0;
     refresh();
 }
@@ -87,6 +101,9 @@ static void end_naming(void) {
 }
 
 void start_menu_handle_event(const SDL_Event* e) {
+    if ((e->type == SDL_KEYDOWN && !e->key.repeat) || e->type == SDL_MOUSEBUTTONDOWN ||
+        e->type == SDL_CONTROLLERBUTTONDOWN || e->type == SDL_FINGERDOWN)
+        any_press = 1;
     if (e->type == SDL_TEXTINPUT && view == VIEW_NAME) {
         if (name_suggested) { name[0] = '\0'; name_suggested = 0; }
         for (const char* c = e->text.text; *c; c++) {
@@ -122,9 +139,14 @@ static int name_ok(void) {
 
 StartChoice start_menu_update(const InputState* input) {
     int enter = typed_enter, escape = typed_escape, del = want_delete, reroll = want_reroll;
-    typed_enter = typed_escape = want_delete = want_reroll = 0;
+    int pressed = any_press;
+    typed_enter = typed_escape = want_delete = want_reroll = any_press = 0;
 
     switch (view) {
+        case VIEW_TITLE:
+            // The press that leaves the title does nothing else.
+            if (pressed) { view = VIEW_LIST; cursor = 0; refresh(); }
+            return START_NOTHING;
         case VIEW_NAME:
             // Keys are letters here, so only Enter / Escape (or A / B) count.
             if (escape) { end_naming(); return START_NOTHING; }
@@ -143,7 +165,7 @@ StartChoice start_menu_update(const InputState* input) {
                 look_cursor = (look_cursor - 1 + LOOK_CHOICES) % LOOK_CHOICES;
             if (input->menu_right || input->step_x > 0)
                 look_cursor = (look_cursor + 1) % LOOK_CHOICES;
-            if (enter) { view = VIEW_LIST; return START_NEW; }
+            if (enter || input->menu_confirm) { view = VIEW_LIST; return START_NEW; }
             return START_NOTHING;
 
         case VIEW_DELETE:
@@ -174,66 +196,202 @@ StartChoice start_menu_update(const InputState* input) {
     return START_NOTHING;
 }
 
-/* Behind the menu: the tileset's example decks, one after another, every
-   deck in every palette by day and by night, slowly crossfading. */
-#define SCENE_HOLD_MS 9000
-#define SCENE_FADE_MS 1800
+/* Behind the menu: the real stations, built fresh from the shared layouts
+   each time the menu opens, so a change made in decorate mode shows here
+   too. A camera drifts past one bar, shop or hall after another, at a
+   random hour, with the people going about it. A dip to black between. */
+#define SHOT_MS      11000
+#define SHOT_FADE_MS   900
+#define SHOT_MAX       96
 
-static SDL_Texture* scene_texture(SDL_Renderer* r, int index) {
-    static const char* const DECKS[] = { "bridge", "crew_quarters", "engine_room", "hydroponics", "medbay_lab", "mess_cargo" };
-    static const char* const PALETTES[] = { "", "variants/luxury/", "variants/military/", "variants/derelict/" };
-    int deck = index % 6, light = (index / 6) % 2, pal = (index / 12) % 4;
-    char path[160];
-    snprintf(path, sizeof(path), "assets/starship_interiors/%sscenes/%s_%s.png", PALETTES[pal], DECKS[deck],
-             light ? "night" : "day");
-    return sprite_load(r, path);
-}
+static int shot_station[SHOT_MAX], shot_x[SHOT_MAX], shot_y[SHOT_MAX];
+static int shot_count = 0, shot_index = -1, shot_drift = 1;
+static Uint32 shot_started = 0, backdrop_last = 0;
 
-static void draw_scene(SDL_Renderer* r, int index, Uint8 alpha, Uint32 shown_ms) {
-    SDL_Texture* t = scene_texture(r, index);
-    if (!t) return;
-    int w = 0, h = 0;
-    SDL_QueryTexture(t, NULL, NULL, &w, &h);
-    if (w <= 0 || h <= 0) return;
-    // Cover the screen, and drift down it while shown.
-    float scale = (float)VIEW_WIDTH / w > (float)VIEW_HEIGHT / h ? (float)VIEW_WIDTH / w : (float)VIEW_HEIGHT / h;
-    int dw = (int)(w * scale), dh = (int)(h * scale);
-    float drift = (float)shown_ms / (SCENE_HOLD_MS + SCENE_FADE_MS);
-    if (drift > 1.0f) drift = 1.0f;
-    SDL_Rect dst = { (VIEW_WIDTH - dw) / 2, -(int)((dh - VIEW_HEIGHT) * drift), dw, dh };
-    SDL_SetTextureAlphaMod(t, alpha);
-    SDL_RenderCopy(r, t, NULL, &dst);
-    SDL_SetTextureAlphaMod(t, 255);
-}
-
-static void draw_backdrop(SDL_Renderer* r) {
-    static int order[48];
-    static int ready = 0;
-    if (!ready) {
-        for (int i = 0; i < 48; i++) order[i] = i;
-        for (int i = 47; i > 0; i--) { int j = rand() % (i + 1), t = order[i]; order[i] = order[j]; order[j] = t; }
-        ready = 1;
+static void backdrop_build(void) {
+    station_map_init();       // reads assets/layouts as they are now
+    people_generate();
+    clock_start();
+    shot_count = 0;
+    for (int s = 0; s < GEO_STATION_COUNT; s++)
+        for (int b = 0; b < station_map_building_count_in(s) && shot_count < SHOT_MAX; b++) {
+            const Building* bd = station_map_building_in(s, b);
+            if (bd->dest == DEST_NONE) continue;
+            shot_station[shot_count] = s;
+            shot_x[shot_count] = (bd->x0 + bd->x1 + 1) * TILE_SCREEN / 2;
+            shot_y[shot_count] = (bd->y0 + bd->y1 + 1) * TILE_SCREEN / 2;
+            shot_count++;
+        }
+    for (int i = shot_count - 1; i > 0; i--) {
+        int j = rand() % (i + 1), t;
+        t = shot_station[i]; shot_station[i] = shot_station[j]; shot_station[j] = t;
+        t = shot_x[i]; shot_x[i] = shot_x[j]; shot_x[j] = t;
+        t = shot_y[i]; shot_y[i] = shot_y[j]; shot_y[j] = t;
     }
+    shot_index = -1;
+}
+
+static void next_shot(void) {
+    shot_index = (shot_index + 1) % shot_count;
+    station_map_set_current(shot_station[shot_index]);
+    // Mostly by day; now and then the lights are down.
+    int hour = rand() % 4 == 0 ? (22 + rand() % 7) % 24 : 7 + rand() % 14;
+    world.time.minutes = (unsigned)(MINUTES_PER_DAY + hour * 60 + (rand() % 12) * 5);
+    people_motion_reset();    // everyone where the hour has put them
+    shot_drift = rand() % 2 ? 1 : -1;
+    shot_started = SDL_GetTicks();
+}
+
+static void draw_backdrop(SDL_Renderer* r, TTF_Font* font) {
+    SDL_SetRenderDrawColor(r, 6, 8, 14, 255);
+    SDL_RenderClear(r);
+    if (shot_count == 0) return;
     Uint32 now = SDL_GetTicks();
-    Uint32 period = SCENE_HOLD_MS + SCENE_FADE_MS;
-    int n = (int)(now / period);
-    Uint32 into = now % period;
-    draw_scene(r, order[n % 48], 255, into + SCENE_FADE_MS);
-    if (into > SCENE_HOLD_MS)
-        draw_scene(r, order[(n + 1) % 48], (Uint8)(255 * (into - SCENE_HOLD_MS) / SCENE_FADE_MS),
-                   into - SCENE_HOLD_MS);
-    // Dimmed, so the menu reads over it.
+    if (shot_index < 0 || now - shot_started >= SHOT_MS) next_shot();
+    float dt = backdrop_last ? (now - backdrop_last) / 1000.0f : 0.0f;
+    if (dt > 0.1f) dt = 0.1f;
+    backdrop_last = now;
+    people_motion_update(dt, -1000, -1000, -1);
+
+    // A slow drift sideways across the place.
+    Uint32 into = now - shot_started;
+    float t = (float)into / SHOT_MS - 0.5f;
+    int cx = shot_x[shot_index] + (int)(shot_drift * t * 4.0f * TILE_SCREEN);
+    // Low on the screen, under the menu panel.
+    station_draw_hold_camera(1, cx - VIEW_WIDTH / 2, shot_y[shot_index] - VIEW_HEIGHT * 2 / 3);
+    station_draw_world(r, font, NULL);
+    station_draw_hold_camera(0, 0, 0);
+
+    // Dimmed, so the menu reads over it; darker still at each cut.
+    int dark = 140;
+    if (into < SHOT_FADE_MS) dark += (255 - dark) * (int)(SHOT_FADE_MS - into) / SHOT_FADE_MS;
+    else if (into > SHOT_MS - SHOT_FADE_MS) dark += (255 - dark) * (int)(into - (SHOT_MS - SHOT_FADE_MS)) / SHOT_FADE_MS;
     SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(r, 6, 8, 14, 165);
+    SDL_SetRenderDrawColor(r, 6, 8, 14, (Uint8)dark);
     SDL_RenderFillRect(r, &all);
+}
+
+/* ---- the title: the name fading in over the stations ---- */
+
+#define TITLE_FONT "assets/fonts/VCR_OSD_MONO_1.001.ttf"
+#define LOGO_SIZE 84
+#define FADE_MS 1800
+
+// Both words of the name, a deep teal.
+static const SDL_Color LOGO = { 70, 156, 141, 255 };
+
+static TTF_Font* title_font(int big) {
+    static TTF_Font* fonts[2];
+    static int tried[2];
+    if (!tried[big]) { tried[big] = 1; fonts[big] = TTF_OpenFont(TITLE_FONT, big ? LOGO_SIZE : 24); }
+    return fonts[big];
+}
+
+// A word drawn centred on x, its top at y, faded by alpha.
+// Made once each and kept: the title's few words are the same every frame.
+#define TITLE_WORDS 12
+static struct { TTF_Font* f; SDL_Renderer* r; Uint32 rgb; char text[48]; SDL_Texture* t; int w, h; } title_cache[TITLE_WORDS];
+static int title_next = 0;
+
+static void title_word(SDL_Renderer* r, TTF_Font* f, const char* text, int cx, int y, SDL_Color c, Uint8 alpha) {
+    Uint32 rgb = ((Uint32)c.r << 16) | ((Uint32)c.g << 8) | c.b;
+    int k = -1;
+    for (int i = 0; i < TITLE_WORDS && k < 0; i++)
+        if (title_cache[i].t && title_cache[i].f == f && title_cache[i].r == r && title_cache[i].rgb == rgb &&
+            strcmp(title_cache[i].text, text) == 0) k = i;
+    if (k < 0) {
+        if (strlen(text) >= sizeof(title_cache[0].text)) return;
+        SDL_Surface* s = TTF_RenderText_Blended(f, text, c);
+        if (!s) return;
+        SDL_Texture* t = SDL_CreateTextureFromSurface(r, s);
+        if (!t) { SDL_FreeSurface(s); return; }
+        k = title_next;
+        title_next = (title_next + 1) % TITLE_WORDS;
+        if (title_cache[k].t) SDL_DestroyTexture(title_cache[k].t);
+        title_cache[k].f = f; title_cache[k].r = r; title_cache[k].rgb = rgb;
+        snprintf(title_cache[k].text, sizeof(title_cache[k].text), "%s", text);
+        title_cache[k].t = t; title_cache[k].w = s->w; title_cache[k].h = s->h;
+        SDL_FreeSurface(s);
+    }
+    {
+        SDL_SetTextureAlphaMod(title_cache[k].t, alpha);
+        SDL_Rect dst = { cx - title_cache[k].w / 2, y, title_cache[k].w, title_cache[k].h };
+        SDL_RenderCopy(r, title_cache[k].t, NULL, &dst);
+    }
+}
+
+/* One of the belt's own asteroids, `size` across (the rock, not its frame),
+   turning slowly; `which` picks the rock and the way it turns. */
+static void title_asteroid(SDL_Renderer* r, float cx, float cy, float size, Uint8 alpha, Uint32 now, int which) {
+    const SpriteSheet* art = which ? rock_art(ORE_SILICA, 1) : rock_art(ORE_SILICA, 0);
+    SDL_Texture* t = art ? sprite_load(r, art->path) : NULL;
+    if (!t) return;
+    float frame = art->frame_w > 0 ? (float)art->frame_w : 700.0f;
+    float scale = size / (frame * rock_ink_fraction(art));
+    float spin = (which ? -1.0f : 1.0f) * now / (which ? 7000.0f : 9000.0f) + which * 1.3f;
+    sprite_draw_frame(r, t, art->frame_w, art->frame_h, 0, cx, cy, scale, spin,
+                      (SDL_Color){ 255, 255, 255, alpha });
+}
+
+static void draw_title(SDL_Renderer* r, TTF_Font* font) {
+    Uint32 now = SDL_GetTicks(), into = now - title_started;
+    // Out of black, and the logo with it.
+    float k = into >= FADE_MS ? 1.0f : (float)into / FADE_MS;
+    SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(r, 6, 8, 14, (Uint8)(255 - 85 * k));
+    SDL_RenderFillRect(r, &all);
+
+    TTF_Font* big = title_font(1) ? title_font(1) : font;
+    TTF_Font* small = title_font(0) ? title_font(0) : font;
+    Uint8 a = (Uint8)(255 * k);
+    // Capitals' height, and how far below a rendered line's top they start.
+    int miny = 0, maxy = 0, adv = 0, gx = 0, gx2 = 0;
+    int letter = TTF_GlyphMetrics(big, 'E', &gx, &gx2, &miny, &maxy, &adv) == 0 ? maxy : TTF_FontAscent(big);
+    int cap_top = TTF_FontAscent(big) - letter;
+    int line = TTF_FontHeight(big);
+    int kepler_w = 0, belt_w = 0, h = 0;
+    TTF_SizeText(big, "KEPLER", &kepler_w, &h);
+    TTF_SizeText(big, "BELT", &belt_w, &h);
+
+    /* As drawn on the sketch: "Kepler" with a small rock just after it, the
+       rock's foot on the word's baseline. Under the K, a big rock, its left
+       edge in line with the K and its top just under that baseline; "Belt"
+       tucked in to its right, the tops of the rock and of "Belt" level, the
+       two lines close. */
+    float small_rock = letter * 0.7f, big_rock = letter * 1.75f, gap = letter * 0.15f;
+    int belt_dx = (int)(big_rock + gap);
+    int width = kepler_w + (int)(gap + small_rock);
+    if (belt_dx + belt_w > width) width = belt_dx + belt_w;
+    int tall = (int)(letter * 1.05f + big_rock);
+    int left = (VIEW_WIDTH - width) / 2;
+    int kepler_caps = VIEW_HEIGHT / 2 - tall / 2 - 50;          // where Kepler's capitals start
+    int baseline = kepler_caps + letter;
+    int belt_caps = baseline + (int)(letter * 0.18f);
+    int rock_top = baseline + (int)(letter * 0.05f);
+    title_word(r, big, "KEPLER", left + kepler_w / 2, kepler_caps - cap_top, LOGO, a);
+    title_word(r, big, "BELT", left + belt_dx + belt_w / 2, belt_caps - cap_top, LOGO, a);
+    title_asteroid(r, left + kepler_w + gap + small_rock / 2, baseline - small_rock / 2,
+                   small_rock, a, now, 1);
+    title_asteroid(r, left + big_rock / 2, rock_top + big_rock / 2, big_rock, a, now, 0);
+    int belt_y = rock_top + (int)big_rock - line + 20;   // the prompt goes under the big rock
+
+    // Once it's in: the prompt, breathing.
+    if (into > FADE_MS / 2) {
+        float p = into >= FADE_MS * 3 / 2 ? 1.0f : (float)(into - FADE_MS / 2) / FADE_MS;
+        float breathe = 0.6f + 0.4f * sinf(now / 450.0f);
+        title_word(r, small, "Press any key to continue", VIEW_WIDTH / 2, belt_y + line + 70,
+                   (SDL_Color){ 190, 200, 210, 255 }, (Uint8)(255 * p * breathe));
+    }
 }
 
 void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
     static char lines[SAVE_SLOTS + 2][96];
     const char* shown[SAVE_SLOTS + 2];
 
-    draw_backdrop(r);
+    draw_backdrop(r, font);
+    if (view == VIEW_TITLE) { draw_title(r, font); return; }
 
     if (view == VIEW_LOOK) {
         // A panel of five, each standing on a pad; the chosen one walks on the spot.
@@ -249,18 +407,20 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         draw_text(r, font, heading, px + 40, py + 30, accent, 0);
         draw_text(r, font, "How do you look?", px + 40, py + 80, white, 0);
 
+        tap_group(look_cursor, TAP_ROW, 1, 1);   // a click picks; a second begins
         for (int i = 0; i < LOOK_CHOICES; i++) {
             int cx = px + 40 + i * slot_w + slot_w / 2;
             int feet = py + 380;
             int chosen = i == look_cursor;
             SDL_Rect pad = { cx - 90, feet - 210, 180, 240 };
+            tap_item(pad, i);
             skin_button(r, pad, chosen ? SKIN_BUTTON_ON : SKIN_BUTTON_NORMAL);
             // The sprite's tile is TILE_SCREEN wide with the feet on its bottom edge.
             deck_art_character(r, cx - TILE_SCREEN / 2, feet - TILE_SCREEN, &looks[i],
                                FACE_DOWN, chosen, (Uint32)i * 173u,
                                (SDL_Color){ 255, 255, 255, 255 });
         }
-        draw_text(r, font, "Left / Right: choose   Enter: begin   Tab / X: five others   Esc: back",
+        draw_text(r, font, "Left / Right or click: choose   Enter or click again: begin   Tab / X: five others   Esc: back",
                   px + 40, py + panel_h - 60, dim, 0);
         return;
     }
@@ -304,6 +464,6 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
     }
 
     const char* intro[1] = { "" };
-    draw_list_screen(r, font, "SPACE GAME", intro, 1, shown, row_count, cursor,
+    draw_list_screen(r, font, "KEPLER BELT", intro, 1, shown, row_count, cursor,
                      "Enter: play    Del / X: delete a save");
 }

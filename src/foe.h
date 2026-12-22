@@ -12,7 +12,7 @@
    exactly as dangerous. The fallen come back a few days later. No graphics
    here. */
 
-#define FOE_MAX        48
+#define FOE_MAX       128
 #define FOE_RESPAWN_DAYS 3
 
 typedef enum {
@@ -72,6 +72,11 @@ int foe_at(int station, int x, int y);
 
 // One more, standing at (x, y) on `station`'s map (a cave's, say). 0 if full.
 int  foe_add(FoeKind kind, int station, int x, int y, int group);
+/* A one-off: someone sent to waylay you (a job's ambush). Their own group,
+   and once down they stay down; one still standing is gone by morning. */
+#define FOE_GROUP_AMBUSH 120
+int  foe_add_ambusher(FoeKind kind, int station, int x, int y);
+
 // Takes every foe off `station`'s map, alive or not.
 void foes_remove_station(int station);
 

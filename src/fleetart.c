@@ -7,37 +7,42 @@
 #define NAUTOLAN "assets/Foozle_2DS0014_Void_EnemyFleet_3/Nautolan/Designs - Base/PNGs"
 #define KLAED    "assets/Foozle_2DS0012_Void_EnemyFleet_1/Kla'ed/Base/PNGs"
 
-#define HULL(label, file) { label, { file, 64, 64, 1, 0 } }
+#define KLAED_ENG    "assets/Foozle_2DS0012_Void_EnemyFleet_1/Kla'ed/Engine/PNGs/Kla'ed - "
+#define NAIRAN_ENG   "assets/Foozle_2DS0013_Void_EnemyFleet_2/Nairan/Engine Effects/PNGs/Nairan - "
+#define NAUTOLAN_ENG "assets/Foozle_2DS0014_Void_EnemyFleet_3/Nautolan/Engine Effects/PNGs/Nautolan Ship - "
+
+// A hull, and the engine flame sheet drawn behind it (the same frame size).
+#define HULL(label, file, engine) { label, { file, 64, 64, 1, 0 }, engine }
 
 /* The light hulls come first in every line, so a pick can just choose a range.
    Heavier designs read as tougher from their art alone: every hull is drawn at
    the shared PIXEL_SCALE. */
 
 static const FleetHull KLAED_LINE[] = {
-    HULL("Scout",        KLAED "/Kla'ed - Scout - Base.png"),
-    HULL("Fighter",      KLAED "/Kla'ed - Fighter - Base.png"),
-    HULL("Bomber",       KLAED "/Kla'ed - Bomber - Base.png"),
-    HULL("Support ship", KLAED "/Kla'ed - Support ship - Base.png"),
-    HULL("Torpedo Ship", KLAED "/Kla'ed - Torpedo Ship - Base.png"),
-    HULL("Frigate",      KLAED "/Kla'ed - Frigate - Base.png"),
+    HULL("Scout",        KLAED "/Kla'ed - Scout - Base.png", KLAED_ENG "Scout - Engine.png"),
+    HULL("Fighter",      KLAED "/Kla'ed - Fighter - Base.png", KLAED_ENG "Fighter - Engine.png"),
+    HULL("Bomber",       KLAED "/Kla'ed - Bomber - Base.png", KLAED_ENG "Bomber - Engine.png"),
+    HULL("Support ship", KLAED "/Kla'ed - Support ship - Base.png", KLAED_ENG "Support ship - Engine.png"),
+    HULL("Torpedo Ship", KLAED "/Kla'ed - Torpedo Ship - Base.png", KLAED_ENG "Torpedo Ship - Engine.png"),
+    HULL("Frigate",      KLAED "/Kla'ed - Frigate - Base.png", KLAED_ENG "Frigate - Engine.png"),
 };
 
 static const FleetHull NAIRAN_LINE[] = {
-    HULL("Scout",        NAIRAN "/Nairan - Scout - Base.png"),
-    HULL("Fighter",      NAIRAN "/Nairan - Fighter - Base.png"),
-    HULL("Bomber",       NAIRAN "/Nairan - Bomber - Base.png"),
-    HULL("Support Ship", NAIRAN "/Nairan - Support Ship - Base.png"),
-    HULL("Torpedo Ship", NAIRAN "/Nairan - Torpedo Ship - Base.png"),
-    HULL("Frigate",      NAIRAN "/Nairan - Frigate - Base.png"),
+    HULL("Scout",        NAIRAN "/Nairan - Scout - Base.png", NAIRAN_ENG "Scout - Engine.png"),
+    HULL("Fighter",      NAIRAN "/Nairan - Fighter - Base.png", NAIRAN_ENG "Fighter - Engine.png"),
+    HULL("Bomber",       NAIRAN "/Nairan - Bomber - Base.png", NAIRAN_ENG "Bomber - Engine.png"),
+    HULL("Support Ship", NAIRAN "/Nairan - Support Ship - Base.png", NAIRAN_ENG "Support Ship - Engine.png"),
+    HULL("Torpedo Ship", NAIRAN "/Nairan - Torpedo Ship - Base.png", NAIRAN_ENG "Torpedo Ship - Engine.png"),
+    HULL("Frigate",      NAIRAN "/Nairan - Frigate - Base.png", NAIRAN_ENG "Frigate - Engine.png"),
 };
 
 static const FleetHull NAUTOLAN_LINE[] = {
-    HULL("Scout",        NAUTOLAN "/Nautolan Ship - Scout - Base.png"),
-    HULL("Fighter",      NAUTOLAN "/Nautolan Ship - Fighter - Base.png"),
-    HULL("Bomber",       NAUTOLAN "/Nautolan Ship - Bomber - Base.png"),
-    HULL("Support",      NAUTOLAN "/Nautolan Ship - Support - Base.png"),
-    HULL("Torpedo Ship", NAUTOLAN "/Nautolan Ship - Torpedo Ship.png"),
-    HULL("Frigate",      NAUTOLAN "/Nautolan Ship - Frigate - Base.png"),
+    HULL("Scout",        NAUTOLAN "/Nautolan Ship - Scout - Base.png", NAUTOLAN_ENG "Scout - Engine Effect.png"),
+    HULL("Fighter",      NAUTOLAN "/Nautolan Ship - Fighter - Base.png", NAUTOLAN_ENG "Fighter - Engine Effect.png"),
+    HULL("Bomber",       NAUTOLAN "/Nautolan Ship - Bomber - Base.png", NAUTOLAN_ENG "Bomber - Engine Effect.png"),
+    HULL("Support",      NAUTOLAN "/Nautolan Ship - Support - Base.png", NAUTOLAN_ENG "Support - Engine Effect.png"),
+    HULL("Torpedo Ship", NAUTOLAN "/Nautolan Ship - Torpedo Ship.png", NAUTOLAN_ENG "Torpedo Ship - Engine Effect.png"),
+    HULL("Frigate",      NAUTOLAN "/Nautolan Ship - Frigate - Base.png", NAUTOLAN_ENG "Frigate - Engine Effect.png"),
 };
 
 // Where the light hulls stop and the heavier ones begin in each line above.
@@ -109,6 +114,23 @@ int fleet_pick_heavy(FleetArt fleet) {
     line_of(fleet, &count);
     if (count <= LIGHT_HULLS) return count - 1;
     return LIGHT_HULLS + rand() % (count - LIGHT_HULLS);
+}
+
+FleetArt fleet_pick_line(void) { return (FleetArt)(rand() % FLEET_ART_COUNT); }
+
+int fleet_pick_flashy(int odds) { return odds > 0 && rand() % odds == 0; }
+
+/* One patrol design per station. The colours are kept off everyone else's
+   livery (npc.c leaves out the blues, greens and reds). */
+static const PoliceLook POLICE[] = {
+    { FLEET_NAUTOLAN, "Fighter", {  90, 125, 255, 255 } },   // Kestrel Port: royal blue
+    { FLEET_KLAED,    "Frigate", {  80, 235, 120, 255 } },   // Meridian: emerald
+    { FLEET_NAIRAN,   "Fighter", { 255,  85,  95, 255 } },   // Halcyon: crimson
+};
+
+const PoliceLook* fleet_police(int station) {
+    int n = (int)(sizeof(POLICE) / sizeof(POLICE[0]));
+    return &POLICE[station >= 0 && station < n ? station : 0];
 }
 
 int fleet_hull_named(FleetArt fleet, const char* name) {

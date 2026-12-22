@@ -22,7 +22,7 @@
     { "cable_spool", 18, 18, 0, 0, PLACE_FLOOR, GLOW_NONE },
     { "cargo_net", 30, 16, 0, 0, PLACE_FLOOR, GLOW_NONE },
     { "cat_bed", 20, 12, 0, 0, PLACE_FLOOR, GLOW_NONE },
-    { "centrifuge", 20, 20, 0, 0, PLACE_FLOOR, GLOW_NONE },
+    { "refiner", 20, 20, 0, 0, PLACE_FLOOR, GLOW_NONE },        // centrifuge art: refines ore in an ore trader's shop
     { "chair_amber", 16, 24, 0, 0, PLACE_FLOOR, GLOW_NONE },
     { "chair_captain", 18, 24, 0, 0, PLACE_FLOOR, GLOW_NONE },
     { "chair_captain_up", 18, 24, 0, 0, PLACE_FLOOR, GLOW_NONE },

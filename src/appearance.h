@@ -22,8 +22,10 @@ typedef struct {
     unsigned char skin;          // 0, or 1 .. SKIN_TONES
     unsigned char hair_hue;      // turn round the wheel, 256ths; 0 for none
     unsigned char outfit_hue;
-    unsigned char pad;
+    unsigned char flags;         // APPEAR_*
 } Appearance;
+
+#define APPEAR_SILVER_HAIR 1     // the hair gone white with age
 
 // Exactly one of the pack's crew, uncoloured.
 Appearance appearance_plain(Look look);

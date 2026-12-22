@@ -24,6 +24,8 @@ void skin_row(SDL_Renderer* r, SDL_Rect rect);
 
 typedef enum { SKIN_BUTTON_NORMAL, SKIN_BUTTON_ON, SKIN_BUTTON_OFF } SkinButton;
 void skin_button(SDL_Renderer* r, SDL_Rect rect, SkinButton state);
+// The bright edge round a chosen row or button, for one drawn some other way.
+void skin_chosen_edge(SDL_Renderer* r, SDL_Rect rect);
 
 // A meter, `fill` 0..1 of it lit in `color`.
 void skin_bar(SDL_Renderer* r, SDL_Rect rect, float fill, SDL_Color color);

@@ -1,4 +1,8 @@
 #include "station_draw.h"
+#include "story.h"
+#include "emote.h"
+#include "decor.h"
+#include "refine.h"
 #include "vfx.h"
 #include <string.h>
 #include "station_map.h"
@@ -37,8 +41,15 @@ void station_draw_hold_camera(int held, int x, int y) {
 
 void station_draw_camera(int* x, int* y) { *x = cam_x; *y = cam_y; }
 
+/* In a conversation the view slides down a little, putting you and whoever
+   you're talking to up in the clear above the dialogue box. Eased. */
+static int   lift_target = 0;
+static float lift_now = 0.0f;
+void station_draw_set_lift(int pixels) { lift_target = pixels; }
+int  station_draw_lift_now(void) { return (int)lift_now; }
+
 static void update_camera(const Walker* player) {
-    if (cam_held) return;
+    if (cam_held || !player) return;
     float px, py;
     walker_position(player, &px, &py);
 
@@ -63,6 +74,11 @@ static void update_camera(const Walker* player) {
         cam_y = -top_margin;
     else if (cam_y > map_h - VIEW_HEIGHT + bottom_margin)
         cam_y = map_h - VIEW_HEIGHT + bottom_margin;
+
+    // The lift goes on after the clamp: the deck can run out below, that's fine.
+    lift_now += (lift_target - lift_now) * 0.18f;
+    if (lift_now - lift_target < 0.5f && lift_now - lift_target > -0.5f) lift_now = (float)lift_target;
+    cam_y += (int)lift_now;
 }
 
 // Fills a rectangle given in art pixels, relative to a tile's screen corner.
@@ -140,6 +156,7 @@ static void draw_foes_on_row(SDL_Renderer* r, int row) {
         }
         int walking = combat_fighter_of_foe(i) >= 0 && combat_fighter(combat_fighter_of_foe(i))->state == FIGHTER_MOVING;
         Appearance plain = appearance_plain(look);
+        if (story_foe_look(i, &plain)) tint = (SDL_Color){ 255, 255, 255, 255 };   // a story's: as they are
         deck_art_character(r, sx, sy, &plain, facing, walking, (Uint32)i * 137u, tint);
     }
 }
@@ -181,8 +198,9 @@ static void build_signs(void) {
     for (int b = 0; b < station_map_building_count() && sign_count < SIGN_MAX; b++) {
         const Building* bd = station_map_building(b);
         Sign* sg = &signs[sign_count];
-        if (bd->kind == BUILDING_SHOP)          { sg->text = station_dest_name(bd->dest); sg->dest = bd->dest; }
+        if (bd->kind == BUILDING_SHOP)          { sg->text = geo_place_name(bd->district, bd->dest); sg->dest = bd->dest; }
         else if (bd->kind == BUILDING_FOR_SALE) { sg->text = "For Sale"; sg->dest = DEST_NONE; }
+        else if (bd->kind == BUILDING_HOSTEL)   { sg->text = "Hostel";   sg->dest = DEST_NONE; }
         else continue;
         sg->placard = 1;
         sg->icon = icon_for_dest(sg->dest);
@@ -310,13 +328,49 @@ static void draw_marker(SDL_Renderer* r, int sx, int sy, int step) {
                 art_fill(r, sx, sy, ox + x, oy + y, 1, 1, c.r, c.g, c.b, 255);
 }
 
+/* Over each ore refiner in view: how far along it is while it works, and a
+   bobbing check once there is refined ore waiting to be collected. */
+static void draw_refiner_marks(SDL_Renderer* r, int x0, int y0, int x1, int y1) {
+    int station = station_map_current();
+    for (int ty = y0; ty <= y1; ty++)
+      for (int tx = x0; tx <= x1; tx++) {
+        if (station_map_prop(tx, ty) == PROP_NONE || station_map_prop(tx, ty) == PROP_COVERED) continue;
+        int b = station_map_refiner_at(tx, ty);
+        if (b < 0) continue;
+        int sx = tx * TILE_SCREEN - cam_x, sy = ty * TILE_SCREEN - cam_y;
+        if (refine_waiting(station, b) > 0) {
+            // On a dark plate, so it reads over whatever stands behind.
+            SDL_Rect bar = { sx + 2, sy - TILE_SCREEN / 2 - 8, TILE_SCREEN - 4, 14 };
+            SDL_Rect plate = { bar.x - 4, bar.y - 4, bar.w + 8, bar.h + 8 };
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(r, 8, 12, 16, 230);
+            SDL_RenderFillRect(r, &plate);
+            SDL_SetRenderDrawColor(r, 230, 200, 80, 255);
+            SDL_RenderDrawRect(r, &plate);
+            skin_bar(r, bar, refine_progress(station, b), (SDL_Color){ 255, 210, 80, 255 });
+        } else if (refine_ready(station, b) > 0) {
+            int bob = (int)(4.0f * sinf(SDL_GetTicks() / 220.0f));
+            int size = TILE_SCREEN * 2 / 3;
+            skin_icon(r, ICON_CHECK, sx + (TILE_SCREEN - size) / 2, sy - TILE_SCREEN - 4 + bob, size,
+                      (SDL_Color){ 120, 240, 150, 255 });
+        }
+    }
+}
+
 static void draw_job_markers(SDL_Renderer* r, int x0, int y0, int x1, int y1) {
     int station = station_map_current();
+    // Night drops: the spot itself.
+    int dx[8], dy[8], drops = job_drop_spots(station, dx, dy, 8);
+    for (int k = 0; k < drops; k++)
+        if (dx[k] >= x0 && dx[k] <= x1 && dy[k] >= y0 && dy[k] <= y1)
+            draw_marker(r, dx[k] * TILE_SCREEN - cam_x, dy[k] * TILE_SCREEN - cam_y, 1);
     for (int i = 0; i < people_count(); i++) {
         const Person* p = people_get(i);
         if (p->station != station || !p->alive) continue;
         int step = job_step_with(i) >= 0;
-        if (!step && job_offered_by(i) < 0) continue;
+        int story = story_marker(i);   // a written quest's: '!' or '?'
+        if (story >= 0) step = step || story;
+        else if (!step && job_offered_by(i) < 0) continue;
         float fx, fy;
         Facing facing;
         int moving;
@@ -328,7 +382,7 @@ static void draw_job_markers(SDL_Renderer* r, int x0, int y0, int x1, int y1) {
 
 /* The ships on the bay's pads. Yours sit on a lit pad with your name for
    them; the one you fly is brighter still. */
-static void draw_bay(SDL_Renderer* r, TTF_Font* font) {
+static void draw_bay(SDL_Renderer* r) {
     for (int b = 0; b < station_map_berth_count(); b++) {
         BerthShip ship;
         bay_berth(b, &ship);
@@ -344,52 +398,27 @@ static void draw_bay(SDL_Renderer* r, TTF_Font* font) {
         int fx, fy, toward;
         station_map_berth_front(b, &fx, &fy, &toward);
 
-        if (ship.kind == BERTH_YOURS) {
-            // A lit border, pulsing gently.
-            float pulse = 0.75f + 0.25f * sinf(SDL_GetTicks() / 300.0f);
-            Uint8 a = (Uint8)((ship.active ? 230 : 150) * pulse);
-            SDL_SetRenderDrawColor(r, 90, 230, 140, a);
-            for (int k = 0; k < 4; k++) {
-                SDL_Rect edge = { sx0 + k + 6, sy0 + k + 6, w - 2 * k - 12, h - 2 * k - 12 };
-                SDL_RenderDrawRect(r, &edge);
-            }
-            SDL_SetRenderDrawColor(r, 90, 230, 140, 28);
-            SDL_Rect glow = { sx0 + 10, sy0 + 10, w - 20, h - 20 };
-            SDL_RenderFillRect(r, &glow);
-        }
-
         if (ship.kind != BERTH_EMPTY && ship.art.path) {
-            SDL_Texture* tex = sprite_load(r, ship.art.path);
+            SDL_Texture* tex = sprite_load(r, ship.flashy ? sprite_flashy(ship.art.path) : ship.art.path);
             if (tex) {
                 // The art has empty margin round the hull, so let the frame
                 // overhang the pad a little; the ship itself stays inside.
-                float fit = 1.4f * (float)((w / ship.span) - 24) * ship.span / (float)ship.art.frame_w;
-                // Parked nose to the aisle, so its length runs down the pad.
-                float deep = 1.2f * (float)(h - 24) / (float)ship.art.frame_h;
+                /* Parked nose to the aisle, its length down the pad; on a
+                   large pad, sideways along it, nose toward the way out. */
+                int sideways = station_map_berth_is_large(b);
+                float across = sideways ? (float)(h - 24) : (float)(w - 24);
+                float along  = sideways ? (float)(w - 24) : (float)(h - 24);
+                float fit = 1.4f * across / (float)ship.art.frame_w;
+                float deep = 1.2f * along / (float)ship.art.frame_h;
                 if (deep < fit) fit = deep;
                 float scale = fit < 1.5f * TILE_SCALE ? fit : 1.5f * TILE_SCALE;
-                // Parked nose-out, toward the aisle.
-                float angle = toward < 0 ? 1.5707963f : -1.5707963f;
-                SDL_Color tint = ship.kind == BERTH_YOURS ? (SDL_Color){ 255, 255, 255, 255 }
-                                                          : (SDL_Color){ 200, 200, 210, 255 };
+                float angle = sideways ? 0.0f : toward < 0 ? 1.5707963f : -1.5707963f;
+                SDL_Color tint = { 255, 255, 255, 255 };
                 sprite_draw_frame(r, tex, ship.art.frame_w, ship.art.frame_h, 0,
                                   sx0 + w / 2.0f, sy0 + h / 2.0f, scale, angle, tint);
             }
         }
 
-        if (ship.kind == BERTH_YOURS) {
-            // The name tag, on the aisle side.
-            char tag[64];
-            snprintf(tag, sizeof(tag), "%s%s", ship.label, ship.active ? "  *" : "");
-            int tw = 0, th = 0;
-            TTF_SizeText(font, tag, &tw, &th);
-            int tx = sx0 + w / 2 - tw / 2;
-            int ty = toward < 0 ? sy0 + h - th - 14 : sy0 + 14;
-            SDL_SetRenderDrawColor(r, 4, 26, 26, 200);
-            SDL_Rect back = { tx - 8, ty - 3, tw + 16, th + 6 };
-            SDL_RenderFillRect(r, &back);
-            draw_text(r, font, tag, tx, ty, ACCENT, 0);
-        }
     }
 }
 
@@ -407,7 +436,6 @@ typedef struct {
     char   text[40];
     Uint32 start;
     int    level;        // your level, not a skill
-    int    played;       // its effect has gone off
 } Popup;
 
 static Popup popups[POPUP_MAX];
@@ -426,7 +454,6 @@ static void take_popups(Uint32 now) {
         Popup* p = &popups[popup_count++];
         p->start = start;
         p->level = news == SKILL_NEWS_LEVEL;
-        p->played = 0;
         if (p->level) snprintf(p->text, sizeof(p->text), "+1 level");
         else          snprintf(p->text, sizeof(p->text), "+1 %s", skill_name((Skill)news));
     }
@@ -449,10 +476,10 @@ static void draw_popups(SDL_Renderer* r, TTF_Font* font, float px, float py) {
         }
         i++;
         if (age < 0) continue;
-        if (p->level && !p->played) {
-            vfx_spawn(VFX_DECK, VFX_LEVEL_UP, px + 0.5f, py + 0.95f, 0.0f, 1.3f, 0);
-            p->played = 1;
-        }
+        // A level's flourish rises round you, and goes where you go.
+        if (p->level)
+            vfx_draw_at(r, VFX_LEVEL_UP, (px + 0.5f) * TILE_SCREEN - cam_x, (py + 0.95f) * TILE_SCREEN - cam_y,
+                        0.0f, 1.3f, (Uint32)age, (SDL_Color){ 255, 255, 255, 255 });
         int alpha = age > POPUP_MS - POPUP_FADE_MS ? 255 * (POPUP_MS - age) / POPUP_FADE_MS : 255;
         SDL_Color c = p->level ? (SDL_Color){ 255, 215, 90, (Uint8)alpha }
                                : (SDL_Color){ 140, 235, 220, (Uint8)alpha };
@@ -474,11 +501,11 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     int y1 = (cam_y + VIEW_HEIGHT) / TILE_SCREEN + 1;
 
     // Doors open for whoever is near: the player, anyone about, any foe.
-    float px, py;
-    walker_position(player, &px, &py);
+    float px = -1000.0f, py = -1000.0f;   // nobody, far off the map
+    if (player) walker_position(player, &px, &py);
     int station = station_map_current();
     deck_art_doors_begin();
-    deck_art_doors_near(px, py);
+    if (player) deck_art_doors_near(px, py);
     for (int i = 0; i < people_count(); i++) {
         if (people_get(i)->station != station) continue;
         int tx, ty;
@@ -499,7 +526,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
 
     deck_art_marks(r, x0, y0, x1, y1, cam_x, cam_y);
     draw_placards(r);
-    draw_bay(r, font);
+    draw_bay(r);
 
     // People, top row first so anyone lower on screen stands in front. At
     // night those in bed lie on it, drawn a little flatter.
@@ -526,13 +553,19 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
                 int n = station_map_decor_nudge(tx, ty, DECOR_PROP);   // in the bed, wherever it is
                 deck_art_sleeper(r, sx + NUDGE_X(n) * TILE_SCREEN / 4, sy + NUDGE_Y(n) * TILE_SCREEN / 4, &look);
             }
-            else
-                deck_art_character(r, sx, sy, &look, facing, moving, (Uint32)i * 211u, PLAIN);
+            else {
+                int ex, ey, ew, eh;
+                emote_pose(i, &ex, &ey, &ew, &eh);   // a reaction, in a conversation
+                deck_art_character_posed(r, sx + ex, sy, &look, facing, moving, (Uint32)i * 211u, PLAIN,
+                                         -ey, ew, eh);
+            }
         }
         draw_foes_on_row(r, y);
-        if (!player_drawn && py <= (float)y) {
-            deck_art_character(r, (int)(px * TILE_SCREEN) - cam_x, (int)(py * TILE_SCREEN) - cam_y,
-                               &world.player.look, player->facing, player->moving, 0, PLAIN);
+        if (player && !player_drawn && py <= (float)y) {
+            int ex, ey, ew, eh;
+            emote_pose(EMOTE_YOU, &ex, &ey, &ew, &eh);
+            deck_art_character_posed(r, (int)(px * TILE_SCREEN) - cam_x + ex, (int)(py * TILE_SCREEN) - cam_y,
+                                     &world.player.look, player->facing, player->moving, 0, PLAIN, -ey, ew, eh);
             player_drawn = 1;
         }
         deck_art_door_fronts_on_row(r, y, x0, x1, cam_x, cam_y);
@@ -557,9 +590,11 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     // Effects glow: over the dark, not under it.
     vfx_draw(r, VFX_DECK, cam_x / (float)TILE_SCREEN, cam_y / (float)TILE_SCREEN,
              (float)TILE_SCREEN, 0.0f);
+    if (!player) return;   // a view of the place, nothing of yours
     draw_popups(r, font, px, py);
 
     draw_job_markers(r, x0, y0, x1, y1);
+    draw_refiner_marks(r, x0, y0, x1, y1);
 
     // A sign being read, over everything, so nobody stands in front of it.
     draw_sign_reading(r, font, px, py);

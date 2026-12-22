@@ -20,15 +20,15 @@
 #define PLAYER_TURN_SECONDS 0.95f  // a new character's turn; athletics shortens it
 #define FOE_TURN_SCALE      0.52f  // every foe's turn (foe.h) runs this much of its length
 #define FLEE_DISTANCE   12      // tiles from every foe and you got away
-#define JOIN_DISTANCE   8       // other foes this close join in
+#define JOIN_RADIUS     5       // tiles round you or the one who saw you: who else joins in
 #define AI_SEARCH       30      // how far a foe looks for a way to you
 // A turn is one thing: a walk, an attack, a cast or a wait. The next one
 // starts this far along after a walk, and after a wait more.
 #define HELD_ATTACK     0.30f   // no attack made
 #define HELD_MOVE       0.20f   // no move made
 
-#define GRID_W 256
-#define GRID_H 64
+#define GRID_W STATION_MAP_MAX_W
+#define GRID_H STATION_MAP_MAX_H
 
 static Fighter fighters[COMBATANT_MAX];
 static int     fighter_count = 0;
@@ -286,12 +286,17 @@ int combat_try_start(int x, int y, Facing facing) {
     credits_won = 0;
     add_player(x, y, facing);
 
-    int group = foe_get(noticed)->group;
+    /* The one who saw you, and whoever is within a few tiles of you or of
+       them: the rest of their group further off doesn't know yet. */
+    const Foe* seer = foe_get(noticed);
+    int sx = seer->x, sy = seer->y;
     for (int i = 0; i < foe_count(); i++) {
         const Foe* foe = foe_get(i);
         if (!foe->alive || foe->station != station) continue;
-        int near = manhattan(foe->x, foe->y, x, y) <= JOIN_DISTANCE;
-        if (foe->group != group && !near) continue;
+        int dxp = foe->x - x, dyp = foe->y - y, dxs = foe->x - sx, dys = foe->y - sy;
+        int near = dxp * dxp + dyp * dyp <= JOIN_RADIUS * JOIN_RADIUS ||
+                   dxs * dxs + dys * dys <= JOIN_RADIUS * JOIN_RADIUS;
+        if (i != noticed && !near) continue;
         add_foe(i);
         event(FX_NOTICE, &fighters[fighter_count - 1], NULL, -1);
     }
@@ -1022,12 +1027,28 @@ void combat_player_attack(int target) {
     begin_path(&fighters[0], px, py, n);
 }
 
+/* Who stops you running: anyone close, or anyone with a gun who has you in
+   their sights where they stand. */
+static int pins_you(const Fighter* f) {
+    const Fighter* you = &fighters[0];
+    if (!up(f) || f->foe < 0) return 0;
+    if (manhattan(f->x, f->y, you->x, you->y) < RUN_DISTANCE) return 1;
+    return weapon_def(f->weapon)->shape == ATTACK_SHOT && can_hit_from(f->weapon, f->x, f->y, you->x, you->y);
+}
+
 int combat_player_can_run(void) {
     if (!combat_player_ready()) return 0;
     for (int i = 1; i < fighter_count; i++)
-        if (up(&fighters[i]) && manhattan(fighters[i].x, fighters[i].y, fighters[0].x, fighters[0].y) <= RUN_DISTANCE)
-            return 0;
+        if (pins_you(&fighters[i])) return 0;
     return 1;
+}
+
+int combat_player_run_blocker(void) {
+    for (int i = 1; i < fighter_count; i++) {
+        if (!pins_you(&fighters[i])) continue;
+        return manhattan(fighters[i].x, fighters[i].y, fighters[0].x, fighters[0].y) < RUN_DISTANCE ? 1 : 2;
+    }
+    return 0;
 }
 
 void combat_player_run(void) {

@@ -4,6 +4,7 @@
 #include "world.h"
 
 #include <string.h>
+#include <stdlib.h>
 
 static const FoeDef DEFS[FOE_KIND_COUNT] = {
     //  name              hp  weapon               skl prot  turn  mv tier sight  cr      color          small
@@ -32,19 +33,19 @@ const FoeDef* foe_def(FoeKind kind) {
 
 /* Who stands where: a passage (counted from the hub), what, and how many. */
 static const struct { int station, passage; FoeKind kind; int count; } SPAWNS[] = {
-    { 0, 0, FOE_VERMIN, 2 },            // The Hub - Foundry Row
-    { 0, 1, FOE_THUG, 2 },              // Foundry Row - Far Reach
-    { 1, 0, FOE_VERMIN, 3 },            // Exchange - Old Spire
-    { 1, 1, FOE_THUG, 3 },              // Old Spire - Lantern Deck
-    { 2, 0, FOE_PIRATE, 2 },            // Gate Ward - Drift End
+    { 0, 0, FOE_VERMIN, 6 },            // The Hub - Foundry Row
+    { 0, 1, FOE_THUG, 6 },              // Foundry Row - Far Reach
+    { 1, 0, FOE_VERMIN, 6 },            // Exchange - Old Spire
+    { 1, 1, FOE_THUG, 6 },              // Old Spire - Lantern Deck
+    { 2, 0, FOE_PIRATE, 6 },            // Gate Ward - Drift End
     { 2, 0, FOE_PIRATE_CAPTAIN, 1 },
     // Machines someone has got into, among the rest.
-    { 0, 0, FOE_SWEEPER, 2 },
-    { 0, 1, FOE_DRONE, 1 },
-    { 1, 0, FOE_SWEEPER, 1 },
-    { 1, 0, FOE_DRONE, 1 },
-    { 1, 1, FOE_BUTLER, 2 },
-    { 2, 0, FOE_TURRET, 1 },
+    { 0, 0, FOE_SWEEPER, 4 },
+    { 0, 1, FOE_DRONE, 3 },
+    { 1, 0, FOE_SWEEPER, 2 },
+    { 1, 0, FOE_DRONE, 3 },
+    { 1, 1, FOE_BUTLER, 4 },
+    { 2, 0, FOE_TURRET, 2 },
 };
 #define SPAWN_COUNT ((int)(sizeof(SPAWNS) / sizeof(SPAWNS[0])))
 
@@ -63,6 +64,17 @@ static int near_district(int station, int x, int y, int clear) {
     for (int dy = -clear; dy <= clear; dy++)
         for (int dx = -clear; dx <= clear; dx++)
             if (station_map_district_at_in(station, x + dx, y + dy) >= 0) return 1;
+    return 0;
+}
+
+// Anyone on the station within `reach` tiles (straight line) of (x, y).
+static int near_any(int station, int x, int y, int reach) {
+    for (int i = 0; i < world.foe_count; i++) {
+        const Foe* f = &world.foes[i];
+        if (f->station != station) continue;
+        int dx = f->x - x, dy = f->y - y;
+        if (dx * dx + dy * dy < reach * reach) return 1;
+    }
     return 0;
 }
 
@@ -104,13 +116,35 @@ void foes_generate(void) {
         for (int t = 0; t < s; t++)
             if (SPAWNS[t].station == station && SPAWNS[t].passage == SPAWNS[s].passage) { group = t; break; }
 
-        for (int k = 0; k < SPAWNS[s].count && world.foe_count < FOE_MAX; k++) {
+        /* In packs of one to three, the packs spread through the passage
+           (halls, bends, dead ends) and well apart, so each is its own
+           fight: someone who sees you brings only those close by. */
+        int left = SPAWNS[s].count, cx = -1, cy = -1, in_pack = 0, pack = 0;
+        for (int k = 0; k < SPAWNS[s].count && world.foe_count < FOE_MAX; k++, left--) {
             int pick = -1;
-            for (int tries = 0; tries < 50; tries++) {
-                int i = roll(n);
-                if (!near_another(station, xs[i], ys[i])) { pick = i; break; }
+            if (in_pack < pack && cx >= 0) {
+                // The rest of the pack: close to its first.
+                for (int tries = 0; tries < 80 && pick < 0; tries++) {
+                    int i = roll(n);
+                    if (abs(xs[i] - cx) <= 3 && abs(ys[i] - cy) <= 3 && !near_another(station, xs[i], ys[i])) pick = i;
+                }
+                if (pick < 0)
+                    for (int i = 0; i < n && pick < 0; i++)
+                        if (abs(xs[i] - cx) <= 3 && abs(ys[i] - cy) <= 3 && !near_another(station, xs[i], ys[i])) pick = i;
             }
-            if (pick < 0) continue;
+            if (pick < 0) {
+                // A new pack: as far from everyone else as the dice find.
+                pack = 1 + roll(left < 3 ? left : 3);
+                in_pack = 0;
+                for (int spread = 9; spread >= 2 && pick < 0; spread -= 3)
+                    for (int tries = 0; tries < 120 && pick < 0; tries++) {
+                        int i = roll(n);
+                        if (!near_any(station, xs[i], ys[i], spread)) pick = i;
+                    }
+                if (pick < 0) continue;
+                cx = xs[pick]; cy = ys[pick];
+            }
+            in_pack++;
             Foe* f = &world.foes[world.foe_count++];
             f->kind = (unsigned char)SPAWNS[s].kind;
             f->alive = 1;
@@ -148,6 +182,24 @@ int foe_add(FoeKind kind, int station, int x, int y, int group) {
     return 1;
 }
 
+int foe_add_ambusher(FoeKind kind, int station, int x, int y) {
+    // A fallen ambusher's slot is used again, so they never pile up.
+    for (int i = 0; i < world.foe_count; i++) {
+        Foe* f = &world.foes[i];
+        if (f->group != FOE_GROUP_AMBUSH || f->alive) continue;
+        memset(f, 0, sizeof(*f));
+        f->kind = (unsigned char)kind;
+        f->alive = 1;
+        f->station = (signed char)station;
+        f->group = FOE_GROUP_AMBUSH;
+        f->x = f->home_x = (short)x;
+        f->y = f->home_y = (short)y;
+        f->facing = FACE_DOWN;
+        return 1;
+    }
+    return foe_add(kind, station, x, y, FOE_GROUP_AMBUSH);
+}
+
 void foes_remove_station(int station) {
     int n = 0;
     for (int i = 0; i < world.foe_count; i++)
@@ -158,6 +210,7 @@ void foes_remove_station(int station) {
 void foes_daily(int today) {
     for (int i = 0; i < world.foe_count; i++) {
         Foe* f = &world.foes[i];
+        if (f->group == FOE_GROUP_AMBUSH) { f->alive = 0; continue; }   // gone, one way or another
         if (f->alive) {
             // Wanderers drift home overnight.
             f->x = f->home_x;

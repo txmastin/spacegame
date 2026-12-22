@@ -24,6 +24,12 @@ typedef struct {
     short         work;          // building they keep a counter in, -1 if none
     short         day_x, day_y;
     short         night_x, night_y;
+    // Away from home, in another station's hostel: where to put them back.
+    unsigned char away;
+    signed char   from_station, from_district;
+    short         from_home, from_work;
+    short         from_day_x, from_day_y, from_night_x, from_night_y;
+    int           away_day;      // when they arrived
 } Person;
 
 // Fills world.people. Needs station_map_init() first.
@@ -75,5 +81,36 @@ int people_in_building(int station, int building, int out[], int max);
 
 // Someone who lives in `building`, or -1.
 int people_resident_of(int station, int building);
+
+/* ---- travellers ----
+
+   Someone you are flying somewhere walks at your heels on every station
+   you're on. Set -1 when nobody is. */
+void people_set_follower(int index);
+
+// Has them walk from (x, y) to their spot, as if just arrived there.
+void people_walk_from(int index, int x, int y);
+
+/* Moves someone to `station`'s hostel, remembering home; or, when it is
+   their home station, puts them back where they live. Returns 0 if the
+   hostel is full (they stay as they are). */
+int people_travel_to(int index, int station);
+
+/* Someone made for a story, standing at (x, y) day and night, belonging to
+   no faction. Returns their index, -1 if there is no room. */
+int people_add(int station, int district, const char* name, const char* title, int x, int y);
+// Takes someone out of the world for good (a story's extra, done with).
+// Their slot goes to the next people_add.
+void people_remove(int index);
+
+/* Someone come to stand at (x, y) on `station`, day and night, home
+   remembered: people_travel_to(index, their own station) sends them back. A
+   story's visitor, not a traveller: no bed needed. */
+int people_visit(int index, int station, int x, int y);
+// Where someone keeps to from now, day and night; they set off at once.
+void people_set_spot(int index, int x, int y);
+
+// How many more travellers `station`'s hostel has beds for.
+int people_hostel_room(int station);
 
 #endif // PEOPLE_H

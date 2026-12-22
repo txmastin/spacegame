@@ -91,4 +91,10 @@ int  mission_pending_reward(void);
 /* Text */
 void mission_describe(const Mission* m, char* out, size_t out_size);
 
+/* The contract as steps to tick off, for the journal: each step's words and
+   whether it is done. `finished`: it is over and paid. Returns how many. */
+#define MISSION_STEPS_MAX  2
+#define MISSION_STEP_TEXT  160
+int  mission_checklist(const Mission* m, int finished, char lines[][MISSION_STEP_TEXT], int done[], int max);
+
 #endif // MISSION_H

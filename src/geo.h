@@ -21,12 +21,14 @@ typedef enum {
     DEST_LOUNGE,     // a bar
     DEST_HANGAR,
     DEST_TRAM,
-    DEST_SHUTTLE,
+    DEST_POST,       // the port's place where the shuttle counter was: what it is depends on the station (geo_port_service)
     DEST_ARMORY,     // weapons and armor for on foot
     DEST_AUTHORITY,  // the Port Authority's office: bounties and kill work
     DEST_HELION,     // Helion Technologies' office: precious metals
     DEST_BACKROOM,   // the black market's door; not open to you yet
     DEST_ORDER,      // a Psionic Order hall: its teachers sell abilities
+    DEST_ASCENSION,  // the Center of Ascension and Declination (Meridian's port)
+    DEST_BROKER,     // the Commodity Broker (Halcyon's port)
     DEST_COUNT
 } StationDest;
 
@@ -78,5 +80,16 @@ int geo_shuttle_links(int station, int out[], int max);
 #define SHUTTLE_MINUTES  360
 
 const char* station_dest_name(StationDest dest);
+/* What a place is called in a given district: most go by what they are
+   ("Ship Outfitter"), a few have names of their own ("The Third Eye"). A
+   district of -1 gives the plain name. */
+const char* geo_place_name(int district, StationDest dest);
+/* What each station's port has where its shuttle terminal used to be: the
+   Post Office, the Center of Ascension and Declination, or the Commodity
+   Broker. (They take the terminal's turn when a station is laid out, so the
+   buildings, and the decor saved for them, stay put.) */
+StationDest geo_port_service(int station);
+// Whether that place has a name of its own (so no "the" before it).
+int geo_place_is_named(int district, StationDest dest);
 
 #endif // GEO_H

@@ -1,7 +1,7 @@
 CC = gcc
 # -MMD -MP emit .d files so objects rebuild when a header they include changes.
-CFLAGS = -Wall -Wextra -std=c99 -MMD -MP `sdl2-config --cflags`
-LDFLAGS = `sdl2-config --libs` -lSDL2_ttf -lSDL2_image -lm
+CFLAGS = -O2 -Wall -Wextra -std=c99 -MMD -MP `sdl2-config --cflags`
+LDFLAGS = `sdl2-config --libs` -lSDL2_ttf -lSDL2_image -lSDL2_mixer -lm
 SRC_DIR = src
 OBJ_DIR = obj
 
@@ -19,7 +19,7 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 
 # The world with no window: `make sim`, then ./sim [days] [seed] [-v]. Only the
 # graphics-free modules are linked, so the build fails if SDL creeps into them.
-WORLD_MODULES = geo faction decor station_map people walker clock world daily rumor \
+WORLD_MODULES = geo faction decor station_map people walker clock world daily rumor journal story mail broker \
                 artifact network influence credits foe skills gear combat job psionics technique food
 WORLD_OBJECTS = $(patsubst %, $(OBJ_DIR)/%.o, $(WORLD_MODULES))
 

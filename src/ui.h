@@ -76,12 +76,69 @@ void draw_list_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
                       const char* footer);
 
 // The same with an icon beside each choice; `icons` runs parallel to `lines`.
+/* The same as a dialogue box: centred at the foot of the screen, leaving the
+   middle (whoever is talking) clear. */
+// `mission` (may be NULL) runs parallel to `lines`: those about a mission or
+// contract are drawn in gold.
+void draw_dialog_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                        const char* const intro[], int intro_count,
+                        const char* const lines[], const unsigned char mission[],
+                        int count, int selected);
+/* For the next list drawn only: a coloured column at the right of each row
+   (a gain in green, a loss in red). Runs parallel to the list's lines; an
+   empty string leaves that row's blank. */
+void ui_list_tails(const char* const tails[], const SDL_Color colors[]);
+// The screen y of the last dialogue box's top edge.
+int ui_dialog_top(void);
 void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* title,
                             const char* const intro[], int intro_count,
                             const char* const lines[], const Icon icons[], int count,
                             int selected, const char* footer);
 
 // Draws a centred pause menu over the frozen scene. `icons` may be NULL.
+/* A screen of two columns side by side, each scrolled on its own: the
+   journal's tasks and diary. A row's style says how it reads. */
+enum { UI_ROW_NORMAL, UI_ROW_DIM, UI_ROW_HEAD, UI_ROW_TODO, UI_ROW_DONE, UI_ROW_FAILED };
+typedef struct {
+    const char* text;
+    Icon        icon;     // ICON_NONE for none (a TODO row draws an empty box)
+    unsigned char style;  // UI_ROW_*
+    unsigned char indent; // steps in from the column's edge
+    unsigned char more;   // the rest of the row above, wrapped: no icon or box of its own
+} UiRow;
+// Rows each column shows at once.
+int  ui_columns_visible(TTF_Font* font);
+void draw_columns_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                         const char* left_title, const UiRow* left, int left_count, int left_first,
+                         const char* right_title, const UiRow* right, int right_count, int right_first,
+                         int focus, const char* footer);
+// A column's width in pixels (0 left, 1 right), for wrapping text to it.
+int ui_columns_width(int column);
+/* One page of several, with tabs along the top (the journal): left and
+   right switch, and a click on a tab goes to it. */
+void draw_tabbed_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                        const char* const tabs[], int tab_count, int tab,
+                        const UiRow* rows, int count, int first, const char* footer);
+int  ui_page_width(void);
+int  ui_page_visible(TTF_Font* font);
+/* An open book (the journal): bookmarks for its tabs along the top, two
+   pages, the rows running from the left page on to the right. `spread`:
+   which pair of pages, from 0. */
+void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
+                      const char* const tabs[], int tab_count, int tab,
+                      const UiRow* rows, int count, int spread, const char* footer);
+int  ui_book_page_width(void);
+int  ui_book_page_lines(TTF_Font* font);
+/* A notepad, one sheet (the journal's to-do list): bookmarks for the tabs,
+   a heading, ruled lines, `page` the sheet's worth of rows shown. */
+void draw_notepad_screen(SDL_Renderer* renderer, TTF_Font* font, const char* heading,
+                         const char* const tabs[], int tab_count, int tab,
+                         const UiRow* rows, int count, int page, const char* footer);
+int  ui_notepad_width(void);
+int  ui_notepad_lines(TTF_Font* font);
+// How wide a line of text is in `font`, in pixels.
+int ui_text_width(TTF_Font* font, const char* text);
+
 void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
                      const char* const options[], const Icon icons[], int count, int selected);
 

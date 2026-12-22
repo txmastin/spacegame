@@ -1,0 +1,924 @@
+# Decor for station 2, from decorate mode (F2 in a station).
+size 232 60
+furniture
+prop 63 8 robot_sweeper 0 0 crate
+prop 69 8 recycler 0 0 crate
+prop 76 8 robot_sweeper 0 0 crate
+prop 100 8 bench 0 0 crate
+prop 109 8 lamp_floor 0 0 crate
+prop 111 8 plant_pot 0 0 crate
+prop 42 9 welding_sparks 0 0 crate
+prop 43 9 cable_spool 0 0 crate
+prop 51 9 robot_arm 0 0 crate
+prop 53 9 generator 0 0 crate
+prop 113 9 crate_green 0 0 crate
+prop 121 9 lab_bench 0 0 crate
+prop 54 10 battery_pack 0 0 crate
+prop 88 10 - 0 0 planter
+prop 113 10 crate_blue 0 0 crate
+prop 41 11 robot_arm_work 0 0 crate
+prop 54 11 gas_yellow 0 0 crate
+prop 113 11 crate_orange 0 0 crate
+prop 122 11 refiner 0 0 crate
+prop 137 11 toolbox 0 0 crate
+prop 138 11 barrel_grey 0 0 crate
+prop 139 11 pipe_leak 0 0 crate
+prop 41 12 loader_mech 0 0 crate
+prop 45 12 welding_sparks 0 0 crate
+prop 79 12 railing_short 0 0 crate
+prop 113 12 crate_long 0 0 crate
+prop 122 12 ration_crate 0 0 crate
+prop 140 12 crate_small 0 0 crate
+prop 41 13 loader_mech 0 0 crate
+prop 60 13 console_comms 0 0 crate
+prop 62 13 chair_captain 0 0 crate
+prop 70 13 console_alert 0 0 crate
+prop 72 13 chair_captain_up 0 0 crate
+prop 73 13 chair_captain 0 0 crate
+prop 79 13 bench 0 0 crate
+prop 98 13 specimen_embryo_live 0 0 crate
+prop 103 13 - 0 0 bed
+prop 105 13 - 0 0 bed
+prop 107 13 - 0 0 bed
+prop 113 13 container 0 0 crate
+prop 122 13 barrel_grey 0 0 crate
+prop 139 13 crate_med 0 0 crate
+prop 140 13 barrel_grey 0 0 crate
+prop 141 13 valve_wheel 0 0 crate
+prop 144 13 toolbox 0 0 crate
+prop 145 13 toolbox 0 0 crate
+prop 148 13 pipe_leak 0 0 crate
+prop 150 13 barrel_blue 0 0 crate
+prop 153 13 barrel_blue 0 0 crate
+prop 41 14 pallet 0 0 crate
+prop 47 14 robot_arm_work 0 0 crate
+prop 54 14 hand_cart 0 0 crate
+prop 60 14 chair_crew_up 0 0 crate
+prop 61 14 console_comms_on 0 0 crate
+prop 70 14 console_weapons 0 0 crate
+prop 73 14 chair_crew_up 0 0 crate
+prop 98 14 specimen_tentacle 0 0 crate
+prop 134 14 barrel_blue 0 0 crate
+prop 137 14 barrel_blue 0 0 crate
+prop 147 14 barrel_fuel 0 0 crate
+prop 153 14 crate_small 0 0 crate
+prop 159 14 railing_side 0 0 crate
+prop 41 15 cable_spool 0 0 crate
+prop 54 15 toolbox 0 0 crate
+prop 60 15 desk_terminal 0 0 crate
+prop 70 15 console_weapons_on 0 0 crate
+prop 73 15 chair_captain_up 0 0 crate
+prop 79 15 planter_peppers 0 0 crate
+prop 82 15 teleporter_pad 0 0 crate
+prop 98 15 centrifuge_spin 0 0 crate
+prop 103 15 bath_shower 0 0 crate
+prop 107 15 fridge 0 0 crate
+prop 113 15 cargo_net 0 0 crate
+prop 156 15 railing_side 0 0 crate
+prop 41 16 crate_long 0 0 crate
+prop 54 16 welding_sparks 0 0 crate
+prop 60 16 console_nav_on 0 0 crate
+prop 62 16 console_wide 0 0 crate
+prop 68 16 console_wide_on 0 0 crate
+prop 73 16 chair_crew 0 0 crate
+prop 79 16 planter_tomato 0 0 crate
+prop 93 16 computer_on 0 0 crate
+prop 97 16 hologram_person 0 0 crate
+prop 98 16 specimen_brain_live 0 0 crate
+prop 103 16 sofa 0 0 crate
+prop 105 16 - 0 0 table
+prop 113 16 crate_large 0 0 crate
+prop 135 16 crate_small 0 0 crate
+prop 139 16 pipe_leak 0 0 crate
+prop 144 16 crate_med 0 0 crate
+prop 148 16 pipe_leak 0 0 crate
+prop 158 16 steam_vent 0 0 crate
+prop 41 17 tool_bench 0 0 crate
+prop 60 17 console_nav 0 0 crate
+prop 64 17 holo_ship 0 0 crate
+prop 67 17 holo_table 0 0 crate
+prop 73 17 turret_dormant 0 0 crate
+prop 82 17 holo_planet 0 0 crate
+prop 93 17 server_rack_off 0 0 crate
+prop 94 17 chair_pilot 0 0 crate
+prop 96 17 chair_pilot_up 0 0 crate
+prop 97 17 grow_rack 0 0 crate
+prop 103 17 kitchen_counter 0 0 crate
+prop 107 17 toilet 0 0 crate
+prop 113 17 pallet 0 0 crate
+prop 147 17 steam_vent 0 0 crate
+prop 153 17 cable_spool 0 0 crate
+prop 158 17 crate_red 0 0 crate
+prop 41 18 generator_on 0 0 crate
+prop 54 18 gas_blue 0 0 crate
+prop 60 18 weapon_rack 0 0 crate
+prop 73 18 turret_dormant 0 0 crate
+prop 93 18 containment_egg 0 0 crate
+prop 98 18 specimen_embryo 0 0 crate
+prop 103 18 sink_clean 0 0 crate
+prop 107 18 kitchen_sink 0 0 crate
+prop 113 18 crate_stack 0 0 crate
+prop 134 18 toolbox 0 0 crate
+prop 141 18 crate_med 0 0 crate
+prop 142 18 barrel_blue 0 0 crate
+prop 35 19 fuel_pump 0 0 crate
+prop 41 19 - 0 0 planter
+prop 42 19 robot_arm_work 0 0 crate
+prop 44 19 toolbox 0 0 crate
+prop 49 19 drone_cargo 0 0 crate
+prop 50 19 hand_cart 0 0 crate
+prop 51 19 gas_red 0 0 crate
+prop 52 19 gas_blue 0 0 crate
+prop 53 19 gas_green 0 0 crate
+prop 54 19 - 0 0 planter
+prop 60 19 - 0 0 planter
+prop 61 19 star_map_table 0 0 crate
+prop 63 19 pilot_yoke 0 0 crate
+prop 64 19 chair_crew 0 0 crate
+prop 68 19 console_alarm 0 0 crate
+prop 70 19 locker_row 0 0 crate
+prop 72 19 pilot_yoke 0 0 crate
+prop 73 19 - 0 0 planter
+prop 93 19 - 0 0 planter
+prop 97 19 specimen_brain 0 0 crate
+prop 98 19 - 0 0 planter
+prop 113 19 - 0 0 planter
+prop 119 19 scanner_arch 0 0 crate
+prop 121 19 hand_cart 0 0 crate
+prop 122 19 - 0 0 planter
+prop 142 19 ration_crate 0 0 crate
+prop 158 19 crate_red 0 0 crate
+prop 35 20 gas_yellow 0 0 crate
+prop 78 20 - 0 0 planter
+prop 35 21 gas_red 0 0 crate
+prop 134 21 barrel_blue 0 0 crate
+prop 139 21 barrel_grey 0 0 crate
+prop 140 21 crate_small 0 0 crate
+prop 142 21 valve_wheel 0 0 crate
+prop 143 21 battery_pack 0 0 crate
+prop 144 21 robot_sweeper 0 0 crate
+prop 147 21 barrel_blue 0 0 crate
+prop 149 21 cable_spool 0 0 crate
+prop 153 21 battery_pack 0 0 crate
+prop 158 21 barrel_blue 0 0 crate
+prop 173 21 vending_machine 0 0 crate
+prop 176 21 water_cooler 0 0 crate
+prop 183 21 bench 0 0 crate
+prop 189 21 plant_pot 0 0 crate
+prop 193 21 food_dispenser 0 0 crate
+prop 216 21 water_cooler 0 0 crate
+prop 219 21 vending_off 0 0 crate
+prop 134 22 barrel_grey 0 0 crate
+prop 158 22 valve_wheel 0 0 crate
+prop 202 22 coffee_brew 0 0 crate
+prop 203 22 water_cooler 0 0 crate
+prop 204 22 table_mess_empty 0 0 crate
+prop 208 22 kitchen_sink 0 0 crate
+prop 222 22 - 0 0 bed
+prop 224 22 plant_pot 0 0 crate
+prop 225 22 space_cat_sleep 0 0 crate
+prop 228 22 - 0 0 bed
+prop 7 23 reactor_core 0 0 crate
+prop 51 23 recycler 0 0 crate
+prop 62 23 plant_tree 0 0 crate
+prop 93 23 trash_bin 0 0 crate
+prop 103 23 trash_bin 0 0 crate
+prop 114 23 water_cooler 0 0 crate
+prop 125 23 ration_crate 0 0 crate
+prop 129 23 crate_small 0 0 crate
+prop 202 23 mushroom_bed 0 0 crate
+prop 2 24 robot_arm 0 0 crate
+prop 131 24 railing_side 0 0 crate
+prop 133 24 crate_small 0 0 crate
+prop 135 24 barrel_blue 0 0 crate
+prop 158 24 railing_side 0 0 crate
+prop 202 24 coffee_brew 0 0 crate
+prop 208 24 trash_bin 0 0 crate
+prop 222 24 bookshelf 0 0 crate
+prop 228 24 nightstand 0 0 crate
+prop 2 25 crate_long 0 0 crate
+prop 127 25 crate_med 0 0 crate
+prop 158 25 barrel_grey 0 0 crate
+prop 202 25 water_cooler 0 0 crate
+prop 208 25 stool_metal 0 0 crate
+prop 225 25 - 0 0 table
+prop 228 25 coffee_machine 0 0 crate
+prop 2 26 crate_large 0 0 crate
+prop 158 26 steam_vent 0 0 crate
+prop 173 26 crate_small 0 0 crate
+prop 174 26 trash_bin 0 0 crate
+prop 175 26 crate_med 0 0 crate
+prop 177 26 toolbox 0 0 crate
+prop 182 26 - 0 0 bed
+prop 184 26 - 0 0 bed
+prop 186 26 - 0 0 bed
+prop 191 26 - 0 0 bed
+prop 193 26 plant_tree 0 0 crate
+prop 194 26 sofa 0 0 crate
+prop 197 26 - 0 0 bed
+prop 202 26 kitchen_counter 0 0 crate
+prop 208 26 fridge 0 0 crate
+prop 213 26 - 0 0 bed
+prop 217 26 - 0 0 bed
+prop 222 26 plant_tree 0 0 crate
+prop 228 26 coffee_brew 0 0 crate
+prop 35 27 turret_dormant 0 0 crate
+prop 128 27 ration_crate 0 0 crate
+prop 208 27 stove_cooking 0 0 crate
+prop 35 28 barrel_fuel 0 0 crate
+prop 128 28 steam_vent 0 0 crate
+prop 158 28 steam_vent 0 0 crate
+prop 182 28 bath_shower 0 0 crate
+prop 186 28 locker_grey 0 0 crate
+prop 191 28 bed_double 0 0 crate
+prop 197 28 locker_blue 0 0 crate
+prop 203 28 food_dispenser 0 0 crate
+prop 207 28 seed_trays 0 0 crate
+prop 213 28 trash_bin 0 0 crate
+prop 217 28 locker_blue 0 0 crate
+prop 223 28 cat_bed 0 0 crate
+prop 227 28 trash_bin 0 0 crate
+prop 228 28 guitar 0 0 crate
+prop 35 29 drone_cargo 0 0 crate
+prop 41 29 plant_pot 0 0 crate
+prop 45 29 fridge 0 0 crate
+prop 50 29 coffee_machine 0 0 crate
+prop 54 29 coffee_brew 0 0 crate
+prop 60 29 surgery_table 0 0 crate
+prop 65 29 sink_clean 0 0 crate
+prop 66 29 stretcher 0 0 crate
+prop 71 29 cat_bed 0 0 crate
+prop 75 29 space_cat_sleep 0 0 crate
+prop 80 29 - 0 0 planter
+prop 81 29 crate_small 0 0 crate
+prop 85 29 pallet 0 0 crate
+prop 87 29 - 0 0 planter
+prop 94 29 nightstand 0 0 crate
+prop 95 29 lamp_floor 0 0 crate
+prop 96 29 water_cooler 0 0 crate
+prop 100 29 plant_tree 0 0 crate
+prop 102 29 wardrobe 0 0 crate
+prop 104 29 nightstand 0 0 crate
+prop 110 29 stool_metal 0 0 crate
+prop 111 29 sofa 0 0 crate
+prop 113 29 water_cooler 0 0 crate
+prop 118 29 vending_machine 0 0 crate
+prop 120 29 vending_off 0 0 crate
+prop 122 29 food_dispenser 0 0 crate
+prop 182 29 lamp_floor 0 0 crate
+prop 184 29 - 0 0 table
+prop 191 29 lamp_floor 0 0 crate
+prop 194 29 - 0 0 table
+prop 197 29 nightstand 0 0 crate
+prop 35 30 gas_blue 0 0 crate
+prop 54 30 fridge 0 0 crate
+prop 60 30 cryo_pod_open 0 0 crate
+prop 66 30 cryo_pod_live 0 0 crate
+prop 75 30 fridge 0 0 crate
+prop 80 30 crate_stack 0 0 crate
+prop 109 30 cat_bed 0 0 crate
+prop 122 30 space_cat 0 0 crate
+prop 127 30 robot_sweeper 0 0 crate
+prop 159 30 toolbox 0 0 crate
+prop 171 30 trash_bin 0 0 crate
+prop 182 30 sofa 0 0 crate
+prop 186 30 kitchen_sink 0 0 crate
+prop 191 30 toilet 0 0 crate
+prop 197 30 bunk_stack 0 0 crate
+prop 41 31 - 0 0 bed
+prop 43 31 - 0 0 bed
+prop 45 31 - 0 0 bed
+prop 60 31 cryo_pod 0 0 crate
+prop 66 31 med_bed 0 0 crate
+prop 80 31 loader_mech 0 0 crate
+prop 87 31 crate_green 0 0 crate
+prop 93 31 - 0 0 bed
+prop 95 31 - 0 0 bed
+prop 97 31 planter_berries 0 0 crate
+prop 99 31 bed_double 0 0 crate
+prop 101 31 planter_herbs 0 0 crate
+prop 102 31 bunk_stack 0 0 crate
+prop 104 31 - 0 0 bed
+prop 109 31 arcade 0 0 crate
+prop 111 31 arcade_on 0 8 crate
+prop 182 31 kitchen_counter 0 0 crate
+prop 35 32 barrel_fuel 0 0 crate
+prop 50 32 - 0 0 bed
+prop 52 32 - 0 0 bed
+prop 54 32 - 0 0 bed
+prop 60 32 wheelchair 0 0 crate
+prop 61 32 iv_stand 0 0 crate
+prop 62 32 bio_bin 0 0 crate
+prop 63 32 scanner_arch 0 0 crate
+prop 65 32 med_cabinet 0 0 crate
+prop 71 32 - 0 0 bed
+prop 73 32 - 0 0 bed
+prop 75 32 - 0 0 bed
+prop 80 32 container 0 0 crate
+prop 87 32 drone_cargo 0 0 crate
+prop 113 32 coffee_table 0 6 crate
+prop 122 32 space_cat 0 0 crate
+prop 171 32 laundry_bin 0 0 crate
+prop 191 32 water_cooler 0 0 crate
+prop 197 32 planter_berries 0 0 crate
+prop 221 32 lamp_floor 0 0 crate
+prop 222 32 trash_bin 0 0 crate
+prop 2 33 hand_cart 0 0 crate
+prop 32 33 railing 0 0 crate
+prop 34 33 barrel_blue 0 0 crate
+prop 35 33 crate_small 0 0 crate
+prop 87 33 barrel_blue 0 0 crate
+prop 117 33 aquarium 0 1 crate
+prop 127 33 barrel_fuel 0 0 crate
+prop 159 33 barrel_blue 0 0 crate
+prop 182 33 toilet 0 0 crate
+prop 186 33 sink_clean 0 0 crate
+prop 191 33 wardrobe 0 0 crate
+prop 197 33 planter_herbs 0 0 crate
+prop 80 34 crate_long 0 0 crate
+prop 84 34 crate_large 0 0 crate
+prop 109 34 coffee_brew 0 0 crate
+prop 122 34 robot_butler 0 0 crate
+prop 127 34 valve_wheel 0 0 crate
+prop 41 35 bench 0 10 crate
+prop 44 35 food_dispenser 0 0 crate
+prop 87 35 crate_red 0 0 crate
+prop 92 35 lamp_floor 0 0 crate
+prop 96 35 plant_pot 0 0 crate
+prop 100 35 vending_off 0 0 crate
+prop 109 35 cat_bed 0 0 crate
+prop 111 35 table_mess 0 10 crate
+prop 119 35 robot_butler 0 0 crate
+prop 122 35 trash_bin 0 0 crate
+prop 127 35 battery_pack 0 0 crate
+prop 135 35 steam_vent 0 0 crate
+prop 158 35 crate_red 0 0 crate
+prop 54 36 vending_machine 0 0 crate
+prop 70 36 vending_machine 0 0 crate
+prop 80 36 cargo_net 0 0 crate
+prop 83 36 crate_stack 0 0 crate
+prop 87 36 ration_crate 0 0 crate
+prop 138 36 pipe_leak 0 0 crate
+prop 141 36 crate_small 0 0 crate
+prop 142 36 toolbox 0 0 crate
+prop 145 36 battery_pack 0 0 crate
+prop 146 36 battery_pack 0 0 crate
+prop 147 36 barrel_blue 0 0 crate
+prop 148 36 valve_wheel 0 0 crate
+prop 158 36 robot_sweeper 0 0 crate
+prop 80 37 crate_stack 0 0 crate
+prop 87 37 hand_cart 0 0 crate
+prop 109 37 guitar 0 0 crate
+prop 114 37 table_mess_empty 0 0 crate
+prop 128 37 crate_red 0 0 crate
+prop 130 37 valve_wheel 0 0 crate
+prop 131 37 barrel_grey 0 0 crate
+prop 132 37 crate_small 0 0 crate
+prop 133 37 pipe_leak 0 0 crate
+prop 139 37 toolbox 0 0 crate
+prop 142 37 crate_small 0 0 crate
+prop 151 37 toolbox 0 0 crate
+prop 152 37 steam_vent 0 0 crate
+prop 155 37 battery_pack 0 0 crate
+prop 162 37 cable_spool 0 0 crate
+prop 163 37 crate_small 0 0 crate
+prop 164 37 cable_spool 0 0 crate
+prop 165 37 crate_small 0 0 crate
+prop 166 37 crate_small 0 0 crate
+prop 182 37 vending_off 0 0 crate
+prop 80 38 crate_large 0 0 crate
+prop 87 38 crate_blue 0 0 crate
+prop 157 38 cable_spool 0 0 crate
+prop 168 38 barrel_grey 0 0 crate
+prop 211 38 water_cooler 0 0 crate
+prop 215 38 planter_berries 0 0 crate
+prop 226 38 sink_clean 0 0 crate
+prop 227 38 laundry_bin 0 0 crate
+prop 228 38 chair_amber 0 0 crate
+prop 80 39 crate_med 0 0 crate
+prop 87 39 barrel_toxic 0 0 crate
+prop 109 39 plant_pot 0 0 crate
+prop 122 39 lamp_floor 0 0 crate
+prop 136 39 crate_small 0 0 crate
+prop 140 39 valve_wheel 0 0 crate
+prop 150 39 crate_small 0 0 crate
+prop 202 39 stove 0 0 crate
+prop 206 39 stove_cooking 0 0 crate
+prop 221 39 privacy_screen 0 0 crate
+prop 228 39 stove 0 0 crate
+prop 41 40 stove 0 0 crate
+prop 45 40 chair_amber 0 0 crate
+prop 80 40 crate_orange 0 0 crate
+prop 93 40 crate_med 0 0 crate
+prop 94 40 - 0 0 bed
+prop 96 40 crate_small 0 0 crate
+prop 100 40 - 0 0 bed
+prop 102 40 crate_small 0 0 crate
+prop 103 40 - 0 0 bed
+prop 136 40 robot_sweeper 0 0 crate
+prop 139 40 barrel_blue 0 0 crate
+prop 142 40 barrel_grey 0 0 crate
+prop 147 40 barrel_blue 0 0 crate
+prop 150 40 toolbox 0 0 crate
+prop 202 40 laundry_bin 0 0 crate
+prop 206 40 chair_amber 0 0 crate
+prop 211 40 bed_double 0 0 crate
+prop 216 40 bunk_stack 0 0 crate
+prop 221 40 fridge 0 0 crate
+prop 45 41 desk_small 0 0 crate
+prop 50 41 valve_wheel 0 0 crate
+prop 54 41 recycler 0 0 crate
+prop 65 41 laundry_bin 0 0 crate
+prop 70 41 server_rack 0 0 crate
+prop 74 41 console_science_on 0 0 crate
+prop 80 41 barrel_fuel 0 0 crate
+prop 87 41 barrel_grey 0 0 crate
+prop 110 41 - 0 0 table
+prop 121 41 - 0 0 table
+prop 136 41 barrel_blue 0 0 crate
+prop 143 41 barrel_grey 0 0 crate
+prop 148 41 ration_crate 0 0 crate
+prop 202 41 privacy_screen 0 0 crate
+prop 204 41 - 0 0 table
+prop 211 41 wardrobe 0 0 crate
+prop 214 41 - 0 0 table
+prop 216 41 nightstand 0 0 crate
+prop 221 41 bath_shower 0 0 crate
+prop 225 41 - 0 0 table
+prop 228 41 kitchen_sink 0 0 crate
+prop 41 42 fridge 0 0 crate
+prop 43 42 - 0 0 table
+prop 45 42 stove_cooking 0 0 crate
+prop 50 42 water_tank 0 0 crate
+prop 54 42 steam_vent 0 0 crate
+prop 60 42 trash_bin 0 0 crate
+prop 63 42 - 0 0 table
+prop 65 42 guitar 0 0 crate
+prop 70 42 specimen_embryo 0 0 crate
+prop 75 42 containment_egg 0 0 crate
+prop 93 42 laundry_bin 0 0 crate
+prop 139 42 toolbox 0 0 crate
+prop 149 42 crate_red 0 0 crate
+prop 202 42 desk_small 0 0 crate
+prop 206 42 locker_blue 0 0 crate
+prop 211 42 planter_herbs 0 0 crate
+prop 216 42 locker_grey 0 0 crate
+prop 221 42 kitchen_counter 0 0 crate
+prop 228 42 nightstand 0 0 crate
+prop 45 43 locker_blue 0 0 crate
+prop 50 43 gas_blue 0 0 crate
+prop 54 43 steam_vent 0 0 crate
+prop 60 43 bookshelf 0 0 crate
+prop 65 43 locker_grey 0 0 crate
+prop 70 43 console_science 0 0 crate
+prop 93 43 laundry_bin 0 0 crate
+prop 140 43 crate_small 0 0 crate
+prop 145 43 crate_med 0 0 crate
+prop 150 43 barrel_grey 0 0 crate
+prop 171 43 - 0 0 planter
+prop 172 43 crate_orange 0 0 crate
+prop 174 43 barrel_grey 0 0 crate
+prop 180 43 crate_green 0 0 crate
+prop 181 43 - 0 0 planter
+prop 193 43 plant_pot 0 0 crate
+prop 50 44 turbine_fan 0 0 crate
+prop 52 44 coolant_tank 0 0 crate
+prop 54 44 battery_pack 0 0 crate
+prop 70 44 specimen_brain_live 0 0 crate
+prop 75 44 specimen_embryo_live 0 0 crate
+prop 137 44 battery_pack 0 0 crate
+prop 138 44 cable_spool 0 0 crate
+prop 145 44 crate_med 0 0 crate
+prop 150 44 crate_small 0 0 crate
+prop 187 44 - 0 0 table
+prop 196 44 - 0 0 table
+prop 202 44 - 0 0 bed
+prop 204 44 fridge 0 0 crate
+prop 206 44 - 0 0 bed
+prop 211 44 - 0 0 bed
+prop 213 44 - 0 0 bed
+prop 216 44 - 0 0 bed
+prop 221 44 - 0 0 bed
+prop 223 44 desk_small 0 0 crate
+prop 225 44 stove_cooking 0 0 crate
+prop 228 44 - 0 0 bed
+prop 41 45 - 0 0 bed
+prop 45 45 - 0 0 bed
+prop 50 45 gas_yellow 0 0 crate
+prop 51 45 coolant_bubbling 0 0 crate
+prop 53 45 pipe_leak 0 0 crate
+prop 60 45 - 0 0 bed
+prop 62 45 privacy_screen 0 0 crate
+prop 65 45 - 0 0 bed
+prop 70 45 lab_bench 0 0 crate
+prop 72 45 centrifuge_spin 0 0 crate
+prop 73 45 computer_tower 0 0 crate
+prop 74 45 centrifuge_spin 0 0 crate
+prop 75 45 specimen_brain 0 0 crate
+prop 80 45 food_dispenser 0 0 crate
+prop 85 45 plant_tree 0 0 crate
+prop 93 45 crate_med 0 0 crate
+prop 103 45 trash_bin 0 0 crate
+prop 104 45 barrel_blue 0 0 crate
+prop 149 45 robot_sweeper 0 0 crate
+prop 171 45 refiner 0 0 crate
+prop 149 46 cable_spool 0 0 crate
+prop 171 46 crate_large 0 0 crate
+prop 171 47 lab_bench 0 0 crate
+prop 181 47 centrifuge_spin 0 0 crate
+prop 148 48 valve_wheel 0 0 crate
+prop 171 48 centrifuge_spin 0 0 crate
+prop 172 48 crate_blue 0 0 crate
+prop 181 48 ration_crate 0 0 crate
+prop 204 48 robot_sweeper 0 0 crate
+prop 225 48 plant_tree 0 0 crate
+prop 226 48 recycler 0 0 crate
+prop 148 49 barrel_fuel 0 0 crate
+prop 148 51 crate_small 0 0 crate
+prop 145 52 pipe_leak 0 0 crate
+prop 150 52 railing_side 0 0 crate
+prop 151 52 toolbox 0 0 crate
+prop 152 52 crate_med 0 0 crate
+prop 152 53 barrel_grey 0 0 crate
+prop 144 54 crate_red 0 0 crate
+prop 152 54 cable_spool 0 0 crate
+prop 143 55 pipe_leak 0 0 crate
+prop 150 55 crate_red 0 0 crate
+prop 152 55 railing_side 0 0 crate
+prop 143 56 robot_sweeper 0 0 crate
+prop 152 56 barrel_fuel 0 0 crate
+prop 144 58 robot_sweeper 0 0 crate
+prop 145 58 steam_vent 0 0 crate
+prop 146 58 railing_side 0 0 crate
+prop 150 58 ration_crate 0 0 crate
+prop 151 58 barrel_grey 0 0 crate
+wall 56 6 fuse_box 0 0
+wall 69 6 poster_planet 0 0
+wall 75 6 viewport_planet 0 0
+wall 77 6 poster_ship 0 0
+wall 79 6 vent_wall 0 0
+wall 86 6 poster_safety 0 0
+wall 94 6 poster_hydro 0 0
+wall 97 6 sign_deck_1 0 0
+wall 107 6 sign_deck_2 0 0
+wall 41 7 sign_hazard 0 0
+wall 43 7 fuse_box 0 0
+wall 44 7 poster_safety 0 0
+wall 46 7 gauge_live 0 0
+wall 53 7 extinguisher 0 0
+wall 113 7 sign_deck_1 0 0
+wall 115 7 clock_wall 0 0
+wall 117 7 sign_deck_1 0 0
+wall 119 7 clock_wall 0 0
+wall 61 11 radar_wall 0 0
+wall 64 11 wall_screen_map 0 0
+wall 67 11 intercom 0 0
+wall 68 11 keypad 0 0
+wall 70 11 sign_deck_2 0 0
+wall 73 11 alarm_beacon 0 0
+wall 94 11 poster_planet 0 0
+wall 97 11 xray_wall 0 0
+wall 103 11 poster_hydro 0 0
+wall 104 11 intercom 0 0
+wall 106 11 poster_planet 0 0
+wall 107 11 poster_ship 0 0
+wall 141 11 pipe_elbow 0 0
+wall 144 11 wall_pipes 0 0
+wall 147 11 fuse_box 0 0
+wall 150 11 gauge_panel 0 0
+wall 152 11 sign_exit 0 0
+wall 153 11 sign_deck_1 0 0
+wall 134 12 sign_deck_2 0 0
+wall 135 12 sign_deck_3 0 0
+wall 155 12 pipe_h 0 0
+wall 157 12 pipe_v 0 0
+wall 159 12 pipe_v_rust 0 0
+wall 2 15 sign_exit 0 0
+wall 4 15 pipe_h_rust 0 0
+wall 15 15 pipe_h_rust 0 0
+wall 21 15 sign_hazard 0 0
+wall 26 15 alarm_beacon 0 0
+wall 27 15 extinguisher 0 0
+wall 28 15 sign_exit 0 0
+wall 149 18 pipe_elbow 0 0
+wall 170 19 poster_ship 0 0
+wall 171 19 poster_safety 0 0
+wall 172 19 poster_hydro 0 0
+wall 175 19 sign_deck_1 0 0
+wall 176 19 sign_deck_2 0 0
+wall 179 19 vent_wall 0 0
+wall 188 19 viewport_earth 0 0
+wall 191 19 sign_deck_3 0 0
+wall 214 19 sign_exit 0 0
+wall 215 19 intercom 0 0
+wall 203 20 poster_safety 0 0
+wall 204 20 poster_safety 0 0
+wall 205 20 poster_safety 0 0
+wall 208 20 poster_safety 0 0
+wall 222 20 intercom 0 0
+wall 223 20 poster_planet 0 0
+wall 224 20 poster_ship 0 0
+wall 225 20 poster_hydro 0 0
+wall 226 20 intercom 0 0
+wall 228 20 poster_planet 0 0
+wall 39 21 viewport 0 0
+wall 50 21 sign_deck_3 0 0
+wall 54 21 sign_exit 0 0
+wall 74 21 intercom 0 0
+wall 97 21 extinguisher 0 0
+wall 107 21 viewport 0 0
+wall 114 21 fuse_box 0 0
+wall 119 21 viewport_planet 0 0
+wall 127 21 wall_pipes 0 0
+wall 129 21 fuse_box 0 0
+wall 131 21 gauge_panel 0 0
+wall 133 21 sign_exit 0 0
+wall 183 24 viewport_planet 0 0
+wall 186 24 poster_ship 0 0
+wall 191 24 poster_ship 0 0
+wall 195 24 poster_hydro 0 0
+wall 197 24 intercom 0 0
+wall 214 24 poster_hydro 0 0
+wall 216 24 clock_wall 0 0
+wall 41 27 poster_ship 0 0
+wall 45 27 poster_planet 0 0
+wall 60 27 first_aid 0 0
+wall 61 27 first_aid 0 0
+wall 65 27 screen_text 0 0
+wall 80 27 sign_deck_3 0 0
+wall 81 27 sign_hazard 0 0
+wall 94 27 poster_hydro 0 0
+wall 96 27 intercom 0 0
+wall 100 27 poster_hydro 0 0
+wall 103 27 clock_wall 0 0
+wall 110 27 wall_shelf 0 0
+wall 112 27 poster_planet 0 2
+wall 113 27 sign_exit 0 0
+wall 117 27 viewport_stars 0 0
+wall 118 27 sign_exit 0 0
+wall 121 27 poster_ship 0 0
+wall 208 30 extinguisher 0 0
+wall 212 30 fuse_box 0 0
+wall 217 30 viewport_planet 0 0
+wall 41 33 poster_planet 0 2
+wall 93 33 poster_ship 0 0
+wall 95 33 viewport 0 0
+wall 97 33 poster_safety 0 0
+wall 101 33 poster_hydro 0 0
+wall 135 33 sign_deck_1 0 0
+wall 136 33 sign_deck_2 0 0
+wall 137 33 sign_deck_3 0 0
+wall 50 34 sign_deck_1 0 0
+wall 61 34 sign_deck_2 0 0
+wall 67 34 sign_deck_3 0 0
+wall 71 34 vent_wall 0 0
+wall 139 34 pipe_h 0 0
+wall 141 34 fuse_box 0 0
+wall 142 34 sign_exit 0 0
+wall 143 34 sign_deck_1 0 0
+wall 144 34 sign_deck_2 0 0
+wall 145 34 sign_deck_3 0 0
+wall 146 34 pipe_v 0 0
+wall 147 34 pipe_v_rust 0 0
+wall 150 34 pipe_elbow 0 0
+wall 129 35 fuse_box 0 0
+wall 130 35 sign_exit 0 0
+wall 131 35 sign_deck_1 0 0
+wall 132 35 sign_deck_2 0 0
+wall 152 35 sign_deck_3 0 0
+wall 154 35 pipe_h 0 0
+wall 156 35 fuse_box 0 0
+wall 157 35 sign_exit 0 0
+wall 160 35 sign_deck_1 0 0
+wall 161 35 sign_deck_2 0 0
+wall 162 35 sign_deck_3 0 0
+wall 163 35 pipe_v 0 0
+wall 164 35 pipe_v_rust 0 0
+wall 165 35 pipe_elbow 0 0
+wall 166 35 fuse_box 0 0
+wall 170 35 poster_planet 0 0
+wall 177 35 viewport_earth 0 0
+wall 186 35 sign_deck_2 0 0
+wall 187 35 sign_deck_3 0 0
+wall 192 35 sign_exit 0 0
+wall 196 35 intercom 0 0
+wall 211 36 poster_ship 0 0
+wall 215 36 poster_planet 0 0
+wall 222 36 poster_planet 0 0
+wall 41 38 poster_hydro 0 0
+wall 45 38 intercom 0 0
+wall 50 39 pipe_v 0 0
+wall 54 39 pipe_elbow 0 0
+wall 64 39 intercom 0 0
+wall 65 39 poster_planet 0 0
+wall 141 41 sign_exit 0 0
+wall 171 41 sign_deck_1 0 0
+wall 173 41 whiteboard 0 0
+wall 178 41 sign_deck_1 0 0
+wall 181 41 sign_deck_1 0 0
+wall 186 41 viewport_stars 0 0
+wall 187 41 sign_exit 0 0
+wall 189 41 poster_planet 0 0
+wall 196 41 poster_ship 0 0
+wall 81 43 sign_exit 0 0
+wall 82 43 intercom 0 0
+wall 83 43 extinguisher 0 0
+wall 84 43 fuse_box 0 0
+wall 85 43 poster_planet 0 0
+wall 205 46 extinguisher 0 0
+wall 220 46 fuse_box 0 0
+wall 223 46 poster_planet 0 0
+wall 224 46 poster_ship 0 0
+wall 227 46 poster_safety 0 0
+wall 229 46 poster_hydro 0 0
+wall 143 50 sign_deck_1 0 0
+wall 144 50 sign_deck_2 0 0
+wall 146 50 sign_deck_3 0 0
+wall 150 50 pipe_v 0 0
+wall 151 50 pipe_v_rust 0 0
+wall 152 50 pipe_elbow 0 0
+decal 71 8 floor_decal_arrow 0 0
+decal 48 9 cable_floor 0 0
+decal 49 9 floor_decal_arrow 0 0
+decal 94 9 robot_drone 0 0
+decal 116 9 floor_decal_arrow 0 0
+decal 101 10 floor_decal_arrow 0 0
+decal 114 11 floor_decal_arrow 0 0
+decal 137 11 warning_strip 0 0
+decal 140 11 oil_stain 0 0
+decal 47 12 oil_stain 0 0
+decal 137 13 cable_floor 0 0
+decal 146 13 warning_strip 0 0
+decal 44 14 cable_floor 0 0
+decal 135 14 oil_stain 0 0
+decal 139 14 cable_floor 0 0
+decal 158 14 warning_strip 0 0
+decal 116 15 floor_decal_arrow 0 0
+decal 134 15 oil_stain 0 0
+decal 142 15 cable_floor 0 0
+decal 149 15 warning_strip 0 0
+decal 151 15 oil_stain 0 0
+decal 143 16 cable_floor 0 0
+decal 145 16 warning_strip 0 0
+decal 148 16 oil_stain 0 0
+decal 152 16 cable_floor 0 0
+decal 66 17 floor_number 0 0
+decal 106 17 rug_round 0 0
+decal 139 17 warning_strip 0 0
+decal 145 17 oil_stain 0 0
+decal 151 17 cable_floor 0 0
+decal 118 18 floor_number 0 0
+decal 120 18 floor_number 0 0
+decal 139 18 warning_strip 0 0
+decal 151 18 oil_stain 0 0
+decal 90 19 robot_drone 0 0
+decal 103 19 rug_round 0 0
+decal 141 19 cable_floor 0 0
+decal 91 20 floor_decal_arrow 0 0
+decal 148 20 warning_strip 0 0
+decal 215 21 robot_drone 0 0
+decal 220 21 floor_decal_arrow 0 0
+decal 158 22 oil_stain 0 0
+decal 173 22 robot_drone 0 0
+decal 181 22 floor_decal_arrow 0 0
+decal 58 23 robot_drone 0 0
+decal 126 23 cable_floor 0 0
+decal 132 23 warning_strip 0 0
+decal 159 23 oil_stain 0 0
+decal 15 24 robot_drone 0 0
+decal 32 24 floor_decal_arrow 0 0
+decal 126 24 cable_floor 0 0
+decal 133 24 warning_strip 0 0
+decal 158 24 oil_stain 0 0
+decal 8 25 floor_decal_arrow 0 0
+decal 16 25 warning_strip 0 0
+decal 128 25 cable_floor 0 0
+decal 223 25 rug_round 0 0
+decal 8 26 warning_strip 0 0
+decal 15 26 floor_number 0 0
+decal 30 26 floor_number 0 0
+decal 4 27 robot_drone 0 0
+decal 176 27 oil_stain 0 0
+decal 216 27 rug_round 0 0
+decal 180 28 robot_drone 0 0
+decal 32 29 oil_stain 0 0
+decal 52 29 rug_round 0 0
+decal 74 29 rug_round 0 0
+decal 82 29 floor_number 0 0
+decal 117 29 rug_round 0 0
+decal 195 29 rug_round 0 0
+decal 2 30 floor_decal_arrow 0 0
+decal 127 30 warning_strip 0 0
+decal 175 30 oil_stain 0 0
+decal 2 31 oil_stain 0 0
+decal 42 31 rug_round 0 0
+decal 184 31 rug_round 0 0
+decal 176 32 oil_stain 0 0
+decal 182 32 rug_round 0 0
+decal 193 32 rug_round 0 0
+decal 58 33 floor_decal_arrow 0 0
+decal 91 33 robot_drone 0 0
+decal 69 35 floor_decal_arrow 0 0
+decal 94 35 robot_drone 0 0
+decal 111 35 rug_round 0 1
+decal 66 36 floor_decal_arrow 0 0
+decal 134 36 oil_stain 0 0
+decal 140 36 cable_floor 0 0
+decal 146 36 warning_strip 0 0
+decal 208 36 floor_decal_arrow 0 0
+decal 63 37 robot_drone 0 0
+decal 127 37 oil_stain 0 0
+decal 130 37 cable_floor 0 0
+decal 149 37 warning_strip 0 0
+decal 154 37 oil_stain 0 0
+decal 164 37 cable_floor 0 0
+decal 86 38 oil_stain 0 0
+decal 111 38 rug_round 0 0
+decal 115 38 rug_round 0 14
+decal 142 38 warning_strip 0 0
+decal 146 38 oil_stain 0 0
+decal 148 38 cable_floor 0 0
+decal 150 38 warning_strip 0 0
+decal 152 38 oil_stain 0 0
+decal 157 38 cable_floor 0 0
+decal 183 38 robot_drone 0 0
+decal 147 39 warning_strip 0 0
+decal 176 39 floor_decal_arrow 0 0
+decal 187 39 robot_drone 0 0
+decal 212 39 rug_round 0 0
+decal 144 40 oil_stain 0 0
+decal 209 40 floor_decal_arrow 0 0
+decal 103 41 oil_stain 0 0
+decal 136 41 cable_floor 0 0
+decal 205 41 rug_round 0 0
+decal 222 41 rug_round 0 0
+decal 94 42 oil_stain 0 0
+decal 51 43 warning_strip 0 0
+decal 53 43 oil_stain 0 0
+decal 118 43 rug_round 0 0
+decal 142 43 warning_strip 0 0
+decal 204 43 rug_round 0 0
+decal 228 43 rug_round 0 0
+decal 45 44 rug_round 0 0
+decal 60 44 rug_round 0 0
+decal 64 44 rug_round 0 0
+decal 89 44 floor_decal_arrow 0 0
+decal 94 44 oil_stain 0 0
+decal 103 44 oil_stain 0 0
+decal 107 44 robot_drone 0 0
+decal 188 44 rug_round 0 0
+decal 191 44 rug_round 0 0
+decal 81 45 floor_decal_arrow 0 0
+decal 87 45 robot_drone 0 0
+decal 149 45 oil_stain 0 0
+decal 194 45 rug_round 0 0
+decal 67 46 floor_decal_arrow 0 0
+decal 181 46 floor_decal_arrow 0 0
+decal 180 48 floor_number 0 0
+decal 189 48 rug_round 0 0
+decal 201 48 robot_drone 0 0
+decal 227 48 floor_decal_arrow 0 0
+decal 216 49 robot_drone 0 0
+decal 220 49 floor_decal_arrow 0 0
+decal 146 52 cable_floor 0 0
+decal 150 52 warning_strip 0 0
+decal 144 53 oil_stain 0 0
+decal 151 54 cable_floor 0 0
+decal 148 55 warning_strip 0 0
+decal 147 56 oil_stain 0 0
+decal 151 56 cable_floor 0 0
+decal 148 57 warning_strip 0 0
+top 45 10 papers 0 0
+top 49 10 datapad 0 0
+top 115 10 papers 0 0
+top 94 14 beaker_set 0 0
+top 204 22 mug 0 0
+top 225 25 mug 0 0
+top 202 26 plate_stack 0 0
+top 184 29 datapad 0 0
+top 194 29 plate_stack 0 0
+top 182 31 papers 0 0
+top 45 41 papers 0 0
+top 110 41 mug 0 0
+top 204 41 watering_can 0 0
+top 63 42 watering_can 0 0
+top 202 42 plate_stack 0 0
+top 111 44 plate_stack 0 0
+top 113 44 mug 0 0
+top 116 44 plate_stack 0 0
+top 117 44 mug 0 0
+top 118 44 plate_stack 0 0
+top 120 44 plate_stack 0 0
+top 121 44 mug 0 0
+top 187 44 plate_stack 0 0
+top 196 44 mug 0 0
+top 70 45 microscope 0 0
+top 171 47 datapad 0 0
+top 176 47 beaker_set 0 0
+top 177 47 microscope 0 0
+top 178 47 papers 0 0
+top 187 47 plate_stack 0 0
+top 188 47 mug 0 0
+top 192 47 plate_stack 0 0
+top 193 47 mug 0 0
+top 195 47 plate_stack 0 0

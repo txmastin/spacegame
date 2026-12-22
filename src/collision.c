@@ -9,6 +9,9 @@
 #include "credits.h"
 #include <stdlib.h>
 #include "ship.h"
+#include "arms.h"
+#include "shipfx.h"
+#include "fleetart.h"
 #include "npc.h"
 #include "bounty.h"
 #include "station.h"
@@ -32,8 +35,9 @@ static int check_circle_point(float cx, float cy, float radius, float px, float 
 // A rock worked out: it breaks apart about as big as it was.
 static void rock_breaks(const Asteroid* rock) {
     float size = rock->radius / 22.0f;
-    vfx_spawn(VFX_SPACE, VFX_ROCK_SHATTER, rock->x, rock->y, 0.0f, size, 0);
-    vfx_spawn(VFX_SPACE, VFX_EXPLOSION_SMALL, rock->x, rock->y, 0.0f, size * 0.6f, 60);
+    // A ring of shards flying out, in rock colours (the art is blue).
+    vfx_spawn_tinted(VFX_SPACE, VFX_ROCK_SHARDS, rock->x, rock->y, 0.0f, size, 0,
+                     (SDL_Color){ 230, 200, 170, 255 });
 }
 
 /* Bits of rock thrown off where a beam is cutting, a few a second rather
@@ -49,7 +53,10 @@ static void beam_chips(Uint32* last, float x, float y, Vfx kind, Uint32 now) {
 static void hostile_destroyed(Enemy* enemy, PlayerShip* player,
                               Fragment fragments[], int fcount,
                               int threat_level, Uint32 now) {
-    vfx_blast(VFX_SPACE, enemy->x, enemy->y, enemy->vx * VFX_PER_FRAME, enemy->vy * VFX_PER_FRAME, 1.0f);
+    // The hull breaks up as its pack drew it, with a smaller blast round it.
+    shipfx_wreck(fleet_hull((FleetArt)enemy->fleet, enemy->art)->sheet.path, enemy->flashy,
+                 enemy->x, enemy->y, enemy->vx, enemy->vy, enemy->angle);
+    vfx_blast(VFX_SPACE, enemy->x, enemy->y, enemy->vx * VFX_PER_FRAME, enemy->vy * VFX_PER_FRAME, 0.6f);
     switch (enemy->faction) {
         case FACTION_POLICE:
             bounty_add(BOUNTY_POLICE_KILL);
@@ -87,10 +94,87 @@ static void hit_civilian(NpcMiner* miner, int damage,
     NpcMiner wreck = *miner;   // the loot needs its position after it is cleared
 
     if (npc_take_damage(miner, damage, enemies, ecount)) {
-        vfx_blast(VFX_SPACE, wreck.x, wreck.y, wreck.vx * VFX_PER_FRAME, wreck.vy * VFX_PER_FRAME, 0.9f);
+        shipfx_wreck(fleet_hull((FleetArt)wreck.fleet, wreck.art)->sheet.path, wreck.flashy,
+                     wreck.x, wreck.y, wreck.vx, wreck.vy, wreck.angle);
+        vfx_blast(VFX_SPACE, wreck.x, wreck.y, wreck.vx * VFX_PER_FRAME, wreck.vy * VFX_PER_FRAME, 0.55f);
         npc_drop_loot(&wreck, fragments, fcount, threat_level, now);
         credits_add(150 + rand() % 250);   // salvage recovered on the spot
     }
+}
+
+/* Everything a hit needs to know to land, for the helpers below: set at the
+   top of each frame's collisions. */
+static struct {
+    PlayerShip* player;
+    Enemy* enemies;  int ecount;
+    NpcMiner* miners; int ncount;
+    Fragment* fragments; int fcount;
+    int threat;
+    Uint32 now;
+} hit;
+
+static void hurt_enemy(int j, int damage, int stun_ms) {
+    Enemy* e = &hit.enemies[j];
+    if (!e->alive) return;
+    e->health -= damage;
+    if (stun_ms > 0) e->stun_until = hit.now + (Uint32)stun_ms;
+    if (e->health <= 0)
+        hostile_destroyed(e, hit.player, hit.fragments, hit.fcount, hit.threat, hit.now);
+}
+
+static void hurt_miner(int j, int damage) {
+    if (!hit.miners[j].alive) return;
+    hit_civilian(&hit.miners[j], damage, hit.enemies, hit.ecount, hit.fragments, hit.fcount,
+                 hit.threat, hit.now);
+}
+
+/* A blast: everyone inside it takes the whole of it, bar `spare` (enemy j+1,
+   miner -(j+1)), the one it struck, which has had its hit already. */
+static void splash(float x, float y, float radius, int damage, int spare) {
+    float r2 = radius * radius;
+    for (int j = 0; j < hit.ecount; j++) {
+        if (!hit.enemies[j].alive || spare == j + 1) continue;
+        float dx = hit.enemies[j].x - x, dy = hit.enemies[j].y - y;
+        if (dx * dx + dy * dy < r2) hurt_enemy(j, damage, 0);
+    }
+    for (int j = 0; j < hit.ncount; j++) {
+        if (!hit.miners[j].alive || spare == -(j + 1)) continue;
+        float dx = hit.miners[j].x - x, dy = hit.miners[j].y - y;
+        if (dx * dx + dy * dy < r2) hurt_miner(j, damage);
+    }
+}
+
+// A shot of yours goes off where it is: its blast, and it is spent.
+static void detonate(Projectile* p, int spare) {
+    arms_shot_burst(p, p->x, p->y);
+    if (p->splash > 0.0f) splash(p->x, p->y, p->splash, p->damage, spare);
+    p->alive = 0;
+}
+
+/* Your shot reaching a ship (`id`: enemy j+1, miner -(j+1)). Returns 1 if the
+   shot is used up. A piercing shot remembers whom it is passing through, so
+   it lands once on each. */
+static int shot_lands(Projectile* p, int id) {
+    for (int k = 0; k < 4; k++) if (p->hits[k] == id) return 0;
+    for (int k = 3; k > 0; k--) p->hits[k] = p->hits[k - 1];
+    p->hits[0] = id;
+    if (p->kind == SHOT_ROUND) {
+        vfx_spawn(VFX_SPACE, VFX_LASER_HIT, p->x, p->y, p->angle, 1.0f, 0);
+    } else if (p->splash > 0.0f) {
+        // A direct hit, and the blast round it catches whoever else is near.
+        if (id > 0) hurt_enemy(id - 1, p->damage, p->stun_ms);
+        else        hurt_miner(-id - 1, p->damage);
+        detonate(p, id);
+        return 1;
+    } else {
+        arms_shot_burst(p, p->x, p->y);
+    }
+    if (id > 0) hurt_enemy(id - 1, p->damage, p->stun_ms);
+    else        hurt_miner(-id - 1, p->damage);
+    if (p->pierce < 0) return 0;
+    if (p->pierce > 0) { p->pierce--; return 0; }
+    p->alive = 0;
+    return 1;
 }
 
 void handle_collisions(
@@ -110,9 +194,26 @@ void handle_collisions(
         player->height
     };
 
+    hit.player = player;
+    hit.enemies = enemies;     hit.ecount = ecount;
+    hit.miners = miners;       hit.ncount = ncount;
+    hit.fragments = fragments; hit.fcount = fcount;
+    hit.threat = threat_level;
+    hit.now = current_time;
+
+    // The railgun and the arc have already hit: land them.
+    ArmsStrike strike;
+    while (arms_take_strike(&strike)) {
+        if (strike.target >= 0 && strike.target < ecount)
+            hurt_enemy(strike.target, strike.damage, (int)strike.stun_ms);
+        else if (strike.target < 0 && -strike.target - 1 < ncount)
+            hurt_miner(-strike.target - 1, strike.damage);
+    }
+
     // Projectile logic
     for (int i = 0; i < pcount; i++) {
         if (!projectiles[i].alive) continue;
+        if (projectiles[i].detonate) { detonate(&projectiles[i], 0); continue; }
 
         // Player hit by projectile: shields first, then the hull.
         if (projectiles[i].owner == 1 && check_collision_circle_rect(projectiles[i].x, projectiles[i].y, 2.0f, player_rect)) {
@@ -127,7 +228,14 @@ void handle_collisions(
                 vfx_spawn(VFX_SPACE, VFX_BULLET_HIT, projectiles[i].x, projectiles[i].y,
                           projectiles[i].angle, 1.0f, 0);
 
-            if (ship_take_damage(ENEMY_SHOT_DAMAGE, current_time)) {
+            int shield_was = ship_get() ? ship_get()->shield : 0;
+            int damage = arms_absorb(ENEMY_SHOT_DAMAGE, player->x + player->width / 2.0f,
+                                     player->y + player->height / 2.0f, projectiles[i].angle + 3.14159265f);
+            int lost = ship_take_damage(damage, current_time);
+            if (shield_was > 0 && ship_get() && ship_get()->shield == 0)   // the shield gives out
+                vfx_spawn(VFX_SPACE, VFX_STATIC_BURST, player->x + player->width / 2.0f,
+                          player->y + player->height / 2.0f, 0.0f, 0.8f, 0);
+            if (lost) {
                 // The hull is gone. Everything aboard goes with it.
                 player->destroyed = 1;
                 player->vx = player->vy = player->ax = player->ay = 0;
@@ -139,13 +247,17 @@ void handle_collisions(
             continue;
         }
 
-        // Projectiles hit asteroids (but don't damage them)
-        for (int j = 0; j < acount; j++) {
+        // Projectiles hit asteroids (but don't damage them). A wave rolls on through.
+        for (int j = 0; j < acount && projectiles[i].kind != SHOT_WAVE; j++) {
             if (!asteroids[j].alive) continue;
 
             if (check_circle_point(
                 asteroids[j].x, asteroids[j].y, asteroids[j].radius,
                 projectiles[i].x, projectiles[i].y)) {
+                if (projectiles[i].owner == 0 && projectiles[i].splash > 0.0f) {
+                    detonate(&projectiles[i], 0);
+                    break;
+                }
                 projectiles[i].alive = 0;
                 vfx_spawn(VFX_SPACE, VFX_MINING_CHIP, projectiles[i].x, projectiles[i].y,
                           0.0f, 0.8f, 0);
@@ -160,10 +272,11 @@ void handle_collisions(
             float dx = station_x(s) - projectiles[i].x;
             float dy = station_y(s) - projectiles[i].y;
             if (dx * dx + dy * dy < STATION_RADIUS * STATION_RADIUS) {
+                if (projectiles[i].splash > 0.0f) arms_shot_burst(&projectiles[i], projectiles[i].x, projectiles[i].y);
                 projectiles[i].alive = 0;
                 vfx_spawn(VFX_SPACE, VFX_BULLET_HIT, projectiles[i].x, projectiles[i].y,
                           projectiles[i].angle, 1.0f, 0);
-                if (station_take_damage(s, CANNON_DAMAGE, fragments, fcount, current_time))
+                if (station_take_damage(s, projectiles[i].damage, fragments, fcount, current_time))
                     vfx_blast(VFX_SPACE, station_x(s), station_y(s), 0.0f, 0.0f, 2.0f);
                 hit_port = 1;
             }
@@ -177,13 +290,9 @@ void handle_collisions(
 
                 float dx = miners[j].x - projectiles[i].x;
                 float dy = miners[j].y - projectiles[i].y;
-                if (dx * dx + dy * dy < ENEMY_HIT_RADIUS * ENEMY_HIT_RADIUS) {
-                    projectiles[i].alive = 0;
-                    vfx_spawn(VFX_SPACE, VFX_LASER_HIT, projectiles[i].x, projectiles[i].y,
-                              projectiles[i].angle, 1.0f, 0);
-                    hit_civilian(&miners[j], CANNON_DAMAGE, enemies, ecount,
-                                 fragments, fcount, threat_level, current_time);
-                    break;
+                float reach = ENEMY_HIT_RADIUS + projectiles[i].reach;
+                if (dx * dx + dy * dy < reach * reach) {
+                    if (shot_lands(&projectiles[i], -(j + 1))) break;
                 }
             }
         }
@@ -197,17 +306,10 @@ void handle_collisions(
                 float dx = enemies[j].x - projectiles[i].x;
                 float dy = enemies[j].y - projectiles[i].y;
                 float dist2 = dx * dx + dy * dy;
+                float reach = ENEMY_HIT_RADIUS + projectiles[i].reach;
 
-                if (dist2 < ENEMY_HIT_RADIUS * ENEMY_HIT_RADIUS) {
-                    projectiles[i].alive = 0;
-                    vfx_spawn(VFX_SPACE, VFX_LASER_HIT, projectiles[i].x, projectiles[i].y,
-                              projectiles[i].angle, 1.0f, 0);
-                    enemies[j].health -= CANNON_DAMAGE;
-
-                    if (enemies[j].health <= 0)
-                        hostile_destroyed(&enemies[j], player, fragments, fcount,
-                                          threat_level, current_time);
-                    break;
+                if (dist2 < reach * reach) {
+                    if (shot_lands(&projectiles[i], j + 1)) break;
                 }
             }
         }
@@ -231,7 +333,7 @@ void handle_collisions(
                 static Uint32 auto_chips = 0;
                 beam_chips(&auto_chips, beam.end_x, beam.end_y, VFX_MINING_CHIP, current_time);
 
-                if (current_time - last_auto_mine_time >= 1000) {
+                if (current_time - last_auto_mine_time >= (Uint32)MINING_CUT_MS[player->mining_size & 3]) {
                     last_auto_mine_time = current_time;
                     target->hits_taken++;
                     if (target->hits_taken >= target->hits_required) {
@@ -260,7 +362,7 @@ void handle_collisions(
                 Asteroid* target = &asteroids[beam.index];
                 target->being_mined = 1;
 
-                if (current_time - last_manual_mine_time >= 1000) {
+                if (current_time - last_manual_mine_time >= (Uint32)MINING_CUT_MS[player->mining_size & 3]) {
                     last_manual_mine_time = current_time;
                     target->hits_taken++;
                     if (target->hits_taken >= target->hits_required) {
@@ -276,14 +378,14 @@ void handle_collisions(
                 static Uint32 last_station_burn = 0;
                 if (current_time - last_station_burn >= MINING_BEAM_TICK_MS) {
                     last_station_burn = current_time;
-                    if (station_take_damage(beam.index, MINING_BEAM_DAMAGE, fragments, fcount, current_time))
+                    if (station_take_damage(beam.index, MINING_BEAM_HURTS[player->mining_size & 3], fragments, fcount, current_time))
                         vfx_blast(VFX_SPACE, station_x(beam.index), station_y(beam.index), 0.0f, 0.0f, 2.0f);
                 }
             } else if (beam.hit && beam.kind == BEAM_HIT_NPC) {
                 static Uint32 last_civilian_burn = 0;
                 if (current_time - last_civilian_burn >= MINING_BEAM_TICK_MS) {
                     last_civilian_burn = current_time;
-                    hit_civilian(&miners[beam.index], MINING_BEAM_DAMAGE,
+                    hit_civilian(&miners[beam.index], MINING_BEAM_HURTS[player->mining_size & 3],
                                  enemies, ecount, fragments, fcount,
                                  threat_level, current_time);
                 }
@@ -295,11 +397,45 @@ void handle_collisions(
                     last_beam_damage_time = current_time;
 
                     Enemy* target = &enemies[beam.index];
-                    target->health -= MINING_BEAM_DAMAGE;
+                    target->health -= MINING_BEAM_HURTS[player->mining_size & 3];
                     if (target->health <= 0)
                         hostile_destroyed(target, player, fragments, fcount,
                                           threat_level, current_time);
                 }
+            }
+        }
+    }
+
+    /* A beam laser mid-burst burns whatever ship or port it reaches, a tick
+       at a time. Rock only stops it: it is a weapon, not a mining tool. */
+    if (player->beam_firing) {
+        static Uint32 last_burn = 0;
+        PlayerShip probe = *player;
+        probe.mining_range = BEAM_LASER_RANGE[player->beam_size & 3];
+        MiningBeam beam = mining_trace_aimed(&probe, asteroids, acount, enemies, ecount, miners, ncount);
+        int hurt = BEAM_LASER_HURTS[player->beam_size & 3];
+        if (beam.hit && current_time - last_burn >= BEAM_LASER_TICK_MS) {
+            last_burn = current_time;
+            vfx_spawn(VFX_SPACE, beam.kind == BEAM_HIT_ASTEROID ? VFX_MINING_CHIP : VFX_HIT_SPARK,
+                      beam.end_x, beam.end_y, (float)(rand() % 628) / 100.0f, 0.7f, 0);
+            switch (beam.kind) {
+                case BEAM_HIT_ENEMY: {
+                    Enemy* target = &enemies[beam.index];
+                    target->health -= hurt;
+                    if (target->health <= 0)
+                        hostile_destroyed(target, player, fragments, fcount, threat_level, current_time);
+                    break;
+                }
+                case BEAM_HIT_NPC:
+                    hit_civilian(&miners[beam.index], hurt, enemies, ecount, fragments, fcount,
+                                 threat_level, current_time);
+                    break;
+                case BEAM_HIT_STATION:
+                    if (station_take_damage(beam.index, hurt, fragments, fcount, current_time))
+                        vfx_blast(VFX_SPACE, station_x(beam.index), station_y(beam.index), 0.0f, 0.0f, 2.0f);
+                    break;
+                default:
+                    break;
             }
         }
     }

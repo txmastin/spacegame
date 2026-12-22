@@ -2,11 +2,11 @@
 #include "ship.h"
 #include "cargo.h"
 
-#define FAB_MAX_LEVEL 2
+#define FAB_MAX_LEVEL 3
 
 // Seconds between smelts, and rounds produced per iron unit, by mark.
-static const Uint32 FAB_INTERVAL_MS[FAB_MAX_LEVEL + 1] = { 0, 2000, 1100 };
-static const int    FAB_ROUNDS[FAB_MAX_LEVEL + 1]      = { 0,    3,    5 };
+static const Uint32 FAB_INTERVAL_MS[FAB_MAX_LEVEL + 1] = { 0, 2000, 1100, 800 };
+static const int    FAB_ROUNDS[FAB_MAX_LEVEL + 1]      = { 0,    3,    5,   7 };
 
 static Uint32 last_smelt = 0;
 
@@ -23,7 +23,8 @@ void fabricator_update(Uint32 now) {
     last_smelt = now;
 
     if (ship_ammo() >= ship_ammo_capacity()) return;
-    if (cargo_take(ORE_IRON, 1) < 1) return;
+    // Raw iron first: it is smelting anyway. Refined will do.
+    if (cargo_take_raw(ORE_IRON, 1) < 1 && cargo_take(ORE_IRON, 1) < 1) return;
 
     ship_add_ammo(FAB_ROUNDS[level]);
 }

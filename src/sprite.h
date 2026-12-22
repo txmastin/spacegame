@@ -9,6 +9,11 @@
 
 // Loads (or returns the already-loaded) texture for `path`. NULL if it cannot
 // be read, which callers treat as "draw it the old way" rather than an error.
+/* Ship hulls are toned down as they load (sprite.c). The path this returns
+   loads the same hull with its paint as it came: for the rare flashy ship.
+   (Use it straight away: it is kept in a small ring.) */
+const char* sprite_flashy(const char* path);
+
 SDL_Texture* sprite_load(SDL_Renderer* renderer, const char* path);
 
 /* Draws a nose-up sprite centred on (cx, cy) in screen pixels, turned to face
@@ -34,6 +39,11 @@ void sprite_draw_frame_tail(SDL_Renderer* renderer, SDL_Texture* texture,
                             int frame_w, int frame_h, int frame,
                             float cx, float cy, float scale, float angle,
                             SDL_Color color, float keep);
+
+/* Part of a sheet, `src` in the file's own pixels, centred on (cx, cy) and
+   turned like a nose-up sprite: its top faces `angle`. */
+void sprite_draw_region(SDL_Renderer* renderer, SDL_Texture* texture, SDL_Rect src,
+                        float cx, float cy, float scale, float angle, SDL_Color color);
 
 /* Which frame a loop that started at `since` is showing at `now`. Each thing
    animates from its own birth, so a dozen of them on screen are not in step. */

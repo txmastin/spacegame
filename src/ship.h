@@ -6,7 +6,7 @@
 // Largest loadout any hull provides; the arrays below are sized to these, while
 // each ship class reports how many of them it actually has.
 #define HARDPOINT_MAX       4
-#define AUX_SLOT_MAX        8
+#define AUX_SLOT_MAX        9
 // Credits per point of hull restored at the outfitter.
 #define REPAIR_COST_PER_POINT 9
 
@@ -18,6 +18,22 @@ typedef enum {
     MODULE_NONE,
     MODULE_MINING_LASER,   // free with the base ship; manual unless automated
     MODULE_CANNON,         // ejects material as ammunition
+    MODULE_BEAM_LASER,     // a weapon: short bursts of beam, no ammunition
+    /* The rest of the armoury (arms.c says how each one fires). The ones that
+       shoot rounds draw on the cannon's magazine; the launchers carry their
+       own ordnance, bought by the box; the energy weapons need none. */
+    MODULE_AUTOCANNON,     // a hail of tracer rounds
+    MODULE_FLAK,           // a spread of pellets, short range
+    MODULE_RAILGUN,        // one slug, instantly, through everything in line
+    MODULE_PLASMA,         // a slow hot bolt that splashes
+    MODULE_SPINNER,        // spinning slugs that go through a target or two
+    MODULE_WAVE,           // a slow wide wave that passes through all it meets
+    MODULE_ION,            // a pulse that barely scratches but stalls a ship
+    MODULE_ARC,            // lightning that jumps from ship to ship
+    MODULE_ROCKET_POD,     // unguided rockets (rockets)
+    MODULE_SEEKER,         // homing missiles (rockets)
+    MODULE_TORPEDO,        // slow, heavy, a little guided (torpedoes)
+    MODULE_BOMB_RACK,      // a mine laid ahead, that goes off near a ship (bombs)
     MODULE_COUNT
 } ModuleType;
 
@@ -25,11 +41,51 @@ typedef enum {
 typedef enum {
     AUX_NONE,
     AUX_AUTO_MINER,        // fires the mining laser for you and extends its range
-    AUX_AUTO_LIMPET,       // reels in ore fragments so you need not fly into them
+    AUX_ROVER,       // reels in ore fragments so you need not fly into them
     AUX_AMMO_FAB,          // smelts iron from the hold into cannon rounds
     AUX_SHIELD,            // absorbs damage before the hull, recharging on its own
+    AUX_REFINER,           // refines raw ore in the hold as you go (refine.h)
+    AUX_POINT_DEFENSE,     // shoots down incoming rounds on its own
+    /* Abilities (all but the Sensor, which just runs): each one fitted is given
+       a key (1-4, or A B X Y on a pad), in the order of the slots, and has to
+       recharge after use. */
+    AUX_EMP,               // a pulse that stalls every ship near you
+    AUX_CLOAK,             // unseen until you fire or it runs out
+    AUX_BLINK,             // a short jump straight ahead
+    AUX_SCANNER,           // the Sensor, passive: hostiles on the HUD, and hollow asteroids found
+    AUX_DECOY,             // a hologram the hostiles shoot at instead
+    AUX_CHAFF,             // a cloud that throws their aim off
+    AUX_OVERDRIVE,         // every gun fires faster for a while
+    AUX_BARRIER,           // nothing gets through for a moment
     AUX_COUNT
 } AuxType;
+
+/* Every part comes in three sizes. A part fits a slot its own size or bigger.
+   For the auxiliaries the size is what the old marks were: a Shield M is the
+   old Shield Mk2. */
+typedef enum { SIZE_NONE, SIZE_S, SIZE_M, SIZE_L, SIZE_COUNT } PartSize;
+
+/* What a slot takes. Every hull has one power slot (its middle) and one
+   thruster slot (its stern), both of the hull's core size. */
+typedef enum { SLOT_HARDPOINT, SLOT_AUX, SLOT_POWER, SLOT_THRUSTER, SLOT_CLASS_COUNT } SlotClass;
+
+// The one kind of part that goes in a power or thruster slot.
+#define CORE_PART 1
+
+/* A part, wherever it is: `type` is a ModuleType for a hardpoint, an AuxType
+   for an auxiliary, CORE_PART for the core slots; 0 for none. */
+typedef struct {
+    unsigned char cls;    // SlotClass
+    unsigned char type;
+    unsigned char size;   // PartSize
+} PartSpec;
+
+// A part in a slot. Off, it draws no power and does nothing.
+typedef struct {
+    unsigned char type;   // 0: the slot is empty
+    unsigned char size;
+    unsigned char on;
+} Fitted;
 
 /* Hull types the player can fly: the Kla'ed line, smallest first. Each is named
    for the art it flies in, so a class and its sprite can never drift apart. */
@@ -73,6 +129,13 @@ typedef struct {
     SpriteSheet shield;
     SpriteSheet cannon;
     SpriteSheet beam;
+
+    /* Slot sizes: hardpoints from the nose back, auxiliaries in order, and
+       the core (power and thrusters). Mass sets how hard thrusters push it. */
+    unsigned char hardpoint_size[HARDPOINT_MAX];
+    unsigned char aux_size[AUX_SLOT_MAX];
+    unsigned char core_size;
+    float         mass;
 } ShipClassDef;
 
 typedef struct {
@@ -83,29 +146,57 @@ typedef struct {
     int        shield;                    // absorbed before the hull takes any
     int        hardpoint_count;           // how many of the arrays below are real
     int        aux_slot_count;
-    ModuleType hardpoint[HARDPOINT_MAX];
-    AuxType    aux[AUX_SLOT_MAX];
-    int        aux_level[AUX_SLOT_MAX];   // mark of the module in each aux slot
+    Fitted     hardpoint[HARDPOINT_MAX];
+    Fitted     aux[AUX_SLOT_MAX];
+    Fitted     power;                     // the Power System, in the middle
+    Fitted     thruster;                  // at the stern
     int        ammo;                      // cannon rounds in the magazine
+    int        ordnance[3];               // launcher stores: ORDNANCE_*
+    int        style;                     // whose design: SHIP_STYLE_* (its art)
 } Ship;
+
+/* Every class comes in each of the three shipwrights' styles: the same hull,
+   the same numbers, drawn in their own art. (The order matches fleetart.h.) */
+enum { SHIP_STYLE_KLAED, SHIP_STYLE_NAIRAN, SHIP_STYLE_NAUTOLAN, SHIP_STYLE_COUNT };
+const char* ship_style_name(int style);
+
+/* A look: a class in a style, as one number (for anything that draws a hull
+   and was handed a class before). A plain class number is its Kla'ed look. */
+#define SHIP_LOOK(cls, style) ((int)(cls) + (style) * SHIP_CLASS_COUNT)
+#define SHIP_LOOK_COUNT       (SHIP_CLASS_COUNT * SHIP_STYLE_COUNT)
+#define SHIP_LOOK_CLASS(look) ((ShipClass)((look) % SHIP_CLASS_COUNT))
+#define SHIP_LOOK_STYLE(look) ((look) / SHIP_CLASS_COUNT)
+int                ship_look_of(const Ship* ship);
+const SpriteSheet* ship_look_hull(int look);
+const SpriteSheet* ship_look_shield(int look);   // path NULL: no envelope art, the plain bubble
+const char*        ship_look_engine(int look);   // the engine flame sheet
+
+// Spare parts, fleet-wide: bought and not fitted, or taken off a hull.
+#define STORAGE_MAX 48
 
 /* What a store row sells. */
 typedef enum {
-    STORE_MODULE,
-    STORE_AUX,
-    STORE_AMMO      // a consumable: buyable again and again, never "owned"
+    STORE_PART,
+    STORE_AMMO      // a consumable: buyable again and again
 } StoreKind;
 
 typedef struct {
-    const char* name;
+    char        name[32];
     int         price;
     StoreKind   kind;
-    ModuleType  module;
-    AuxType     aux;
-    int         aux_level;
-    ShipClass   ship_class;
+    PartSpec    part;          // STORE_PART only
     int         ammo_rounds;   // STORE_AMMO only
+    int         ordnance;      // STORE_AMMO: -1 cannon rounds, else ORDNANCE_*
 } StoreItem;
+
+/* What the launchers fire, carried apart from the cannon's rounds. */
+enum { ORDNANCE_ROCKET, ORDNANCE_TORPEDO, ORDNANCE_BOMB, ORDNANCE_COUNT };
+const char* ordnance_name(int kind);       // "Rockets"
+int   ship_ordnance(int kind);
+int   ship_ordnance_capacity(int kind);
+int   ship_use_ordnance(int kind);         // 1 if one was there and spent
+// Whether an aux part is an ability, fired from its own key.
+int   aux_is_ability(AuxType type);
 
 // You can own several hulls at once and fit them differently.
 #define FLEET_MAX 8
@@ -126,6 +217,8 @@ int         shipyard_count(void);
 const ShipClassDef* shipyard_get(int index);
 int         shipyard_price(int index);
 int         shipyard_buy(int index);   // 1 on success; the new hull becomes active
+int         shipyard_look(int index);  // the class and style that row sells (SHIP_LOOK)
+const char* shipyard_name(int index);  // "Nairan Scout"
 
 // Slot counts of the hull currently flown; 0 when the ship is gone.
 int   ship_hardpoint_count(void);
@@ -144,14 +237,29 @@ float ship_mining_range(void);
 int   ship_mining_is_automatic(void);
 int   ship_has_module(ModuleType type);
 
-// Mark of `type` fitted to an auxiliary slot, or 0 if none is installed.
+// Size of `type` fitted to an auxiliary slot and switched on, or 0 if none.
 int   ship_aux_level(AuxType type);
 
-// Reach of the fitted limpet, or 0 when the ship has none.
-float ship_limpet_range(void);
+// Size of the largest switched-on hardpoint module of `type`, 0 if none.
+int   ship_module_size(ModuleType type);
 
-// How many limpet drones the fitted module launches.
-int   ship_limpet_drones(void);
+/* Power, in kW: what the Power System gives and what the parts switched on
+   take. Never more taken than given: switching on refuses past the budget. */
+int   ship_power_supply_of(const Ship* ship);
+int   ship_power_draw_of(const Ship* ship);
+
+// Thrust over mass: what one frame of full burn adds to the speed. 0 with no
+// thrusters running.
+float ship_acceleration(void);
+
+// Why this hull can't fly, or NULL if it can.
+const char* ship_flight_problem(void);
+
+// Reach of the fitted rover, or 0 when the ship has none.
+float ship_rover_range(void);
+
+// How many rover drones the fitted module launches.
+int   ship_rover_drones(void);
 
 /* Hull and shields. Hull damage persists across docking and is only undone by
    paying for repairs; shields refill on their own once you stop taking fire. */
@@ -191,12 +299,39 @@ int              ship_store_buy(int index);   // 1 on success
 
 /* Installing. Buying a part puts it in storage; fitting it is a separate step,
    so the outfitter can ask rather than decide for you. */
-int ship_can_install(const StoreItem* item);   // is there room for it right now
-int ship_install(const StoreItem* item);       // fits it; 1 on success
+int ship_can_install(const StoreItem* item);   // is there an empty slot for it right now
+int ship_install(const StoreItem* item);       // fits it: 1 switched on, 2 fitted but off, 0 failed
 
-/* Loadout: advance a slot to the next compatible module the player owns. */
-int ship_cycle_hardpoint(int index);
-int ship_cycle_aux(int index);
+/* Slots of one hull, numbered: 0 the power slot, 1 the thrusters, then the
+   hardpoints, then the auxiliaries. */
+int        ship_slot_count(const Ship* ship);
+SlotClass  ship_slot_class(const Ship* ship, int slot);
+int        ship_slot_index(const Ship* ship, int slot);    // within its class
+int        ship_slot_size(const Ship* ship, int slot);
+Fitted*    ship_slot(Ship* ship, int slot);
+PartSpec   ship_slot_part(const Ship* ship, int slot);     // type 0 if empty
+
+/* Fitting. A part fits a slot of its class its size or bigger; whatever was
+   there goes back to storage. It comes on if the power allows, else off. */
+int  ship_part_fits(const Ship* ship, int slot, PartSpec part);
+int  ship_fit(Ship* ship, int slot, int stored);   // 1 on, 2 fitted but off, 0 failed
+int  ship_unfit(Ship* ship, int slot);             // to storage; 0 if storage is full
+/* Switches a slot's part on or off. Refuses to switch on past the budget
+   (returns 0); the Power System itself is always on. */
+int  ship_toggle(Ship* ship, int slot);
+
+int             ship_storage_count(void);
+const PartSpec* ship_storage_get(int index);
+int             ship_storage_has(PartSpec part);    // how many of this exact part
+
+/* Parts in words, and their power. */
+const char* part_name(PartSpec part);              // "Shield (M)"
+const char* part_base_name(PartSpec part);         // "Shield"
+const char* slot_class_name(SlotClass cls);        // "Hardpoint"
+char        size_letter(int size);                 // 'S', 'M', 'L'
+int         part_power_draw(PartSpec part);        // kW taken; 0 for the Power System
+int         part_power_supply(PartSpec part);      // kW given; Power Systems only
+float       part_thrust(PartSpec part);            // thrusters only
 
 const char* module_name(ModuleType type);
 const char* aux_name(AuxType type, int level);

@@ -23,15 +23,20 @@ typedef struct {
     int   step_x, step_y;      // a direction newly pressed this frame (WASD,
                                // arrows, D-pad or stick): moves a tile cursor
     int   hardpoint[HARDPOINT_MAX];   // see hardpoint bindings in input.c
+    int   ability[4];          // an ability key pressed this frame: 1-4, or A B X Y
 
     /* aiming */
     AimSource aim_source;
     float aim_x, aim_y;        // stick direction, valid while aim_active
     int   aim_active;          // stick is deflected past its deadzone
     int   mouse_x, mouse_y;
+    int   pointed;             // a click or tap landed on a menu item this frame
+    int   clicked;             // one landed on no menu item: on the world, at
+    int   click_x, click_y;    //   these screen coordinates
 
     /* edge-triggered */
     int menu_up, menu_down, menu_confirm, menu_cancel;
+    int menu_jump;          // a TAP_FREE screen: put the cursor on item menu_jump - 1 (0: no jump)
     int menu_left, menu_right;   // switching tabs on a screen
     int pause, interact, launch;
     int toggle_contracts, toggle_hold;   // collapse/expand the flight HUD boxes

@@ -140,9 +140,12 @@ int combat_in_reach(int x, int y);
 void combat_player_move(int x, int y);
 void combat_player_attack(int fighter);   // walks first if it must; a sweep hits all in reach
 void combat_player_wait(void);            // spends the turn doing nothing
-// Running off: only with no foe within RUN_DISTANCE tiles of you.
-#define RUN_DISTANCE 6
+/* Running off: only with every foe at least RUN_DISTANCE tiles away, and
+   none with a gun that has you in its sights. */
+#define RUN_DISTANCE 4
 int  combat_player_can_run(void);
+// Why not: 0 nothing stops you, 1 someone too close, 2 someone with a clear shot.
+int  combat_player_run_blocker(void);
 void combat_player_run(void);             // the fight ends, you got away
 void combat_player_switch_weapon(void);   // free: does not use the turn
 

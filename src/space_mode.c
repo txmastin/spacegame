@@ -1,4 +1,5 @@
 #include "space_mode.h"
+#include "journal_view.h"
 #include "anim.h"
 #include "render.h"
 #include "spawn.h"
@@ -6,9 +7,11 @@
 #include "collision.h"
 #include "ui.h"
 #include "ship.h"
+#include "arms.h"
+#include "shipfx.h"
 #include "difficulty.h"
 #include "fragment.h"
-#include "limpet.h"
+#include "rover.h"
 #include "camera.h"
 #include "flight.h"
 #include "fleetart.h"
@@ -26,7 +29,7 @@ static Asteroid asteroids[ASTEROID_COUNT];
 static Enemy enemies[ENEMY_COUNT];
 static Projectile projectiles[MAX_PROJECTILES] = {0};
 static Fragment fragments[FRAGMENT_MAX_COUNT];
-static Limpet limpets[LIMPET_MAX_DRONES];
+static Rover rovers[ROVER_MAX_DRONES];
 static NpcMiner npc_miners[NPC_MAX_MINERS];
 static Star stars[STAR_COUNT];
 static StreakStar streak_stars[STREAK_STAR_COUNT];
@@ -41,7 +44,8 @@ static int pause_selected = 0;
 
 /* The middle option names the model it will switch to, so the label is built
    per frame rather than being a fixed string. */
-enum { PAUSE_RESUME, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+enum { PAUSE_RESUME, PAUSE_JOURNAL, PAUSE_FLIGHT, PAUSE_CAMERA, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+static int reading_journal = 0;   // the journal is open over the pause menu
 
 static char pause_flight_label[40];
 static char pause_camera_label[40];
@@ -53,6 +57,7 @@ static void build_pause_options(const char* labels[PAUSE_OPTION_COUNT]) {
              "Camera: %s", camera_is_pinned() ? "Pinned" : "Fixed");
 
     labels[PAUSE_RESUME] = "Resume";
+    labels[PAUSE_JOURNAL] = "Journal";
     labels[PAUSE_FLIGHT] = pause_flight_label;
     labels[PAUSE_CAMERA] = pause_camera_label;
     labels[PAUSE_EXIT]   = "Exit Game";
@@ -62,6 +67,7 @@ void start_space_mode() {
     paused = 0;
     pause_started_at = 0;
     pause_selected = 0;
+    reading_journal = 0;
 }
 
 // Sensors picking up a hollow asteroid: said for a moment when one turns up.
@@ -92,6 +98,8 @@ static void set_paused(int value) {
 
 
 void init_space_mode(PlayerShip* player) {
+    arms_reset();      // cooldowns and anything still running end with the last flight
+    shipfx_clear();
     // A Dreadnought is a bigger target than a Scout, so the box comes from the
     // hull being flown rather than being the same 25x15 for everyone.
     int hit = ship_hit_size();
@@ -132,7 +140,7 @@ void init_space_mode(PlayerShip* player) {
     SDL_memset(projectiles, 0, sizeof(projectiles));
     fragments_reset(fragments, FRAGMENT_MAX_COUNT);
     fabricator_reset();
-    limpets_reset(limpets, LIMPET_MAX_DRONES);
+    rovers_reset(rovers, ROVER_MAX_DRONES);
     npc_reset(npc_miners, NPC_MAX_MINERS);
     last_enemy_spawn_time = SDL_GetTicks();
     last_police_spawn_time = SDL_GetTicks();
@@ -164,12 +172,16 @@ static void draw_world(SDL_Renderer* renderer, const PlayerShip* player, int bea
     draw_asteroids(renderer, asteroids, ASTEROID_COUNT);
     draw_npc_miners(renderer, npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT);
     draw_fragments(renderer, fragments, FRAGMENT_MAX_COUNT, SDL_GetTicks());
-    draw_limpets(renderer, limpets, LIMPET_MAX_DRONES, ship_limpet_drones());
+    draw_rovers(renderer, rovers, ROVER_MAX_DRONES, ship_rover_drones());
     draw_enemies(renderer, enemies, ENEMY_COUNT);
+    shipfx_draw_wrecks(renderer, camera_x(), camera_y());
     draw_projectiles(renderer, projectiles, MAX_PROJECTILES);
     if (beam && !player->destroyed)
         draw_mining_beam(renderer, player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
+    if (!player->destroyed)
+        draw_weapon_beam(renderer, player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
     vfx_draw(renderer, VFX_SPACE, camera_x(), camera_y(), 1.0f, world_pass_turn());
+    arms_draw_world(renderer, player, enemies, ENEMY_COUNT, input_get()->boost);
     world_pass_end(renderer);
 }
 
@@ -182,6 +194,14 @@ void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF
 SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
                               const InputState* input, TTF_Font* font) {
     SpaceAction action = SPACE_ACTION_NONE;
+
+    if (paused && reading_journal) {
+        // Esc or B back to the menu, not out of it.
+        if (!journal_update(input) || input->pause) reading_journal = 0;
+        draw_world(renderer, player, 0);
+        journal_draw(renderer, font);
+        return action;
+    }
 
     if (input->pause)
         set_paused(!paused);
@@ -200,6 +220,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         if (input->menu_confirm) {
             switch (pause_selected) {
                 case PAUSE_RESUME: set_paused(0); break;
+                case PAUSE_JOURNAL: reading_journal = 1; journal_open(); break;
                 case PAUSE_FLIGHT:
                     // Cycle the flight model in place. The heading survives, so
                     // whichever way the ship is pointing it stays pointing.
@@ -223,7 +244,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         draw_cargo_panel(renderer, font, 10, mission_bottom + 10);
         const char* pause_options[PAUSE_OPTION_COUNT];
         build_pause_options(pause_options);
-        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_ROCKET, ICON_SETTINGS, ICON_EXIT };
+        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_NOTEPAD, ICON_ROCKET, ICON_SETTINGS, ICON_EXIT };
         draw_pause_menu(renderer, font, pause_options, pause_icons, PAUSE_OPTION_COUNT, pause_selected);
         return action;
     }
@@ -242,18 +263,21 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
         action = SPACE_ACTION_LAND;
     }
 
-    // Now and then the field turns up a hollow rock somewhere ahead.
-    if (cave_space_update(player->x + player->width / 2.0f, player->y + player->height / 2.0f,
-                          player->vx, player->vy, SDL_GetTicks()))
-        cave_found_until = SDL_GetTicks() + 4500;
+    /* Now and then the field turns up a hollow rock somewhere ahead -- if
+       you have a scanner running to pick it out. Without one a hollow rock
+       is just a rock: none are found, and one found before is lost track of. */
+    if (ship_aux_level(AUX_SCANNER) > 0) {
+        if (cave_space_update(player->x + player->width / 2.0f, player->y + player->height / 2.0f,
+                              player->vx, player->vy, SDL_GetTicks()))
+            cave_found_until = SDL_GetTicks() + 4500;
+    } else if (world.cave.active && !cave_is_inside()) {
+        world.cave.active = 0;
+    }
 
     // Threat is where you are, not how long you have played: the range to
     // the nearest port, living or not.
     difficulty_set_player_distance(station_range_from(player->x + player->width / 2.0f,
                                                       player->y + player->height / 2.0f));
-
-    float cx = player->x + player->width / 2.0f;
-    float cy = player->y + player->height / 2.0f;
 
     // Aim follows whichever device was used last. A centred stick holds the last
     // heading rather than snapping back, so the ship never drifts its aim. The
@@ -277,29 +301,40 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     }
 
     // Fire the hardpoints. Slot 0 is the left mouse button, slot 1 the right.
-    static int last_shot = 0;
+    // The guns and launchers are arms.c's; the two lasers are run here.
+    // A beam laser fires a burst on the trigger, then has to recharge.
+    static const Uint32 BURST_MS[4]    = { 0, 300, 320, 340 };
+    static const Uint32 RECHARGE_MS[4] = { 0, 700, 730, 760 };
+    static Uint32 burst_end[HARDPOINT_MAX], ready_at[HARDPOINT_MAX];
     Uint32 now = SDL_GetTicks();
+    player->beam_firing = 0;
+    player->beam_size = 0;
     const Ship* ship = ship_get();
 
     player->mining_manual = 0;   // set below only while the trigger is held
     player->mining_auto = ship_mining_is_automatic();
     player->mining_range = ship_mining_range();
+    player->mining_size = ship_module_size(MODULE_MINING_LASER);
 
     for (int i = 0; i < ship_hardpoint_count(); i++) {
+        if (!ship->hardpoint[i].on) continue;
+        int size = ship->hardpoint[i].size & 3;
+
+        if (ship->hardpoint[i].type == MODULE_BEAM_LASER) {
+            if (input->hardpoint[i] && now >= ready_at[i]) {
+                burst_end[i] = now + BURST_MS[size];
+                ready_at[i] = burst_end[i] + RECHARGE_MS[size];
+                arms_fired();
+            }
+            if (now < burst_end[i]) {   // a burst runs its length, trigger or not
+                player->beam_firing = 1;
+                if (size > player->beam_size) player->beam_size = size;
+            }
+            continue;
+        }
         if (!input->hardpoint[i]) continue;
 
-        switch (ship->hardpoint[i]) {
-            case MODULE_CANNON:
-                if (now - last_shot > 150 && ship_use_ammo()) {
-                    float muzzle_offset = player->width;
-                    float muzzle_x = cx + cosf(player->angle) * muzzle_offset;
-                    float muzzle_y = cy + sinf(player->angle) * muzzle_offset;
-                    spawn_projectile(projectiles, muzzle_x, muzzle_y, player->angle,
-                                     player->vx, player->vy, 0, FLEET_KLAED);
-                    last_shot = now;
-                }
-                break;
-
+        switch (ship->hardpoint[i].type) {
             case MODULE_MINING_LASER:
                 // Always available by hand, even with an auto-miner running.
                 player->mining_manual = 1;
@@ -309,6 +344,10 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
                 break;
         }
     }
+    // Everything else on the hardpoints, and the ability keys. A on a pad
+    // docks when there is a port to dock at, so it waits its turn then.
+    arms_fire(player, input, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT,
+              npc_miners, NPC_MAX_MINERS, input->interact);
 
     // Enemy spawn logic
     int enemies_alive = 0;
@@ -386,6 +425,9 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     // otherwise the stick would change its mind each time the ship came round.
     float forward = -input->move_y, strafe = input->move_x;
 
+    // The thrusters fitted, against the hull's mass.
+    player->thrust = ship_acceleration();
+
     if (flight_is_newtonian()) {
         move_player_ship_newtonian(player, forward, strafe,
                                    input->turn, input->boost, input->brake);
@@ -403,6 +445,33 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     } else {
         move_player_ship(player, input->move_x, input->move_y,
                          input->boost, input->brake);
+    }
+
+    /* What the thrusters did, in the hull's own axes, so the right jets show:
+       the push this frame, the turn, and on the brake whatever opposes the drift. */
+    {
+        static float last_angle = 0.0f;
+        float da = player->angle - last_angle;
+        while (da >  3.1415927f) da -= 6.2831853f;
+        while (da < -3.1415927f) da += 6.2831853f;
+        last_angle = player->angle;
+
+        float nx = cosf(player->angle), ny = sinf(player->angle);
+        float k = player->thrust > 0.0001f ? player->thrust : 1.0f;
+        float fwd  = (player->ax * nx + player->ay * ny) / k;
+        float side = (player->ax * -ny + player->ay * nx) / k;
+        float turn = flight_is_newtonian() ? input->turn : da * 40.0f;
+        if (input->brake) {
+            float vf = player->vx * nx + player->vy * ny, vs = player->vx * -ny + player->vy * nx;
+            float speed = sqrtf(vf * vf + vs * vs);
+            if (speed > 0.05f) { fwd -= vf / speed; side -= vs / speed; }
+            if (fabsf(player->spin) > 0.002f) turn -= player->spin > 0 ? 1.0f : -1.0f;
+        }
+        #define JET_CLAMP(v) ((v) > 1.0f ? 1.0f : (v) < -1.0f ? -1.0f : (v))
+        player->jet_fwd = JET_CLAMP(fwd);
+        player->jet_side = JET_CLAMP(side);
+        player->jet_turn = JET_CLAMP(turn);
+        #undef JET_CLAMP
     }
     camera_center_on(player->x + player->width / 2.0f,
                      player->y + player->height / 2.0f);
@@ -425,6 +494,7 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     }
     update_enemies(enemies, ENEMY_COUNT, player, projectiles, MAX_PROJECTILES);
     update_projectiles(projectiles, MAX_PROJECTILES, focus_x, focus_y);
+    arms_update(player, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT);
     handle_collisions(player, projectiles, MAX_PROJECTILES, asteroids, ASTEROID_COUNT,
                       enemies, ENEMY_COUNT, fragments, FRAGMENT_MAX_COUNT,
                       npc_miners, NPC_MAX_MINERS, difficulty_level(), now);
@@ -433,8 +503,16 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     ship_update_shield(now);
     npc_update(npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT,
                focus_x, focus_y, difficulty_level(), now);
-    limpets_update(limpets, LIMPET_MAX_DRONES, ship_limpet_drones(), player,
-                   fragments, FRAGMENT_MAX_COUNT, ship_limpet_range());
+    // Everyone else's thrusters, read off how they moved.
+    for (int i = 0; i < ENEMY_COUNT; i++)
+        if (enemies[i].alive)
+            track_jets(enemies[i].vx, enemies[i].vy, enemies[i].angle, enemies[i].jet_last, enemies[i].jet);
+    for (int i = 0; i < NPC_MAX_MINERS; i++)
+        if (npc_miners[i].alive)
+            track_jets(npc_miners[i].vx, npc_miners[i].vy, npc_miners[i].angle,
+                       npc_miners[i].jet_last, npc_miners[i].jet);
+    rovers_update(rovers, ROVER_MAX_DRONES, ship_rover_drones(), player,
+                   fragments, FRAGMENT_MAX_COUNT, ship_rover_range());
     update_asteroids(asteroids, ASTEROID_COUNT, focus_x, focus_y);
 
     // Everything from here to world_pass_end is the world, and turns with the
@@ -447,6 +525,8 @@ SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
     int mission_bottom = draw_mission_panel(renderer, font, 10, ui_bottom + 10);
     draw_cargo_panel(renderer, font, 10, mission_bottom + 10);
     draw_station_marker(renderer, font, player);
+    arms_draw_sensors(renderer, font, player, enemies, ENEMY_COUNT);
+    arms_draw_bar(renderer, font);
 
     if (!SDL_TICKS_PASSED(SDL_GetTicks(), cave_found_until)) {
         const char* line = world.cave.cursed ? "SENSORS: HOLLOW ASTEROID - ALIEN ORGANISM, UNKNOWN BIOLOGY"

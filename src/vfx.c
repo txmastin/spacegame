@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VFX_MAX        160
+#define VFX_MAX        384
 #define VFX_COLUMNS    8          // every grid sheet in the pack
 #define VFX_BASE_SCALE 2.0f       // art pixels to screen pixels
 
@@ -17,6 +17,7 @@ typedef struct {
     int   directed;           // turns to its angle (the art points along +x
                               // unless native_facing says otherwise)
     float scale;              // on top of the base
+    int   first;              // the frame it starts on, past any the game has no use for
 } VfxDef;
 
 /* Anchors are the pack's pivots, except where that pivot is the ground under
@@ -37,6 +38,8 @@ static const VfxDef DEFS[VFX_COUNT] = {
     [VFX_ROCK_SHATTER]    = { "impacts/rock-shatter",     64,  56, 18, 60, 0,  30, 34, 0, 1.0f },
     [VFX_MINING_CHIP]     = { "crafting/mining-chip",     48,  44, 14, 60, 0,  24, 30, 0, 1.0f },
     [VFX_GEM_PICKUP]      = { "ui/gem-pickup",            40,  48, 15, 60, 0,  20, 32, 0, 1.0f },
+    // Its first frame is a cracked shield badge: start on the burst.
+    [VFX_ROCK_SHARDS]     = { "impacts/armor-break-shards", 64, 64, 11, 65, 0, 32, 30, 0, 1.0f, 1 },
     [VFX_COIN_PICKUP]     = { "ui/coin-pickup",           32,  32, 10, 60, 0,  16, 16, 0, 1.0f },
     [VFX_PUNCH]           = { "impacts/punch-hit",        48,  40, 11, 60, 0,  17, 21, 1, 1.0f },
     [VFX_DAGGER_SLASH]    = { "melee/dagger-slash",       48,  40,  7, 60, 0,  22, 20, 1, 1.2f },
@@ -69,6 +72,40 @@ static const VfxDef DEFS[VFX_COUNT] = {
     [VFX_ALERT]           = { "emotes/alert-exclaim",     36,  36, 13, 70, 0,  18, 32, 0, 1.0f },
     [VFX_WARP]            = { "scifi/warp-jump",          64,  96, 13, 60, 0,  32, 88, 0, 1.0f },
     [VFX_SHIELD_GAIN]     = { "ui/shield-gain",           64,  64, 13, 70, 0,  32, 32, 0, 1.0f },
+    // Ship weapons and gear. Pivots that sit on the ground under the art are
+    // moved to its middle: there is no ground in space.
+    [VFX_TRACER]          = { "scifi/bullet-tracer",       56,  16,  8, 60, 1,  46,  8, 1, 0.8f },
+    [VFX_PLASMA_BOLT]     = { "scifi/plasma-bolt-flight",  72,  28,  8, 60, 1,  65, 14, 1, 0.8f },
+    [VFX_RAILGUN]         = { "scifi/railgun-shot",       160,  32, 15, 40, 0,   9, 16, 1, 1.0f },
+    [VFX_ROCKET_EXHAUST]  = { "scifi/rocket-exhaust",      96,  40,  8, 60, 1,  90, 20, 1, 0.5f },
+    [VFX_DRONE_THRUST]    = { "scifi/drone-thruster",      24,  40, 12, 60, 1,  12,  9, 1, 0.6f },
+    [VFX_EMP_PULSE]       = { "scifi/emp-pulse",          120, 120, 14, 60, 0,  60, 60, 0, 1.0f },
+    [VFX_ENERGY_SHIELD]   = { "scifi/energy-shield",       88,  64, 16, 75, 1,  44, 34, 0, 1.0f },
+    [VFX_CLOAK]           = { "scifi/cloak-shimmer",       48,  72, 24, 70, 1,  24, 38, 0, 1.0f },
+    [VFX_TELEPORT]        = { "scifi/teleport-beam",       48,  72, 13, 60, 0,  24, 40, 0, 1.0f },
+    [VFX_SCANNER]         = { "scifi/scanner-sweep",      104,  64, 24, 70, 1,  52, 30, 0, 1.0f },
+    [VFX_HOLOGRAM]        = { "scifi/hologram-glitch",     48,  64, 16, 75, 1,  24, 34, 0, 1.0f },
+    [VFX_LASER_BEAM]      = { "scifi/laser-beam",         128,  24,  8, 40, 1,  12, 12, 1, 1.0f },
+    [VFX_CLUSTER_BOMB]    = { "explosions/cluster-bomb",  176, 136, 31, 50, 0,  88, 72, 0, 1.0f },
+    [VFX_SHRAPNEL]        = { "explosions/shrapnel-blast", 112, 112, 19, 50, 0,  56, 60, 0, 1.0f },
+    [VFX_IMPLOSION]       = { "explosions/implosion",      96,  96, 28, 45, 0,  48, 48, 0, 1.0f },
+    [VFX_LIGHTNING_BLAST] = { "explosions/lightning-explosion", 112, 112, 15, 55, 0, 56, 56, 0, 1.0f },
+    [VFX_BARREL_BLAST]    = { "explosions/barrel-explosion", 128, 128, 23, 50, 0,  64, 70, 0, 1.0f },
+    [VFX_CHAIN_LIGHTNING] = { "lightning/chain-lightning", 180,  72, 14, 45, 0,  10, 40, 1, 1.0f },
+    [VFX_EMP_RING]        = { "lightning/emp-shock-ring",  96,  64, 16, 60, 0,  48, 36, 0, 1.0f },
+    [VFX_STATIC_BURST]    = { "lightning/static-burst",   112, 112, 13, 60, 0,  56, 58, 0, 1.0f },
+    [VFX_BALL_LIGHTNING]  = { "lightning/ball-lightning",  96,  48, 20, 40, 0,   0, 24, 1, 1.0f },
+    [VFX_OVERCHARGE]      = { "lightning/overcharge-aura", 64,  64, 16, 65, 1,  32, 34, 0, 1.0f },
+    [VFX_STORM_FIELD]     = { "lightning/storm-field",    124, 129, 24, 60, 1,  62, 66, 0, 1.0f },
+    // The soot burst past its flash: a round dark puff that reads from any side.
+    [VFX_DAMAGE_SMOKE]    = { "smoke/soot-burst",          74,  62, 13, 80, 0,  34, 33, 0, 1.0f, 3 },
+    [VFX_SOOT_BURST]      = { "smoke/soot-burst",          74,  62, 13, 70, 0,  19, 33, 1, 1.0f },
+    [VFX_GUN_SMOKE]       = { "smoke/gunpowder-smoke",     64,  56, 15, 60, 0,  10, 30, 1, 1.0f },
+    [VFX_SMOKE_SCREEN]    = { "smoke/smoke-screen",       168,  84, 22, 80, 0,  84, 50, 0, 1.0f },
+    [VFX_ASH_DRIFT]       = { "smoke/ash-drift",          128, 128, 64, 70, 1,  64, 64, 0, 1.0f },
+    [VFX_SPEED_LINES]     = { "movement/speed-lines",      78,  56, 12, 50, 1,  39, 28, 1, 1.0f },
+    [VFX_SHOCKWAVE]       = { "impacts/shockwave-ring",   120,  52, 16, 50, 0,  60, 30, 0, 1.0f },
+    [VFX_WIRE_SPARKS]     = { "ambient/broken-wire-sparks", 40, 56, 20, 70, 1,  20, 20, 0, 1.0f },
 };
 
 typedef struct {
@@ -82,7 +119,9 @@ typedef struct {
 
 // The way a directed effect points as drawn, where that is not +x.
 static float native_facing(Vfx kind) {
-    return kind == VFX_SHIELD_HIT ? -1.5707963f : 0.0f;   // the dome bulges up
+    if (kind == VFX_SHIELD_HIT) return -1.5707963f;    // the dome bulges up
+    if (kind == VFX_DRONE_THRUST) return 1.5707963f;   // the flame hangs down
+    return 0.0f;
 }
 
 static Instance pool[VFX_LAYER_COUNT][VFX_MAX];
@@ -229,10 +268,10 @@ void vfx_draw(SDL_Renderer* r, VfxLayer layer, float ox, float oy, float unit, f
         if (elapsed < 0) continue;                    // not yet
         const VfxDef* d = &DEFS[in->kind];
         if (in->life_ms > 0 && elapsed >= in->life_ms) { in->live = 0; continue; }
-        int frame = elapsed / d->frame_ms;
+        int frame = d->first + elapsed / d->frame_ms;
         if (frame >= d->frames) {
             if (!d->loop) { in->live = 0; continue; }
-            frame %= d->frames;
+            frame = d->first + (frame - d->first) % (d->frames - d->first);
         }
         // Directed effects keep their heading; the rest stand up on screen.
         float angle = d->directed ? in->angle - native_facing(in->kind) : -turn;
@@ -248,6 +287,32 @@ void vfx_draw_loop(SDL_Renderer* r, Vfx kind, float sx, float sy, float scale, U
     const VfxDef* d = &DEFS[kind];
     int frame = (int)(((SDL_GetTicks() + phase_ms) / (Uint32)d->frame_ms) % (Uint32)d->frames);
     draw_cell(r, kind, frame, sx, sy, 0.0f, scale, WHITE);
+}
+
+void vfx_spawn_for(VfxLayer layer, Vfx kind, float x, float y, float angle,
+                   float scale, Uint32 life_ms) {
+    Instance* in = place(layer, kind, x, y, angle, scale, 0, WHITE);
+    if (in) in->life_ms = (int)(life_ms ? life_ms : 1);
+}
+
+Uint32 vfx_length_ms(Vfx kind) {
+    if (kind < 0 || kind >= VFX_COUNT) return 0;
+    return (Uint32)((DEFS[kind].frames - DEFS[kind].first) * DEFS[kind].frame_ms);
+}
+
+int vfx_draw_at(SDL_Renderer* r, Vfx kind, float sx, float sy, float angle,
+                float scale, Uint32 age_ms, SDL_Color tint) {
+    if (kind < 0 || kind >= VFX_COUNT) return 0;
+    const VfxDef* d = &DEFS[kind];
+    int span = d->frames - d->first;
+    int step = (int)(age_ms / (Uint32)d->frame_ms);
+    if (step >= span) {
+        if (!d->loop) return 0;
+        step %= span;
+    }
+    float a = d->directed ? angle - native_facing(kind) : angle;
+    draw_cell(r, kind, d->first + step, sx, sy, a, scale, tint);
+    return 1;
 }
 
 void vfx_clear(VfxLayer layer) {

@@ -4,7 +4,7 @@
 #include <SDL2/SDL.h>
 #include "entity.h"
 #include "pixel.h"
-#include "limpet.h"
+#include "rover.h"
 #include "npc.h"
 
 void draw_station(SDL_Renderer* renderer, const PlayerShip* player);
@@ -36,6 +36,27 @@ int  render_hull_is_wireframe(void);
 
 /* Weapon effects are drawn at the same size whoever fires them: a Dreadnought's
    rounds are heavier art, not bigger pixels. */
+/* A hull shown in a box, for the shipyard and outfitter: the ship alone, or
+   one of its parts at work on it. Loops on its own clock. */
+typedef enum {
+    PREVIEW_HULL,
+    PREVIEW_SHIELD,
+    PREVIEW_CANNON,
+    PREVIEW_MINING_LASER,
+    PREVIEW_AUTO_MINER,
+    PREVIEW_ROVER,
+    PREVIEW_AMMO_FAB,
+    PREVIEW_REFINER,
+    PREVIEW_POWER,
+    PREVIEW_THRUSTER,
+    PREVIEW_BEAM_LASER
+} ShipPreview;
+/* Any other part, shown by arms.c: its slot class and type, packed. */
+#define PREVIEW_PART(cls, type) (1000 + (cls) * 64 + (type))
+// `look` is a class in a style (SHIP_LOOK, ship.h).
+void draw_ship_preview(SDL_Renderer* renderer, SDL_Rect box, int look,
+                       ShipPreview what, int size, Uint32 now);
+
 #define PROJECTILE_SCALE ((float)PIXEL_SCALE)
 #define BEAM_SCALE       ((float)PIXEL_SCALE)
 
@@ -43,11 +64,16 @@ void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player);
 void draw_player_status(SDL_Renderer* renderer, const PlayerShip* player, Uint32 now);
 void draw_asteroids(SDL_Renderer* renderer, Asteroid asteroids[], int count);
 void draw_fragments(SDL_Renderer* renderer, const Fragment fragments[], int count, Uint32 now);
-void draw_limpets(SDL_Renderer* renderer, const Limpet limpets[], int count, int active);
+void draw_rovers(SDL_Renderer* renderer, const Rover rovers[], int count, int active);
 void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], int count);
 void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy);
 void draw_enemies(SDL_Renderer* renderer, const Enemy enemies[], int ecount);
 void draw_mining_beam(SDL_Renderer* renderer, const PlayerShip* player,
+                      const Asteroid asteroids[], int acount,
+                      const Enemy enemies[], int ecount);
+
+// A beam laser mid-burst: a hot red ray out to whatever it hits.
+void draw_weapon_beam(SDL_Renderer* renderer, const PlayerShip* player,
                       const Asteroid asteroids[], int acount,
                       const Enemy enemies[], int ecount);
 

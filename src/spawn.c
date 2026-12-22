@@ -171,9 +171,11 @@ void spawn_enemy(Enemy* e) {
     e->faction = FACTION_PIRATE;
     e->color = (SDL_Color){ 255, 60, 60, 255 };
 
-    // Raiders fly whatever they have. The bigger designs go to the hulls that
-    // soak more, so what is coming at you is legible before it opens fire.
-    e->art = heavy ? fleet_pick_heavy(FLEET_NAIRAN) : fleet_pick_light(FLEET_NAIRAN);
+    // Raiders fly whatever they have, anyone's design. The bigger hulls go to
+    // the ones that soak more, so what is coming at you is legible before it opens fire.
+    e->fleet = fleet_pick_line();
+    e->art = heavy ? fleet_pick_heavy((FleetArt)e->fleet) : fleet_pick_light((FleetArt)e->fleet);
+    e->flashy = fleet_pick_flashy(FLASHY_ODDS);
 }
 
 void spawn_bounty(Enemy* e, const Mission* m) {
@@ -190,7 +192,9 @@ void spawn_bounty(Enemy* e, const Mission* m) {
     e->health = e->max_health;
     e->faction = FACTION_PIRATE;
     e->color = (SDL_Color){ 255, 60, 60, 255 };
-    e->art = fleet_pick_heavy(FLEET_NAIRAN);
+    e->fleet = fleet_pick_line();
+    e->art = fleet_pick_heavy((FleetArt)e->fleet);
+    e->flashy = fleet_pick_flashy(3);   // a wanted name likes to be seen
     e->bounty_id = m->id;
 }
 
@@ -221,9 +225,12 @@ void spawn_police(Enemy* e, float px, float py) {
     e->max_health = ENEMY_HEAVY_HEALTH;
     e->health = e->max_health;
     e->faction = FACTION_POLICE;
-    e->color = (SDL_Color){ 120, 190, 255, 255 };
-    // The Port Authority flies one type, so a patrol is recognisable on sight.
-    e->art = fleet_hull_named(FLEET_NAUTOLAN, "Fighter");
+    // Each station's patrol flies one design in its own colour, so it's
+    // recognisable on sight, and whose it is.
+    const PoliceLook* look = fleet_police(home);
+    e->color = look->color;
+    e->fleet = look->fleet;
+    e->art = fleet_hull_named(look->fleet, look->hull);
 }
 
 

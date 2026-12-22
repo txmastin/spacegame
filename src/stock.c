@@ -7,7 +7,7 @@
 typedef struct {
     const char* district;
     const char* ships[9];
-    const char* parts[13];
+    const char* parts[64];
     const char* gear[16];
 } Stock;
 
@@ -17,29 +17,44 @@ static const Stock STOCK[] = {
     // Kestrel Port's hub: where you start. Ship work: the small hulls and the basics.
     { "The Hub",
       { "Scout", "Fighter", "Bomber", "Torpedo Ship", NULL },
-      { "Mining Laser", "Cannon", "Cannon Ammo x50", "Auto-Miner Mk1", "Auto-Limpet Mk1",
-        "Shield Mk1", "Ammo Fab Mk1", NULL },
+      { "Power System (S)", "Thrusters (S)", "Mining Laser (S)", "Cannon (S)", "Cannon Ammo x50",
+        "Auto-Miner (S)", "Rover Drone (S)", "Shield (S)", "Ammo Fab (S)", "Ore Refiner (S)",
+        "Autocannon (S)", "Rocket Pod (S)", "Rockets x10", "Sensor (S)", NULL },
       { "Knife", "Lead pipe", "Laser pistol", "Padded vest", "Armored coat",
         "Copper ring", "Quartz pendant", "Runner's wristband", NULL } },
 
     // Refining: everything for cutting rock, up to the best auto-miner there is.
     { "Foundry Row",
       { NULL },
-      { "Mining Laser", "Cannon Ammo x50", "Auto-Miner Mk1", "Auto-Miner Mk2", "Auto-Miner Mk3",
-        "Auto-Limpet Mk1", "Auto-Limpet Mk2", NULL },
+      { "Power System (S)", "Power System (M)", "Thrusters (M)", "Mining Laser (S)", "Mining Laser (M)",
+        "Mining Laser (L)", "Cannon Ammo x50", "Auto-Miner (S)", "Auto-Miner (M)", "Auto-Miner (L)",
+        "Rover Drone (S)", "Rover Drone (M)", "Rover Drone (L)", "Ore Refiner (S)", "Ore Refiner (M)",
+        "Ore Refiner (L)", NULL },
       { NULL } },
 
     // Helion's: the clever parts. Shields and fabricators, the better drones.
     { "Exchange",
       { NULL },
-      { "Cannon Ammo x50", "Shield Mk1", "Shield Mk2", "Ammo Fab Mk1", "Ammo Fab Mk2",
-        "Auto-Miner Mk2", "Auto-Limpet Mk2", NULL },
+      { "Power System (M)", "Power System (L)", "Cannon Ammo x50", "Shield (S)", "Shield (M)", "Shield (L)",
+        "Ammo Fab (S)", "Ammo Fab (M)", "Ammo Fab (L)", "Auto-Miner (M)", "Rover Drone (M)",
+        // and the strange ones: energy weapons, and the tricks
+        "Plasma Caster (S)", "Plasma Caster (M)", "Ion Pulser (S)", "Ion Pulser (M)",
+        "Arc Projector (S)", "Arc Projector (M)", "Wave Emitter (S)", "Wave Emitter (M)",
+        "EMP Burst (S)", "EMP Burst (M)", "Cloak (S)", "Cloak (M)", "Blink Drive (S)", "Blink Drive (M)",
+        "Sensor (S)", "Sensor (M)", "Sensor (L)", "Holo Decoy (S)", "Holo Decoy (M)",
+        "Barrier (S)", "Barrier (M)", "Overdrive (S)", NULL },
       { NULL } },
 
     // The mercenaries' deck: guns, for the ship and for you, and the heavy armor.
     { "Lantern Deck",
       { NULL },
-      { "Cannon", "Cannon Ammo x50", "Shield Mk1", "Shield Mk2", "Ammo Fab Mk1", "Ammo Fab Mk2", NULL },
+      { "Thrusters (S)", "Thrusters (M)", "Thrusters (L)", "Cannon (S)", "Cannon (M)", "Cannon (L)",
+        "Beam Laser (S)", "Beam Laser (M)", "Beam Laser (L)", "Cannon Ammo x50", "Shield (S)", "Shield (M)", "Ammo Fab (S)", "Ammo Fab (M)",
+        "Autocannon (S)", "Autocannon (M)", "Autocannon (L)", "Flak Cannon (S)", "Flak Cannon (M)",
+        "Flak Cannon (L)", "Spin Driver (S)", "Spin Driver (M)", "Spin Driver (L)",
+        "Rocket Pod (S)", "Rocket Pod (M)", "Rocket Pod (L)", "Rockets x10", "Bomb Rack (S)",
+        "Bomb Rack (M)", "Bombs x5", "Seeker Launcher (S)", "Point Defense (S)", "Point Defense (M)",
+        "Chaff Launcher (S)", "Chaff Launcher (M)", NULL },
       { "Knife", "Sabre", "Laser pistol", "Plasma rifle", "Padded vest", "Armored coat",
         "Plate harness", "Copper ring", "Quartz pendant", "Runner's wristband", "Silver anklet",
         "Iron torc", NULL } },
@@ -47,7 +62,13 @@ static const Stock STOCK[] = {
     // The Governor's yard, far out at Halcyon: warships and the capitals.
     { "Gate Ward",
       { "Fighter", "Frigate", "Support ship", "Battlecruiser", "Dreadnought", NULL },
-      { NULL },
+      { "Power System (L)", "Thrusters (L)", "Cannon (L)", "Beam Laser (L)", "Shield (L)", "Cannon Ammo x50",
+        "Railgun (S)", "Railgun (M)", "Railgun (L)", "Torpedo Tube (S)", "Torpedo Tube (M)",
+        "Torpedo Tube (L)", "Torpedoes x2", "Seeker Launcher (S)", "Seeker Launcher (M)",
+        "Seeker Launcher (L)", "Rockets x10", "Bomb Rack (L)", "Bombs x5", "Plasma Caster (L)",
+        "Ion Pulser (L)", "Arc Projector (L)", "Wave Emitter (L)", "Point Defense (L)",
+        "EMP Burst (L)", "Cloak (L)", "Blink Drive (L)", "Holo Decoy (L)", "Chaff Launcher (L)",
+        "Overdrive (M)", "Overdrive (L)", "Barrier (L)", NULL },
       { NULL } },
 };
 #define STOCK_COUNT ((int)(sizeof(STOCK) / sizeof(STOCK[0])))
@@ -81,7 +102,7 @@ int stock_ship(int district, const char* class_name) {
 int stock_part(int district, const char* item_name) {
     if (district < 0) return 1;
     const Stock* s = stock_of(district);
-    return s && listed(s->parts, 13, item_name);
+    return s && listed(s->parts, 64, item_name);
 }
 
 int stock_gear(int district, const char* gear_name) {

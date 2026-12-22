@@ -15,6 +15,8 @@
 #define TILE_SCREEN  (TILE_PX * TILE_SCALE)   // one tile's size on screen
 
 // The current station around the player, its people, and the night tint.
+// With no player (NULL), just the place and its people, for the start menu:
+// hold the camera first.
 void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player);
 
 // The strip across the top: wallet, warrant, where you are, and the time.
@@ -37,5 +39,9 @@ void station_draw_dim(SDL_Renderer* r);
    it following the player, for decorate mode, which pans it about. */
 void station_draw_hold_camera(int held, int x, int y);
 void station_draw_camera(int* x, int* y);
+// Slides the view down by `pixels` (eased), 0 to put it back: in a
+// conversation, so the people talking stand clear of the dialogue box.
+void station_draw_set_lift(int pixels);
+int  station_draw_lift_now(void);   // how far it has slid so far
 
 #endif // STATION_DRAW_H

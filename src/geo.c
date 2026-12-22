@@ -1,5 +1,7 @@
 #include "geo.h"
 
+#include <string.h>
+
 #define SHOP(d) (1u << (d))
 
 static const StationDef STATIONS[GEO_STATION_COUNT] = {
@@ -50,7 +52,7 @@ static const DistrictDef DISTRICTS[GEO_DISTRICT_COUNT] = {
 
 /* Routes, as in the design doc's example layout: trams A-B, D-E, E-F; ships
    A-D, D-G. Outposts are on no network, so the far corners take a walk. */
-static const int TRAM_LINKS[][2]    = { { 0, 1 }, { 3, 4 }, { 4, 5 } };
+static const int TRAM_LINKS[][2]    = { { 0, 1 }, { 3, 4 }, { 4, 5 }, { 3, 5 } };   // every stop on a station to every other
 static const int SHUTTLE_LINKS[][2] = { { 0, 1 }, { 1, 2 } };   // stations
 
 #define TRAM_LINK_COUNT    ((int)(sizeof(TRAM_LINKS) / sizeof(TRAM_LINKS[0])))
@@ -103,16 +105,45 @@ int geo_district_has(int district, StationDest dest) {
     switch (dest) {
         case DEST_TRAM:    return geo_tram_links(district, links, GEO_MAX_LINKS) > 0;
         case DEST_HANGAR:
-        case DEST_SHUTTLE: return is_port;
+        case DEST_POST:
+        case DEST_ASCENSION:
+        case DEST_BROKER:  return is_port && geo_port_service(DISTRICTS[district].station) == dest;
         default:           return (DISTRICTS[district].shops & SHOP(dest)) != 0;
     }
 }
 
+// Places with names of their own, by district.
+static const struct { const char* district; StationDest dest; const char* name; } NAMED_PLACES[] = {
+    { "Old Spire", DEST_LOUNGE, "The Third Eye" },
+    { "Drift End", DEST_LOUNGE, "The Carcinization Club" },
+};
+
+static const char* own_name(int district, StationDest dest) {
+    if (district < 0 || district >= GEO_DISTRICT_COUNT) return NULL;
+    for (size_t i = 0; i < sizeof(NAMED_PLACES) / sizeof(NAMED_PLACES[0]); i++)
+        if (NAMED_PLACES[i].dest == dest && !strcmp(NAMED_PLACES[i].district, DISTRICTS[district].name))
+            return NAMED_PLACES[i].name;
+    return NULL;
+}
+
+StationDest geo_port_service(int station) {
+    static const StationDest BY_STATION[GEO_STATION_COUNT] = { DEST_POST, DEST_ASCENSION, DEST_BROKER };
+    return station >= 0 && station < GEO_STATION_COUNT ? BY_STATION[station] : DEST_NONE;
+}
+
+const char* geo_place_name(int district, StationDest dest) {
+    const char* own = own_name(district, dest);
+    return own ? own : station_dest_name(dest);
+}
+
+int geo_place_is_named(int district, StationDest dest) { return own_name(district, dest) != NULL; }
+
 const char* station_dest_name(StationDest dest) {
     static const char* const NAMES[DEST_COUNT] = {
         "Contract Board", "Shipyard", "Ship Outfitter", "Ore Exchange",
-        "Bar", "Hangar", "Tram Stop", "Shuttle Terminal", "Armory",
-        "Port Authority", "Helion Technologies", "Back Room", "Order Hall"
+        "Bar", "Hangar", "Tram Stop", "Post Office", "Armory",
+        "Port Authority", "Helion Technologies", "Back Room", "Order Hall",
+        "The Center of Ascension and Declination", "Commodity Broker"
     };
     if (dest < 0 || dest >= DEST_COUNT) return "";
     return NAMES[dest];

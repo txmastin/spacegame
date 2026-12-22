@@ -1,31 +1,22 @@
 #include "bay.h"
+#include "fleetart.h"
 #include "station_map.h"
 #include "clock.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#define NAIRAN   "assets/Foozle_2DS0013_Void_EnemyFleet_2/Nairan/Designs - Base/PNGs/Nairan - "
-#define NAUTOLAN "assets/Foozle_2DS0014_Void_EnemyFleet_3/Nautolan/Designs - Base/PNGs/Nautolan Ship - "
-
-// Other people's ships: the two fleets you never fly yourself.
-static const struct { const char* path; int size; const char* what; } VISITORS[] = {
-    { NAIRAN "Scout - Base.png",           64, "A Nairan scout" },
-    { NAIRAN "Fighter - Base.png",         64, "A Nairan fighter" },
-    { NAIRAN "Bomber - Base.png",          64, "A Nairan bomber" },
-    { NAIRAN "Frigate - Base.png",         64, "A Nairan frigate" },
-    { NAIRAN "Support Ship - Base.png",    64, "A Nairan support ship" },
-    { NAIRAN "Torpedo Ship - Base.png",    64, "A Nairan torpedo ship" },
-    { NAIRAN "Battlecruiser - Base.png",  128, "A Nairan battlecruiser" },
-    { NAUTOLAN "Scout - Base.png",         64, "A Nautolan scout" },
-    { NAUTOLAN "Fighter - Base.png",       64, "A Nautolan fighter" },
-    { NAUTOLAN "Bomber - Base.png",        64, "A Nautolan bomber" },
-    { NAUTOLAN "Frigate - Base.png",       64, "A Nautolan frigate" },
-    { NAUTOLAN "Support - Base.png",       64, "A Nautolan support ship" },
-    { NAUTOLAN "Torpedo Ship.png",         64, "A Nautolan torpedo ship" },
-    { NAUTOLAN "Dreadnought - Base.png",  128, "A Nautolan dreadnought" },
-};
-#define VISITOR_KINDS ((int)(sizeof(VISITORS) / sizeof(VISITORS[0])))
+/* Other people's ships: any class, in any shipwright's style. A visitor is
+   a look (SHIP_LOOK, ship.h), so it is drawn from the same art as yours. */
+static const char* visitor_label(int look) {
+    static char label[48];
+    const char* cls = ship_class_def(SHIP_LOOK_CLASS(look))->name;
+    const char* style = ship_style_name(SHIP_LOOK_STYLE(look));
+    snprintf(label, sizeof(label), "A %s %s", style, cls);
+    for (char* c = label + 2 + strlen(style) + 1; *c; c++)   // "A Nairan scout"
+        if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+    return label;
+}
 
 // The same answer all day for a station and pad; a new one tomorrow.
 static unsigned mix(unsigned a, unsigned b, unsigned c) {
@@ -36,22 +27,21 @@ static unsigned mix(unsigned a, unsigned b, unsigned c) {
 
 static int big(const SpriteSheet* art) { return art->frame_w >= 128; }
 
-// Where a ship of this size can go: a free pad, or a free pair in one row.
-static int find_room(const int taken[], int span, int from) {
-    for (int b = from; b < BERTH_MAX; b++) {
-        if (taken[b]) continue;
-        if (span == 1) return b;
-        if (b % BERTHS_PER_ROW < BERTHS_PER_ROW - 1 && !taken[b + 1]) return b;
-    }
+/* Where a ship can go: a big one on a free large pad; a small one on a free
+   small pad, or (if `spill`) a large pad when the small ones are full. */
+static int find_room(const int taken[], int is_big, int spill) {
+    for (int b = 0; b < BERTH_MAX; b++)
+        if (!taken[b] && station_map_berth_is_large(b) == is_big) return b;
+    if (!is_big && spill)
+        for (int b = 0; b < BERTH_MAX; b++)
+            if (!taken[b] && station_map_berth_is_large(b)) return b;
     return -1;
 }
 
 static void place(BerthShip ships[], int taken[], int b, const BerthShip* ship) {
-    for (int k = 0; k < ship->span; k++) {
-        ships[b + k] = *ship;
-        ships[b + k].first = b;
-        taken[b + k] = 1;
-    }
+    ships[b] = *ship;
+    ships[b].first = b;
+    taken[b] = 1;
 }
 
 /* The whole bay, worked out afresh: cheap, and never out of date. */
@@ -69,17 +59,17 @@ static void lay_out(BerthShip ships[BERTH_MAX]) {
     // Yours first, in fleet order.
     for (int f = 0; f < ship_fleet_count(); f++) {
         const Ship* s = ship_fleet_get(f);
-        const ShipClassDef* d = ship_class_def(s->ship_class);
         BerthShip ship;
         memset(&ship, 0, sizeof(ship));
         ship.kind = BERTH_YOURS;
         ship.fleet = f;
         ship.active = f == ship_fleet_active();
-        ship.art = d->hull;
-        ship.span = big(&ship.art) ? 2 : 1;
-        snprintf(ship.label, sizeof(ship.label), "Your %s", d->name);
-        int b = find_room(taken, ship.span, 0);
-        if (b < 0 && ship.span == 2) { ship.span = 1; b = find_room(taken, 1, 0); }   // squeezed in
+        ship.art = *ship_look_hull(ship_look_of(s));
+        ship.span = 1;
+        snprintf(ship.label, sizeof(ship.label), "Your %s", ship_fleet_name(f));
+        int is_big = big(&ship.art);
+        int b = find_room(taken, is_big, 1);
+        if (b < 0 && is_big) b = find_room(taken, 0, 0);   // both large pads taken: squeezed in
         if (b >= 0) place(ships, taken, b, &ship);
     }
 
@@ -88,14 +78,22 @@ static void lay_out(BerthShip ships[BERTH_MAX]) {
         if (taken[b]) continue;
         unsigned h = mix((unsigned)station_map_current(), (unsigned)clock_day(), (unsigned)b);
         if (h % 100 >= 45) continue;
-        int v = (int)((h >> 8) % VISITOR_KINDS);
+        // A large pad gets one of the big ships, a small pad one of the rest.
+        int want_big = station_map_berth_is_large(b), fitting = 0;
+        for (int k = 0; k < SHIP_LOOK_COUNT; k++) fitting += big(ship_look_hull(k)) == want_big;
+        if (!fitting) continue;
+        int pick = (int)((h >> 8) % (unsigned)fitting), v = 0;
+        for (int k = 0; k < SHIP_LOOK_COUNT; k++)
+            if (big(ship_look_hull(k)) == want_big && pick-- == 0) { v = k; break; }
         BerthShip ship;
         memset(&ship, 0, sizeof(ship));
         ship.kind = BERTH_VISITOR;
-        ship.art = (SpriteSheet){ VISITORS[v].path, VISITORS[v].size, VISITORS[v].size, 1, 0 };
-        ship.span = big(&ship.art) ? 2 : 1;
-        if (ship.span == 2 && find_room(taken, 2, b) != b) continue;   // no room for it here
-        snprintf(ship.label, sizeof(ship.label), "%s", VISITORS[v].what);
+        ship.art = *ship_look_hull(v);
+        ship.flashy = (h >> 20) % FLASHY_ODDS == 0;   // the odd show-off
+        ship.span = 1;
+        // Visitors keep to their own size of pad.
+        if (big(&ship.art) != station_map_berth_is_large(b)) continue;
+        snprintf(ship.label, sizeof(ship.label), "%s", visitor_label(v));
         place(ships, taken, b, &ship);
     }
 }
@@ -117,14 +115,8 @@ int bay_berth_of_fleet(int fleet) {
 
 int bay_berth_at(int x, int y) {
     int b = station_map_berth_at(x, y);
-    BerthShip ship;
-    if (b >= 0) {
-        bay_berth(b, &ship);
-        return ship.kind == BERTH_EMPTY ? -1 : ship.first;
-    }
-    // The plating between two pads: under a big ship's middle?
-    b = station_map_berth_at(x - 1, y);
     if (b < 0) return -1;
+    BerthShip ship;
     bay_berth(b, &ship);
-    return (ship.kind != BERTH_EMPTY && ship.span == 2 && ship.first == b) ? b : -1;
+    return ship.kind == BERTH_EMPTY ? -1 : ship.first;
 }

@@ -1,6 +1,10 @@
+#include "tap.h"
 #include "cave.h"
 #include "world.h"
 #include "ui.h"
+
+#include <stdint.h>
+#include <string.h>
 #include "clock.h"
 #include "space_mode.h"
 #include "mission.h"
@@ -26,6 +30,7 @@
 // name, units, value -- used for both the HOLD header and its ore rows so the
 // columns always agree.
 #define CARGO_ROW_FORMAT "%-8s %4du %6d cr"
+#define CARGO_RAW_FORMAT "%-8s %4du    raw"   // unrefined: worth nothing until it is
 
 // Row pitch and framing shared by every station panel, so they all sit on the
 // same grid however different their contents are.
@@ -54,27 +59,113 @@ static const SDL_Color COLOR_DIM     = { 130, 130, 130, 255 };
 static const SDL_Color COLOR_ACCENT  = { 120, 240, 220, 255 };   // SKIN_ACCENT
 static const SDL_Color COLOR_CREDITS = { 255, 220, 120, 255 };
 static const SDL_Color COLOR_UNAFFORDABLE = { 170, 80, 80, 255 };
+static const SDL_Color COLOR_MISSION     = { 255, 205, 100, 255 };   // a line about a mission, chosen
+static const SDL_Color COLOR_MISSION_DIM = { 185, 145, 70, 255 };    // and not
+static const unsigned char* list_mission = NULL;   // the dialogue box's mission lines, while it draws
+static const char* const*   list_tails = NULL;      // a right-hand column, for the next list
+static const SDL_Color*     list_tail_colors = NULL;
+
+void ui_list_tails(const char* const tails[], const SDL_Color colors[]) {
+    list_tails = tails;
+    list_tail_colors = colors;
+}
+
+/* Text, kept: turning a line into a texture is the dearest thing drawn
+   (the font rasterised, the pixels sent to the card), and nearly every line
+   on screen is the same as last frame's. So each is made once and reused,
+   the least lately drawn making way when the cache is full. */
+#define TEXT_CACHE     512
+#define TEXT_CACHE_LEN 200
+
+typedef struct {
+    SDL_Renderer* renderer;
+    TTF_Font*     font;
+    Uint32        rgb;
+    Uint32        hash;
+    char          text[TEXT_CACHE_LEN];
+    SDL_Texture*  texture;
+    int           w, h;
+    Uint32        used;
+} CachedText;
+
+static CachedText text_cache[TEXT_CACHE];
+static Uint32 text_clock = 0;
+
+static Uint32 text_hash(const char* s, Uint32 rgb, const void* font) {
+    Uint32 h = 2166136261u ^ rgb ^ (Uint32)(uintptr_t)font;
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+    return h;
+}
+
+static CachedText* text_texture(SDL_Renderer* renderer, TTF_Font* font, const char* text, SDL_Color color) {
+    if (strlen(text) >= TEXT_CACHE_LEN) return NULL;
+    Uint32 rgb = ((Uint32)color.r << 16) | ((Uint32)color.g << 8) | color.b;
+    Uint32 h = text_hash(text, rgb, font);
+    CachedText* oldest = &text_cache[0];
+    text_clock++;
+    for (int i = 0; i < TEXT_CACHE; i++) {
+        CachedText* c = &text_cache[i];
+        if (c->texture && c->hash == h && c->font == font && c->rgb == rgb && c->renderer == renderer &&
+            strcmp(c->text, text) == 0) {
+            c->used = text_clock;
+            return c;
+        }
+        if (!c->texture) { if (oldest->texture) oldest = c; }
+        else if (oldest->texture && c->used < oldest->used) oldest = c;
+    }
+    SDL_Surface* surface = TTF_RenderText_Solid(font, text, color);
+    if (!surface) return NULL;
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
+    if (!texture) { SDL_FreeSurface(surface); return NULL; }
+    if (oldest->texture) SDL_DestroyTexture(oldest->texture);
+    oldest->renderer = renderer;
+    oldest->font = font;
+    oldest->rgb = rgb;
+    oldest->hash = h;
+    snprintf(oldest->text, sizeof(oldest->text), "%s", text);
+    oldest->texture = texture;
+    oldest->w = surface->w;
+    oldest->h = surface->h;
+    oldest->used = text_clock;
+    SDL_FreeSurface(surface);
+    return oldest;
+}
 
 int draw_text(SDL_Renderer* renderer, TTF_Font* font, const char* text,
               int x, int y, SDL_Color color, int strike) {
-    SDL_Surface* surface = TTF_RenderText_Solid(font, text, color);
-    if (!surface) return 0;
-
-    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-    if (texture) SDL_SetTextureAlphaMod(texture, color.a);   // so text fades with its box
-    SDL_Rect dst = { x, y, surface->w, surface->h };
-    SDL_RenderCopy(renderer, texture, NULL, &dst);
-
-    if (strike) {
-        int mid = y + surface->h / 2;
-        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-        SDL_RenderDrawLine(renderer, x, mid, x + surface->w, mid);
+    if (!text || !text[0]) return TTF_FontHeight(font);
+    CachedText* c = text_texture(renderer, font, text, color);
+    SDL_Texture* texture = NULL;
+    SDL_Surface* surface = NULL;
+    int w, h;
+    if (c) {
+        texture = c->texture;
+        w = c->w;
+        h = c->h;
+    } else {
+        // Too long to keep: made, drawn and dropped, the old way.
+        surface = TTF_RenderText_Solid(font, text, color);
+        if (!surface) return 0;
+        texture = SDL_CreateTextureFromSurface(renderer, surface);
+        w = surface->w;
+        h = surface->h;
+    }
+    if (texture) {
+        SDL_SetTextureAlphaMod(texture, color.a);   // so text fades with its box
+        SDL_Rect dst = { x, y, w, h };
+        SDL_RenderCopy(renderer, texture, NULL, &dst);
     }
 
-    int height = surface->h;
-    SDL_FreeSurface(surface);
-    SDL_DestroyTexture(texture);
-    return height;
+    if (strike) {
+        int mid = y + h / 2;
+        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+        SDL_RenderDrawLine(renderer, x, mid, x + w, mid);
+    }
+    if (!c) {
+        SDL_FreeSurface(surface);
+        if (texture) SDL_DestroyTexture(texture);
+    }
+    return h;
 }
 
 // Measures the pixel width of a string in `font`, 0 if it can't be measured.
@@ -103,11 +194,20 @@ static void draw_icon_text(SDL_Renderer* r, TTF_Font* font, Icon icon, const cha
 
 /* The lit bar behind the chosen row of a panel, `text_y` being the row's
    text; it reaches across the panel inside its padding. */
-static void highlight_row(SDL_Renderer* r, TTF_Font* font, SDL_Rect panel, int text_y) {
+static SDL_Rect row_rect(TTF_Font* font, SDL_Rect panel, int text_y) {
     int h = TTF_FontHeight(font) + STATION_ROW_GAP;
     SDL_Rect row = { panel.x + STATION_PAD / 2, text_y - STATION_ROW_GAP / 2,
                      panel.w - STATION_PAD, h };
-    skin_row(r, row);
+    return row;
+}
+
+static void highlight_row(SDL_Renderer* r, TTF_Font* font, SDL_Rect panel, int text_y) {
+    skin_row(r, row_rect(font, panel, text_y));
+}
+
+// A row that can be clicked or tapped (see tap.h).
+static void tap_row(TTF_Font* font, SDL_Rect panel, int text_y, int index) {
+    tap_item(row_rect(font, panel, text_y), index);
 }
 
 #define HUD_BAR_W 140
@@ -134,7 +234,13 @@ int draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player
     } else
         sprintf(lines[1], "SHIELD  --");
     icons[1] = ICON_SHIELD;
-    sprintf(lines[2], "AMMO    %d", ship_ammo());
+    {   // the launchers' stores beside the rounds, once you carry any
+        int n = snprintf(lines[2], sizeof(lines[2]), "AMMO    %d", ship_ammo());
+        static const char* const TAG[ORDNANCE_COUNT] = { "RKT", "TRP", "BMB" };
+        for (int k = 0; k < ORDNANCE_COUNT && n < (int)sizeof(lines[2]); k++)
+            if (ship_ordnance(k) > 0)
+                n += snprintf(lines[2] + n, sizeof(lines[2]) - (size_t)n, "  %s %d", TAG[k], ship_ordnance(k));
+    }
     icons[2] = ICON_AMMO;
     sprintf(lines[3], "THREAT  %d   %dm", difficulty_level(),
             (int)difficulty_player_distance());
@@ -281,17 +387,21 @@ void draw_cargo_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y) {
     char header[64];
     snprintf(header, sizeof(header), CARGO_ROW_FORMAT, "HOLD", cargo_units(), cargo_value());
 
-    char lines[ORE_COUNT][64];
-    OreType shown[ORE_COUNT];
+    char lines[ORE_COUNT * 2][64];
+    OreType shown[ORE_COUNT * 2];
     int count = 0;
     for (int i = 0; i < ORE_COUNT; i++) {
-        int units = cargo_get((OreType)i);
-        if (units <= 0) continue;   // only list what is actually aboard
-
-        snprintf(lines[count], sizeof(lines[count]), CARGO_ROW_FORMAT,
-                 ore_name((OreType)i), units, units * ore_value((OreType)i));
-        shown[count] = (OreType)i;
-        count++;
+        int units = cargo_get((OreType)i), raw = cargo_raw((OreType)i);
+        // Only list what is actually aboard: refined, then raw.
+        if (units > 0) {
+            snprintf(lines[count], sizeof(lines[count]), CARGO_ROW_FORMAT,
+                     ore_name((OreType)i), units, units * ore_value((OreType)i));
+            shown[count++] = (OreType)i;
+        }
+        if (raw > 0) {
+            snprintf(lines[count], sizeof(lines[count]), CARGO_RAW_FORMAT, ore_name((OreType)i), raw);
+            shown[count++] = (OreType)i;
+        }
     }
 
     const char* empty_text = "empty";
@@ -381,6 +491,7 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
     draw_text(renderer, font, blurb, text_x, text_y, COLOR_DIM, 0);
     text_y += pitch + STATION_ROW_GAP;
 
+    tap_group(selected, TAP_LIST, 1, 0);
     for (int i = 0; i < count; i++) {
         const ContractRow* row = contracts_get_row(i);
 
@@ -400,6 +511,7 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
         if (row->kind == CONTRACT_ROW_HEADER) {
             draw_text(renderer, font, lines[i], text_x, text_y, color, 0);
         } else {
+            if (row->selectable) tap_row(font, bg_rect, text_y, i);   // the cursor can't land on the rest
             if (i == selected) {
                 highlight_row(renderer, font, bg_rect, text_y);
                 draw_text(renderer, font, ">", text_x, text_y, COLOR_ACCENT, 0);
@@ -457,6 +569,7 @@ static void draw_hangar_panel(SDL_Renderer* renderer, TTF_Font* font,
         text_y += pitch + STATION_ROW_GAP;
     }
 
+    tap_group(selected, TAP_LIST, 1, 0);
     for (int i = 0; i < count; i++) {
         const HangarRow* row = hangar_get_row(i);
 
@@ -477,6 +590,7 @@ static void draw_hangar_panel(SDL_Renderer* renderer, TTF_Font* font,
         if (row->kind == HANGAR_ROW_HEADER) {
             draw_text(renderer, font, lines[i], text_x, text_y, color, 0);
         } else {
+            if (row->selectable) tap_row(font, bg_rect, text_y, i);   // the cursor can't land on the rest
             if (i == selected) {
                 highlight_row(renderer, font, bg_rect, text_y);
                 draw_text(renderer, font, ">", text_x, text_y, COLOR_ACCENT, 0);
@@ -526,7 +640,7 @@ void draw_fleet_screen(SDL_Renderer* renderer, TTF_Font* font, int selected) {
         snprintf(tabs, sizeof(tabs), "  ");
         for (int i = 0; i < fleet && i < FLEET_MAX; i++) {
             int active = (i == ship_fleet_active());
-            char entry[64];
+            char entry[420];
             snprintf(entry, sizeof(entry), "%s%s%s%*s",
                      active ? "[" : " ", labels[i], active ? "]" : " ", gap, "");
             strncat(tabs, entry, sizeof(tabs) - strlen(tabs) - 1);
@@ -543,6 +657,23 @@ void draw_list_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
                       const char* footer) {
     draw_list_screen_icons(renderer, font, title, intro, intro_count, lines, NULL,
                            count, selected, footer);
+}
+
+// Set while a dialogue box draws: the panel goes at the foot of the screen.
+static int list_at_bottom = 0;
+static int dialog_top = VIEW_HEIGHT;   // where the last one's top edge fell
+
+int ui_dialog_top(void) { return dialog_top; }
+
+void draw_dialog_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                        const char* const intro[], int intro_count,
+                        const char* const lines[], const unsigned char mission[],
+                        int count, int selected) {
+    list_at_bottom = 1;
+    list_mission = mission;
+    draw_list_screen_icons(renderer, font, title, intro, intro_count, lines, NULL, count, selected, NULL);
+    list_mission = NULL;
+    list_at_bottom = 0;
 }
 
 void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* title,
@@ -573,8 +704,14 @@ void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* 
         int w = text_width(font, intro[i]);
         if (w > max_width) max_width = w;
     }
+    int tail_w = 0;
+    for (int i = 0; i < count && list_tails; i++) {
+        int w = list_tails[first + i][0] ? text_width(font, list_tails[first + i]) : 0;
+        if (w > tail_w) tail_w = w;
+    }
+    if (tail_w) tail_w += text_width(font, "   ");
     for (int i = 0; i < count; i++) {
-        int w = lead + text_width(font, lines[first + i]);
+        int w = lead + text_width(font, lines[first + i]) + tail_w;
         if (w > max_width) max_width = w;
     }
     if (footer) {
@@ -583,8 +720,16 @@ void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* 
     }
 
     int body = count + (intro_count ? intro_count + 1 : 0) + (footer ? 2 : 0);
-    SDL_Rect bg_rect = station_frame(renderer, font, STATION_PANEL_X, STATION_PANEL_Y,
-                                     max_width, body + 2, STATION_PANEL_MIN_W);
+    int px = STATION_PANEL_X, py = STATION_PANEL_Y;
+    if (list_at_bottom) {
+        // Centred, its foot a little above the screen's.
+        int w = max_width + STATION_PAD * 2;
+        if (w < STATION_PANEL_MIN_W) w = STATION_PANEL_MIN_W;
+        px = (VIEW_WIDTH - w) / 2;
+        py = VIEW_HEIGHT - 36 - ((body + 2) * station_pitch(font) + STATION_PAD * 2);
+        dialog_top = py;
+    }
+    SDL_Rect bg_rect = station_frame(renderer, font, px, py, max_width, body + 2, STATION_PANEL_MIN_W);
     int pitch = station_pitch(font);
     int text_x = bg_rect.x + STATION_PAD;
     int text_y = bg_rect.y + STATION_PAD;
@@ -599,17 +744,27 @@ void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* 
     if (intro_count) text_y += pitch;
 
     int mark_w = text_width(font, "> ");
+    if (selected >= 0) tap_group(selected, TAP_LIST, 1, 0);
     for (int i = 0; i < count; i++) {
         int at = first + i;
         int chosen = at == selected;
+        if (selected >= 0) tap_row(font, bg_rect, text_y, at);
         if (chosen) highlight_row(renderer, font, bg_rect, text_y);
         if (marks[i][0])
             draw_text(renderer, font, marks[i], text_x, text_y, chosen ? COLOR_ACCENT : COLOR_DIM, 0);
         SDL_Color color = chosen ? COLOR_WHITE : COLOR_DIM;
+        if (list_mission && list_mission[at]) color = chosen ? COLOR_MISSION : COLOR_MISSION_DIM;
         if (icons) draw_icon_text(renderer, font, icons[at], lines[at], text_x + mark_w, text_y, color, 0);
         else       draw_text(renderer, font, lines[at], text_x + mark_w, text_y, color, 0);
+        if (list_tails && list_tails[at][0]) {
+            int tw = text_width(font, list_tails[at]);
+            draw_text(renderer, font, list_tails[at], bg_rect.x + bg_rect.w - STATION_PAD - tw, text_y,
+                      list_tail_colors ? list_tail_colors[at] : color, 0);
+        }
         text_y += pitch;
     }
+    list_tails = NULL;
+    list_tail_colors = NULL;
 
     if (footer) {
         text_y += pitch;
@@ -653,13 +808,13 @@ void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
     draw_text(renderer, font, header, text_x, text_y, COLOR_ACCENT, 0);
     text_y += pitch + STATION_PAD / 2;
 
+    tap_group(selected, TAP_LIST, 1, 0);
     for (int i = 0; i < count; i++) {
         int chosen = i == selected;
-        if (chosen) {
-            SDL_Rect row = { bg_rect.x + STATION_PAD, text_y - (pitch - line_height) / 2,
-                             bg_rect.w - STATION_PAD * 2, pitch };
-            skin_row(renderer, row);
-        }
+        SDL_Rect row = { bg_rect.x + STATION_PAD, text_y - (pitch - line_height) / 2,
+                         bg_rect.w - STATION_PAD * 2, pitch };
+        tap_item(row, i);
+        if (chosen) skin_row(renderer, row);
         SDL_Color color = chosen ? COLOR_WHITE : COLOR_DIM;
         if (icons) draw_icon_text(renderer, font, icons[i], options[i], text_x, text_y, color, 0);
         else       draw_text(renderer, font, options[i], text_x, text_y, color, 0);
@@ -861,20 +1016,28 @@ int draw_station_contracts(SDL_Renderer* renderer, TTF_Font* font, int x, int y,
 }
 
 int draw_station_hold(SDL_Renderer* renderer, TTF_Font* font, int x, int y, int w) {
-    char rows[ORE_COUNT + 1][64];
-    SDL_Color colors[ORE_COUNT + 1];
-    Icon icons[ORE_COUNT + 1];
+    char rows[ORE_COUNT * 2 + 1][64];
+    SDL_Color colors[ORE_COUNT * 2 + 1];
+    Icon icons[ORE_COUNT * 2 + 1];
     int count = 0;
 
     for (int i = 0; i < ORE_COUNT; i++) {
-        int units = cargo_get((OreType)i);
-        if (units <= 0) continue;
-
-        snprintf(rows[count], sizeof(rows[count]), CARGO_ROW_FORMAT,
-                 ore_name((OreType)i), units, units * ore_value((OreType)i));
-        colors[count] = ore_color((OreType)i);
-        icons[count] = ICON_RESOURCES;
-        count++;
+        int units = cargo_get((OreType)i), raw = cargo_raw((OreType)i);
+        SDL_Color c = ore_color((OreType)i);
+        if (units > 0) {
+            snprintf(rows[count], sizeof(rows[count]), CARGO_ROW_FORMAT,
+                     ore_name((OreType)i), units, units * ore_value((OreType)i));
+            colors[count] = c;
+            icons[count] = ICON_RESOURCES;
+            count++;
+        }
+        if (raw > 0) {
+            // Raw ore reads duller, with a pick: it is still rock.
+            snprintf(rows[count], sizeof(rows[count]), CARGO_RAW_FORMAT, ore_name((OreType)i), raw);
+            colors[count] = (SDL_Color){ (Uint8)(c.r * 0.6f), (Uint8)(c.g * 0.6f), (Uint8)(c.b * 0.6f), 255 };
+            icons[count] = ICON_PICKAXE;
+            count++;
+        }
     }
 
     // The title is a total row, so it uses the row layout. Giving it a format of
@@ -918,12 +1081,363 @@ void draw_install_prompt(SDL_Renderer* renderer, TTF_Font* font,
     draw_text(renderer, font, question, text_x, text_y, COLOR_ACCENT, 0);
     text_y += pitch + STATION_ROW_GAP;
 
+    tap_group(yes_selected ? 0 : 1, TAP_LIST, 1, 0);
     for (int i = 0; i < 2; i++) {
         int chosen = (i == 0) == (yes_selected != 0);
+        tap_row(font, rect, text_y, i);
         if (chosen) highlight_row(renderer, font, rect, text_y);
         char line[32];
         snprintf(line, sizeof(line), "%s %s", chosen ? ">" : " ", options[i]);
         draw_text(renderer, font, line, text_x, text_y, chosen ? COLOR_WHITE : COLOR_DIM, 0);
         text_y += pitch;
+    }
+}
+
+/* ---- two columns: the journal ---- */
+
+#define COLUMNS_X       80
+#define COLUMNS_Y       70
+#define COLUMNS_W     1760
+#define COLUMNS_H      940
+#define COLUMNS_SPLIT   0.47f   // the left column's share of the width
+
+int ui_text_width(TTF_Font* font, const char* text) { return text_width(font, text); }
+
+int ui_columns_visible(TTF_Font* font) {
+    // Title, column heads and footer take four rows.
+    return (COLUMNS_H - STATION_PAD * 2) / station_pitch(font) - 4;
+}
+
+static void draw_rows(SDL_Renderer* r, TTF_Font* font, int x, int y, int w,
+                      const UiRow* rows, int count, int first, int visible);
+
+static void draw_column(SDL_Renderer* r, TTF_Font* font, int x, int y, int w, const char* title,
+                        const UiRow* rows, int count, int first, int focused) {
+    int pitch = station_pitch(font), visible = ui_columns_visible(font);
+    SDL_Color head = focused ? COLOR_ACCENT : COLOR_DIM;
+    draw_text(r, font, title, x, y, head, 0);
+    SDL_SetRenderDrawColor(r, head.r, head.g, head.b, 120);
+    SDL_RenderDrawLine(r, x, y + pitch - STATION_ROW_GAP / 2, x + w, y + pitch - STATION_ROW_GAP / 2);
+    y += pitch;
+    if (first > count - visible) first = count - visible;
+    if (first < 0) first = 0;
+    draw_rows(r, font, x, y, w, rows, count, first, visible);
+}
+
+static void draw_rows(SDL_Renderer* r, TTF_Font* font, int x, int y, int w,
+                      const UiRow* rows, int count, int first, int visible) {
+    int pitch = station_pitch(font);
+    int box = icon_size(font) - 8;
+    for (int i = 0; i < visible && first + i < count; i++) {
+        const UiRow* row = &rows[first + i];
+        int rx = x + row->indent * icon_column(font), ry = y + i * pitch;
+        SDL_Color color = row->style == UI_ROW_HEAD ? COLOR_WHITE
+                        : row->style == UI_ROW_DIM || row->style == UI_ROW_DONE ? COLOR_DIM
+                        : row->style == UI_ROW_FAILED ? COLOR_UNAFFORDABLE
+                        : (SDL_Color){ 210, 210, 210, 255 };
+        int strike = row->style == UI_ROW_DONE || row->style == UI_ROW_FAILED;
+        if (row->more) {
+            draw_text(r, font, row->text, rx, ry, color, strike);
+        } else if (row->style == UI_ROW_TODO) {
+            // An empty box to tick.
+            SDL_Rect b = { rx + 4, ry + 4, box, box };
+            SDL_SetRenderDrawColor(r, 200, 200, 200, 255);
+            SDL_RenderDrawRect(r, &b);
+            draw_text(r, font, row->text, rx + icon_column(font), ry, color, 0);
+        } else if (row->style == UI_ROW_DONE && row->icon == ICON_NONE) {
+            skin_icon(r, ICON_CHECK, rx, ry, icon_size(font), COLOR_ACCENT);
+            draw_text(r, font, row->text, rx + icon_column(font), ry, color, strike);
+        } else if (row->icon != ICON_NONE) {
+            SDL_Color ic = row->style == UI_ROW_DONE ? COLOR_ACCENT : color;
+            skin_icon(r, row->icon, rx, ry, icon_size(font), ic);
+            draw_text(r, font, row->text, rx + icon_column(font), ry, color, strike);
+        } else {
+            draw_text(r, font, row->text, rx, ry, color, strike);
+        }
+    }
+    // More above or below.
+    if (first > 0) draw_text(r, font, "^", x + w - text_width(font, "^"), y, COLOR_ACCENT, 0);
+    if (first + visible < count)
+        draw_text(r, font, "v", x + w - text_width(font, "v"), y + (visible - 1) * pitch, COLOR_ACCENT, 0);
+}
+
+void draw_columns_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                         const char* left_title, const UiRow* left, int left_count, int left_first,
+                         const char* right_title, const UiRow* right, int right_count, int right_first,
+                         int focus, const char* footer) {
+    SDL_Rect panel = { COLUMNS_X, COLUMNS_Y, COLUMNS_W, COLUMNS_H };
+    skin_panel(renderer, panel, SKIN_CARD, 255);
+    int pitch = station_pitch(font);
+    int x = panel.x + STATION_PAD * 2, y = panel.y + STATION_PAD;
+    int inner = panel.w - STATION_PAD * 4;
+    int lw = (int)(inner * COLUMNS_SPLIT), gap = 60, rw = inner - lw - gap;
+    draw_text(renderer, font, title, x, y, COLOR_ACCENT, 0);
+    y += pitch * 2;
+    draw_column(renderer, font, x, y, lw, left_title, left, left_count, left_first, focus == 0);
+    draw_column(renderer, font, x + lw + gap, y, rw, right_title, right, right_count, right_first, focus == 1);
+    if (footer) draw_text(renderer, font, footer, x, panel.y + panel.h - STATION_PAD - pitch, COLOR_DIM, 0);
+}
+
+int ui_columns_width(int column) {
+    int inner = COLUMNS_W - STATION_PAD * 4;
+    int lw = (int)(inner * COLUMNS_SPLIT);
+    return column == 0 ? lw : inner - lw - 60;
+}
+
+/* ---- one page of several, tabs along the top: the journal ---- */
+
+int ui_page_width(void) { return COLUMNS_W - STATION_PAD * 4; }
+
+int ui_page_visible(TTF_Font* font) {
+    // Title and tabs, the gap under them, and the footer.
+    return (COLUMNS_H - STATION_PAD * 2) / station_pitch(font) - 4;
+}
+
+void draw_tabbed_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
+                        const char* const tabs[], int tab_count, int tab,
+                        const UiRow* rows, int count, int first, const char* footer) {
+    SDL_Rect panel = { COLUMNS_X, COLUMNS_Y, COLUMNS_W, COLUMNS_H };
+    skin_panel(renderer, panel, SKIN_CARD, 255);
+    int pitch = station_pitch(font);
+    int x = panel.x + STATION_PAD * 2, y = panel.y + STATION_PAD;
+    int w = ui_page_width();
+
+    // The title, then the tabs: the open one lit and underlined.
+    draw_text(renderer, font, title, x, y, COLOR_ACCENT, 0);
+    int tx = x + text_width(font, title) + 80;
+    tap_group(tab, TAP_ROW, tab_count, 1);   // a press on a tab only switches to it
+    for (int i = 0; i < tab_count; i++) {
+        int tw = text_width(font, tabs[i]);
+        SDL_Rect hit = { tx - 12, y - 6, tw + 24, pitch };
+        tap_item(hit, i);
+        draw_text(renderer, font, tabs[i], tx, y, i == tab ? COLOR_WHITE : COLOR_DIM, 0);
+        if (i == tab) {
+            SDL_SetRenderDrawColor(renderer, COLOR_ACCENT.r, COLOR_ACCENT.g, COLOR_ACCENT.b, 255);
+            SDL_Rect bar = { tx, y + TTF_FontHeight(font) + 2, tw, 3 };
+            SDL_RenderFillRect(renderer, &bar);
+        }
+        tx += tw + 60;
+    }
+    SDL_SetRenderDrawColor(renderer, COLOR_DIM.r, COLOR_DIM.g, COLOR_DIM.b, 120);
+    SDL_RenderDrawLine(renderer, x, y + pitch + 6, x + w, y + pitch + 6);
+    y += pitch * 2;
+
+    int visible = ui_page_visible(font);
+    if (first > count - visible) first = count - visible;
+    if (first < 0) first = 0;
+    draw_rows(renderer, font, x, y, w, rows, count, first, visible);
+    if (footer) draw_text(renderer, font, footer, x, panel.y + panel.h - STATION_PAD - pitch, COLOR_DIM, 0);
+}
+
+/* ---- an open book: the journal ---- */
+
+#define BOOK_W        1560
+#define BOOK_H         860
+#define BOOK_X        ((VIEW_WIDTH - BOOK_W) / 2)
+#define BOOK_Y         140
+#define BOOK_COVER      18     // the cover showing round the pages
+#define BOOK_MARGIN     56     // text in from a page's edges
+#define BOOK_TOP        50
+#define BOOK_RADIUS     22
+
+static const SDL_Color BOOK_COVER_COLOR = { 30, 58, 62, 255 };
+static const SDL_Color BOOK_PAPER       = { 228, 219, 194, 255 };
+static const SDL_Color BOOK_PAPER_EDGE  = { 196, 184, 154, 255 };
+static const SDL_Color INK              = { 52, 44, 34, 255 };
+static const SDL_Color INK_DIM          = { 128, 114, 92, 255 };
+static const SDL_Color INK_HEAD         = { 24, 20, 16, 255 };
+static const SDL_Color INK_TICK         = { 34, 120, 108, 255 };
+static const SDL_Color INK_RED          = { 156, 52, 40, 255 };
+
+// A filled box with rounded corners.
+static void fill_round_rect(SDL_Renderer* r, SDL_Rect box, int radius, SDL_Color c) {
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
+    for (int y = 0; y < box.h; y++) {
+        int inset = 0;
+        int dy = y < radius ? radius - y : (y >= box.h - radius ? y - (box.h - radius - 1) : 0);
+        if (dy > 0) {
+            int dx = 0;
+            while (dx < radius && (radius - dx) * (radius - dx) + dy * dy > radius * radius) dx++;
+            inset = dx;
+        }
+        SDL_RenderDrawLine(r, box.x + inset, box.y + y, box.x + box.w - 1 - inset, box.y + y);
+    }
+}
+
+// A page's width for text, and its lines.
+int ui_book_page_width(void) { return BOOK_W / 2 - BOOK_COVER - BOOK_MARGIN * 2; }
+int ui_book_page_lines(TTF_Font* font) {
+    return (BOOK_H - BOOK_COVER * 2 - BOOK_TOP * 2 - station_pitch(font)) / station_pitch(font);
+}
+
+static void draw_page_rows(SDL_Renderer* r, TTF_Font* font, int x, int y, const UiRow* rows, int from, int n) {
+    int pitch = station_pitch(font), box = icon_size(font) - 8;
+    for (int i = 0; i < n; i++) {
+        const UiRow* row = &rows[from + i];
+        int rx = x + row->indent * icon_column(font), ry = y + i * pitch;
+        SDL_Color ink = row->style == UI_ROW_HEAD ? INK_HEAD
+                      : row->style == UI_ROW_DIM || row->style == UI_ROW_DONE ? INK_DIM
+                      : row->style == UI_ROW_FAILED ? INK_RED : INK;
+        int strike = row->style == UI_ROW_DONE || row->style == UI_ROW_FAILED;
+        if (row->more) {
+            draw_text(r, font, row->text, rx, ry, ink, strike);
+        } else if (row->style == UI_ROW_TODO) {
+            SDL_Rect b = { rx + 4, ry + 4, box, box };
+            SDL_SetRenderDrawColor(r, INK.r, INK.g, INK.b, 255);
+            SDL_RenderDrawRect(r, &b);
+            draw_text(r, font, row->text, rx + icon_column(font), ry, ink, 0);
+        } else if (row->style == UI_ROW_DONE || row->icon != ICON_NONE) {
+            Icon icon = row->icon == ICON_NONE ? ICON_CHECK : row->icon;
+            SDL_Color ic = row->style == UI_ROW_DONE ? INK_TICK : ink;
+            skin_icon(r, icon, rx, ry, icon_size(font), ic);
+            draw_text(r, font, row->text, rx + icon_column(font), ry, ink, strike);
+        } else {
+            draw_text(r, font, row->text, rx, ry, ink, strike);
+        }
+    }
+}
+
+/* Bookmarks up from a top edge at y, centred on the screen so they stay
+   put whichever page is under them: the open one taller, and lit. A click
+   on one goes to it. */
+static void draw_bookmarks(SDL_Renderer* renderer, TTF_Font* font, const char* const tabs[], int tab_count,
+                           int tab, int y) {
+    tap_group(tab, TAP_ROW, tab_count, 1);
+    int total = 0;
+    for (int i = 0; i < tab_count; i++) total += text_width(font, tabs[i]) + 48 + (i ? 16 : 0);
+    int tx = (VIEW_WIDTH - total) / 2;
+    for (int i = 0; i < tab_count; i++) {
+        int tw = text_width(font, tabs[i]) + 48;
+        int up = i == tab ? 64 : 50;
+        SDL_Rect mark = { tx, y - up, tw, up + BOOK_RADIUS };
+        fill_round_rect(renderer, mark, 12, i == tab ? COLOR_ACCENT : (SDL_Color){ 70, 110, 112, 255 });
+        draw_text(renderer, font, tabs[i], tx + 24, y - up + 12,
+                  i == tab ? (SDL_Color){ 16, 36, 38, 255 } : (SDL_Color){ 20, 40, 42, 255 }, 0);
+        tap_item(mark, i);
+        tx += tw + 16;
+    }
+}
+
+void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
+                      const char* const tabs[], int tab_count, int tab,
+                      const UiRow* rows, int count, int spread, const char* footer) {
+    int pitch = station_pitch(font);
+    SDL_Rect cover = { BOOK_X, BOOK_Y, BOOK_W, BOOK_H };
+
+    draw_bookmarks(renderer, font, tabs, tab_count, tab, cover.y);
+
+    // The cover, then the two pages on it.
+    fill_round_rect(renderer, cover, BOOK_RADIUS + 6, BOOK_COVER_COLOR);
+    int half = BOOK_W / 2;
+    for (int side = 0; side < 2; side++) {
+        SDL_Rect page = { cover.x + BOOK_COVER + side * (half - BOOK_COVER), cover.y + BOOK_COVER,
+                          half - BOOK_COVER, BOOK_H - BOOK_COVER * 2 };
+        SDL_Rect under = page;
+        under.y += 5;   // the pages under this one, at the bottom edge
+        fill_round_rect(renderer, under, BOOK_RADIUS, BOOK_PAPER_EDGE);
+        fill_round_rect(renderer, page, BOOK_RADIUS, BOOK_PAPER);
+    }
+    // Shade toward the crease, then the crease itself, dotted.
+    int mid = cover.x + half;
+    for (int k = 1; k <= 24; k++) {
+        Uint8 a = (Uint8)(60 - k * 2.5f);
+        SDL_SetRenderDrawColor(renderer, 120, 100, 70, a);
+        SDL_RenderDrawLine(renderer, mid - k, cover.y + BOOK_COVER, mid - k, cover.y + BOOK_H - BOOK_COVER - 1);
+        SDL_RenderDrawLine(renderer, mid + k, cover.y + BOOK_COVER, mid + k, cover.y + BOOK_H - BOOK_COVER - 1);
+    }
+    SDL_SetRenderDrawColor(renderer, 110, 92, 66, 255);
+    for (int y = cover.y + BOOK_COVER + 10; y < cover.y + BOOK_H - BOOK_COVER - 10; y += 12) {
+        SDL_Rect dot = { mid - 1, y, 3, 5 };
+        SDL_RenderFillRect(renderer, &dot);
+    }
+
+    // The words, running from the left page on to the right.
+    int lines = ui_book_page_lines(font);
+    for (int side = 0; side < 2; side++) {
+        int from = (spread * 2 + side) * lines;
+        int n = count - from;
+        if (n > lines) n = lines;
+        int px = cover.x + BOOK_COVER + side * (half - BOOK_COVER) + BOOK_MARGIN;
+        int py = cover.y + BOOK_COVER + BOOK_TOP;
+        if (n > 0) draw_page_rows(renderer, font, px, py, rows, from, n);
+        // The page's number, at its foot.
+        char num[16];
+        snprintf(num, sizeof(num), "%d", spread * 2 + side + 1);
+        int nw = text_width(font, num);
+        int nx = side == 0 ? px : px + ui_book_page_width() - nw;
+        draw_text(renderer, font, num, nx, cover.y + BOOK_H - BOOK_COVER - BOOK_TOP / 2 - pitch + 6, INK_DIM, 0);
+    }
+
+    if (footer) {
+        int fw = text_width(font, footer);
+        draw_text(renderer, font, footer, (VIEW_WIDTH - fw) / 2, cover.y + BOOK_H + 24, COLOR_DIM, 0);
+    }
+}
+
+/* ---- a notepad: the journal's to-do list ---- */
+
+#define PAD_W        820
+#define PAD_H        860
+#define PAD_X        ((VIEW_WIDTH - PAD_W) / 2)
+#define PAD_Y        140
+#define PAD_BINDING   54     // the strip along the top it tears off from
+#define PAD_MARGIN    96     // the red line, in from the left
+#define PAD_HEAD      62     // under the binding: the heading's line
+
+int ui_notepad_width(void) { return PAD_W - PAD_MARGIN - 40 - 30; }
+int ui_notepad_lines(TTF_Font* font) {
+    return (PAD_H - PAD_BINDING - PAD_HEAD - 70) / station_pitch(font);
+}
+
+void draw_notepad_screen(SDL_Renderer* renderer, TTF_Font* font, const char* heading,
+                         const char* const tabs[], int tab_count, int tab,
+                         const UiRow* rows, int count, int page, const char* footer) {
+    int pitch = station_pitch(font);
+    SDL_Rect pad = { PAD_X, PAD_Y, PAD_W, PAD_H };
+    draw_bookmarks(renderer, font, tabs, tab_count, tab, pad.y);
+
+    // Sheets under this one, a little askew at the foot; then the sheet.
+    SDL_Rect under = { pad.x + 6, pad.y + 8, pad.w - 4, pad.h };
+    fill_round_rect(renderer, under, 16, BOOK_PAPER_EDGE);
+    fill_round_rect(renderer, pad, 16, BOOK_PAPER);
+
+    // The binding, with its holes.
+    SDL_Rect bind = { pad.x, pad.y, pad.w, PAD_BINDING };
+    fill_round_rect(renderer, bind, 16, BOOK_COVER_COLOR);
+    SDL_Rect seam = { pad.x, pad.y + PAD_BINDING - 16, pad.w, 16 };
+    SDL_SetRenderDrawColor(renderer, BOOK_COVER_COLOR.r, BOOK_COVER_COLOR.g, BOOK_COVER_COLOR.b, 255);
+    SDL_RenderFillRect(renderer, &seam);   // square where it meets the paper
+    for (int hx = pad.x + 40; hx < pad.x + pad.w - 30; hx += 48) {
+        SDL_Rect hole = { hx, pad.y + PAD_BINDING - 12, 14, 22 };
+        fill_round_rect(renderer, hole, 6, (SDL_Color){ 18, 22, 26, 255 });
+    }
+
+    // Ruled lines under the writing, and the margin.
+    int top = pad.y + PAD_BINDING + PAD_HEAD;
+    int lines = ui_notepad_lines(font);
+    SDL_SetRenderDrawColor(renderer, 150, 170, 190, 160);
+    for (int i = 0; i <= lines; i++) {
+        int ly = top + i * pitch - 6;
+        SDL_RenderDrawLine(renderer, pad.x + 12, ly, pad.x + pad.w - 12, ly);
+    }
+    SDL_SetRenderDrawColor(renderer, 190, 80, 70, 200);
+    SDL_RenderDrawLine(renderer, pad.x + PAD_MARGIN - 20, pad.y + PAD_BINDING, pad.x + PAD_MARGIN - 20, pad.y + pad.h - 14);
+    SDL_RenderDrawLine(renderer, pad.x + PAD_MARGIN - 17, pad.y + PAD_BINDING, pad.x + PAD_MARGIN - 17, pad.y + pad.h - 14);
+
+    // The heading, then this page's rows.
+    draw_text(renderer, font, heading, pad.x + PAD_MARGIN, pad.y + PAD_BINDING + 18, INK_HEAD, 0);
+    int from = page * lines, n = count - from;
+    if (n > lines) n = lines;
+    if (n > 0) draw_page_rows(renderer, font, pad.x + PAD_MARGIN, top, rows, from, n);
+    int pages = (count + lines - 1) / lines;
+    if (pages > 1) {
+        char num[32];
+        snprintf(num, sizeof(num), "%d / %d", page + 1, pages);
+        draw_text(renderer, font, num, pad.x + pad.w - 40 - text_width(font, num), pad.y + PAD_BINDING + 18, INK_DIM, 0);
+    }
+
+    if (footer) {
+        int fw = text_width(font, footer);
+        draw_text(renderer, font, footer, (VIEW_WIDTH - fw) / 2, pad.y + PAD_H + 28, COLOR_DIM, 0);
     }
 }

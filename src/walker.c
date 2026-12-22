@@ -1,8 +1,10 @@
 #include "walker.h"
 #include "station_map.h"
 
-#define STEP_SECONDS        0.16f
-#define SPRINT_STEP_SECONDS 0.09f
+// Walking keeps pace with people going about their business (people.c's
+// COMMUTE_STEP); running is what walking used to be, and a tenth quicker.
+#define STEP_SECONDS        0.26f
+#define SPRINT_STEP_SECONDS (0.16f / 1.1f)
 
 static void facing_delta(Facing f, int* dx, int* dy) {
     *dx = (f == FACE_RIGHT) - (f == FACE_LEFT);

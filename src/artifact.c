@@ -105,8 +105,9 @@ void artifact_holder_name(const Holder* h, char* out, int size) {
         }
         case HOLD_SHOP: {
             const Building* b = station_map_building_in(h->station, h->id);
-            snprintf(out, (size_t)size, "the %s in %s",
-                     b ? station_dest_name(b->dest) : "shop",
+            snprintf(out, (size_t)size, "%s%s in %s",
+                     b && geo_place_is_named(b->district, b->dest) ? "" : "the ",
+                     b ? geo_place_name(b->district, b->dest) : "shop",
                      b ? geo_district(b->district)->name : "?");
             break;
         }

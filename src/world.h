@@ -19,19 +19,25 @@
 #include "faction.h"
 #include "rumor.h"
 #include "artifact.h"
+#include "journal.h"
+#include "story.h"
 #include "skills.h"
 #include "gear.h"
 #include "foe.h"
 #include "job.h"
+#include "refine.h"
+#include "mail.h"
+#include "broker.h"
 
-#define WORLD_VERSION 22
+#define WORLD_VERSION 35
 
 typedef struct {
     char name[24];           // the character's, chosen at the start
     Appearance look;         // how they look, chosen at the start
     int credits;
     int bounty;
-    int cargo[ORE_COUNT];
+    int cargo[ORE_COUNT];    // refined: what sells and what contracts take
+    int raw[ORE_COUNT];      // straight from the rock: needs a refiner first
     int reputation[MFACTION_COUNT];
 
     int      station;        // the station you are on, or last left
@@ -59,8 +65,8 @@ typedef struct {
 typedef struct {
     Ship fleet[FLEET_MAX];
     int  active;                       // index into fleet, -1 if none
-    int  owned_modules[MODULE_COUNT];  // parts owned, fitted or in storage
-    int  owned_aux_level[AUX_COUNT];
+    PartSpec stored[STORAGE_MAX];      // spare parts, fleet-wide
+    int      stored_count;
 } FleetRecord;
 
 typedef struct {
@@ -116,6 +122,11 @@ typedef struct {
     int           foe_count;
     Job           jobs[JOB_MAX];
     CaveRecord    cave;
+    RefineRecord  refine;
+    JournalRecord journal;
+    StoryRecord   story;
+    MailRecord    mail;
+    BrokerRecord  broker;
 } World;
 
 extern World world;

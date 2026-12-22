@@ -1,5 +1,6 @@
 #include <math.h>
 #include "anim.h"
+#include "arms.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -34,8 +35,11 @@ void move_player_ship_simple(PlayerShip* player, float dir_x, float dir_y, int b
     float target_vx = dir_x * speed;
     float target_vy = dir_y * speed;
 
-    player->ax = (target_vx - player->vx) * SIMPLE_RESPONSE;
-    player->ay = (target_vy - player->vy) * SIMPLE_RESPONSE;
+    // Stronger thrusters, or a lighter hull, settle into it sooner.
+    float response = SIMPLE_RESPONSE * player->thrust / SIMPLE_BASE_THRUST;
+    if (response > 0.3f) response = 0.3f;
+    player->ax = (target_vx - player->vx) * response;
+    player->ay = (target_vy - player->vy) * response;
 
     player->vx += player->ax;
     player->vy += player->ay;
@@ -128,14 +132,9 @@ void update_asteroids(Asteroid asteroids[], int count, float focus_x, float focu
 }
 
 
-/* Whose round a hostile fires. Raiders shoot Nairan bolts, patrols Nautolan
-   rounds, and a prospector defending itself is still flying local kit. */
+/* Whose round a hostile fires: the line its hull comes from. */
 static int enemy_fleet(const Enemy* enemy) {
-    switch (enemy->faction) {
-        case FACTION_PIRATE: return FLEET_NAIRAN;
-        case FACTION_POLICE: return FLEET_NAUTOLAN;
-        default:             return FLEET_KLAED;
-    }
+    return enemy->fleet;   // their line's own rounds
 }
 
 void update_enemy(Enemy* enemy, const PlayerShip* player, Projectile projectiles[], int max_projectiles) {
@@ -148,6 +147,16 @@ void update_enemy(Enemy* enemy, const PlayerShip* player, Projectile projectiles
         float rate = CRIPPLED_SPIN_MIN + (CRIPPLED_SPIN_MAX - CRIPPLED_SPIN_MIN) * (rand() % 100) / 100.0f;
         enemy->spin = (rand() % 2) ? rate : -rate;
         enemy->last_shot_time = SDL_GetTicks();
+    }
+
+    // Stalled by an ion pulse or an EMP: it drifts, guns quiet.
+    if (enemy->stun_until && SDL_GetTicks() < enemy->stun_until) {
+        enemy->vx *= 0.97f;
+        enemy->vy *= 0.97f;
+        enemy->x += enemy->vx;
+        enemy->y += enemy->vy;
+        enemy->angle += 0.01f;
+        return;
     }
 
     if (enemy->type == ENEMY_CRIPPLED) {
@@ -171,9 +180,11 @@ void update_enemy(Enemy* enemy, const PlayerShip* player, Projectile projectiles
     }
 
 
-    // Distance from enemy to center of player
-    float px = player->x + player->width / 2.0f;
-    float py = player->y + player->height / 2.0f;
+    // Where it thinks you are: nowhere while you are cloaked, and on the
+    // decoy while one is up. Seeing nothing, it idles.
+    float px, py;
+    int sees = arms_enemy_target(player, &px, &py);
+    if (!sees) { px = enemy->x + cosf(enemy->angle) * 6000.0f; py = enemy->y + sinf(enemy->angle) * 6000.0f; }
     float dx = px - enemy->x;
     float dy = py - enemy->y;
     float dist = sqrtf(dx * dx + dy * dy);
@@ -286,8 +297,10 @@ void update_enemy(Enemy* enemy, const PlayerShip* player, Projectile projectiles
     // Fire down the nose, which is on the player regardless of which way the
     // ship is currently sliding.
     Uint32 now = SDL_GetTicks();
-    if (dist < activation_radius && (now - enemy->last_shot_time) >= 900) {
-        spawn_projectile(projectiles, enemy->x, enemy->y, enemy->angle,
+    if (sees && dist < activation_radius && (now - enemy->last_shot_time) >= 900) {
+        float spread = arms_enemy_spread();   // chaff in the air throws it off
+        float off = spread > 0.0f ? ((rand() % 201) - 100) / 100.0f * spread : 0.0f;
+        spawn_projectile(projectiles, enemy->x, enemy->y, enemy->angle + off,
                          enemy->vx, enemy->vy, 1, enemy_fleet(enemy));
         enemy->last_shot_time = now;
     }
@@ -316,3 +329,27 @@ void update_enemies(Enemy enemies[], int ecount, const PlayerShip* player, Proje
    from the camera's motion, so they no longer scroll under their own power. */
 
 
+
+void track_jets(float vx, float vy, float angle, float last[3], float jet[3]) {
+    const float reference = 0.05f;   // a change of speed this big a frame is a full burn
+    float dvx = vx - last[0], dvy = vy - last[1];
+    float da = angle - last[2];
+    while (da >  3.1415927f) da -= 6.2831853f;
+    while (da < -3.1415927f) da += 6.2831853f;
+    last[0] = vx; last[1] = vy; last[2] = angle;
+
+    float nx = cosf(angle), ny = sinf(angle);
+    float now[3] = {
+        (dvx * nx + dvy * ny) / reference,
+        (dvx * -ny + dvy * nx) / reference,
+        da * 25.0f,
+    };
+    // Cruising nose first takes a steady burn against drag, as far as the eye knows.
+    float along = vx * nx + vy * ny;
+    if (along > 0.3f && now[0] < 0.4f) now[0] = 0.4f;
+    for (int i = 0; i < 3; i++) {
+        float v = now[i] > 1.0f ? 1.0f : now[i] < -1.0f ? -1.0f : now[i];
+        float faded = jet[i] * 0.85f;
+        jet[i] = fabsf(v) >= fabsf(faded) ? v : faded;
+    }
+}

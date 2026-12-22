@@ -77,8 +77,16 @@ Appearance deck_art_person_appearance(int person);
 /* Someone standing on the tile whose corner is (sx, sy). `walking` picks the
    walk cycle over the idle one; `phase` (ms) keeps people out of step. `tint`
    multiplies the art: white for none. */
+/* The same, posed for a reaction (emote.h): raised `lift` pixels off the
+   deck, `dw` wider and `dh` taller, about the feet. */
+void deck_art_character_posed(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
+                              int walking, Uint32 phase, SDL_Color tint, int lift, int dw, int dh);
 void deck_art_character(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
                         int walking, Uint32 phase, SDL_Color tint);
+
+/* Someone standing still, facing you: one 16 x 32 frame, a new surface the
+   caller frees. NULL if the art can't be read. */
+SDL_Surface* deck_art_character_still(const Appearance* look);
 
 // Someone asleep in the bed on that tile: just a head on the pillow.
 void deck_art_sleeper(SDL_Renderer* r, int sx, int sy, const Appearance* look);

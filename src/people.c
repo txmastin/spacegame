@@ -55,7 +55,9 @@ static const char* keeper_title(StationDest dest) {
         case DEST_OUTFITTER: return "Outfitter";
         case DEST_TRADER:    return "Ore broker";
         case DEST_LOUNGE:    return "Bartender";
-        case DEST_SHUTTLE:   return "Shuttle clerk";
+        case DEST_POST:      return "Postal clerk";
+        case DEST_ASCENSION: return "Acolyte";
+        case DEST_BROKER:    return "Broker";
         case DEST_ARMORY:    return "Armorer";
         default:             return "Clerk";
     }
@@ -94,8 +96,8 @@ static const char* faction_title(Faction f) {
 /* ---- spots: nobody stands next to anybody else at the same time of day,
    so a crowd can never close off a path ---- */
 
-#define SPOT_W 256
-#define SPOT_H 48
+#define SPOT_W STATION_MAP_MAX_W
+#define SPOT_H STATION_MAP_MAX_H
 static unsigned char taken[GEO_STATION_COUNT][2][SPOT_H][SPOT_W];   // [day, night]
 
 static int spot_clear(int station, int phase, int x, int y) {
@@ -284,6 +286,7 @@ void people_apply_layout(void) {
     for (int i = 0; i < world.people_count; i++) {
         Person* p = &world.people[i];
         int x, y;
+        if (p->away) continue;   // in a hostel elsewhere: their own station's layout isn't where they are
         if (station_map_person_spot(p->station, p->name, 0, &x, &y)) { p->day_x = (short)x;   p->day_y = (short)y; }
         if (station_map_person_spot(p->station, p->name, 1, &x, &y)) { p->night_x = (short)x; p->night_y = (short)y; }
     }
@@ -413,10 +416,10 @@ static int someone_near(int self, int x, int y) {
    `self` >= 0: around everyone else standing about, for a way past. */
 static int someone_at(int self, int x, int y);
 static int route_around(Motion* m, int sx, int sy, int tx, int ty, int building, int limit, int self) {
-    static short from[48][320];
-    static short qx[48 * 320], qy[48 * 320];
+    static short from[STATION_MAP_MAX_H][STATION_MAP_MAX_W];
+    static short qx[STATION_MAP_MAX_H * STATION_MAP_MAX_W], qy[STATION_MAP_MAX_H * STATION_MAP_MAX_W];
     int w = station_map_width(), h = station_map_height();
-    if (w > 320 || h > 48) return 0;
+    if (w > STATION_MAP_MAX_W || h > STATION_MAP_MAX_H) return 0;
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) from[y][x] = -1;
     int head = 0, tail = 0;
     qx[tail] = (short)sx; qy[tail++] = (short)sy;
@@ -574,15 +577,150 @@ static void move_one(int i, float dt, int px, int py) {
     if (w->x == ax && w->y == ay) w->facing = rest_facing(ax, ay, w->facing);
 }
 
+static int follower = -1;
+static int trail_x = -1, trail_y = -1, last_px = -1, last_py = -1;
+
+void people_set_follower(int index) {
+    if (index == follower) return;
+    if (follower >= 0) motion[follower].live = 0;   // back to their own spot from wherever they were
+    follower = index;
+}
+
+// A free floor tile next to (x, y) for someone to stand on, else (x, y)'s own.
+static void beside(int self, int x, int y, int* ox, int* oy) {
+    static const int DX[8] = { 0, -1, 1, 0, -1, 1, -1, 1 }, DY[8] = { 1, 0, 0, -1, 1, 1, -1, -1 };
+    for (int k = 0; k < 8; k++) {
+        int nx = x + DX[k], ny = y + DY[k];
+        if (station_map_walkable(nx, ny) && !someone_at(self, nx, ny)) { *ox = nx; *oy = ny; return; }
+    }
+    *ox = x; *oy = y;
+}
+
+/* At your heels: arriving beside you on a new station, and walking to where
+   you just were whenever you get more than a step or two ahead. */
+static void follow(int i, float dt, int px, int py) {
+    Motion* m = &motion[i];
+    if (!m->live) {
+        int x, y;
+        beside(i, px, py, &x, &y);
+        walker_place(&m->w, x, y, FACE_DOWN);
+        m->live = 1;
+        m->route_len = m->route_at = 0;
+    }
+    if (px != last_px || py != last_py) {
+        if (last_px >= 0) { trail_x = last_px; trail_y = last_py; }
+        last_px = px; last_py = py;
+    }
+    if (m->w.moving || m->route_at < m->route_len) { move_one(i, dt, px, py); return; }
+    int far = abs(m->w.x - px) + abs(m->w.y - py);
+    if (far <= 1 || trail_x < 0) {
+        // Close enough: just look your way.
+        int dx = px - m->w.x, dy = py - m->w.y;
+        if (dx || dy) m->w.facing = abs(dx) > abs(dy) ? (dx < 0 ? FACE_LEFT : FACE_RIGHT) : (dy < 0 ? FACE_UP : FACE_DOWN);
+        return;
+    }
+    if (far > 14) {   // lost you (a tram, a door): catch up at once
+        int x, y;
+        beside(i, px, py, &x, &y);
+        walker_place(&m->w, x, y, m->w.facing);
+        return;
+    }
+    if (route_around(m, m->w.x, m->w.y, trail_x, trail_y, -2, 40, i)) go(m, COMMUTE_STEP * 0.8f);
+}
+
+int people_add(int station, int district, const char* name, const char* title, int x, int y) {
+    // A slot someone was taken out of, else a new one.
+    int index = -1;
+    for (int i = 0; i < world.people_count && index < 0; i++)
+        if (!world.people[i].alive && world.people[i].station < 0) index = i;
+    if (index < 0) {
+        if (world.people_count >= PEOPLE_MAX) return -1;
+        index = world.people_count++;
+    }
+    Person* p = &world.people[index];
+    memset(p, 0, sizeof(*p));
+    snprintf(p->name, sizeof(p->name), "%s", name);
+    snprintf(p->title, sizeof(p->title), "%s", title);
+    p->station = (signed char)station;
+    p->district = (signed char)district;
+    p->faction = FACTION_NONE;
+    p->liking = 40;
+    p->alive = 1;
+    p->home = p->work = -1;
+    p->day_x = p->night_x = (short)x;
+    p->day_y = p->night_y = (short)y;
+    if (index < PEOPLE_MAX) {
+        motion[index].live = 0;   // placed fresh when next seen
+    }
+    return index;
+}
+
+void people_remove(int index) {
+    Person* p = people_get(index);
+    if (!p) return;
+    p->alive = 0;
+    p->station = -1;   // nowhere: no station's loops find them
+    p->name[0] = '\0';
+    if (follower == index) people_set_follower(-1);
+}
+
+int people_visit(int index, int station, int x, int y) {
+    Person* p = people_get(index);
+    if (!p || station < 0 || station >= GEO_STATION_COUNT) return 0;
+    if (!p->away) {
+        p->from_station = p->station;
+        p->from_district = p->district;
+        p->from_home = p->home;
+        p->from_work = p->work;
+        p->from_day_x = p->day_x; p->from_day_y = p->day_y;
+        p->from_night_x = p->night_x; p->from_night_y = p->night_y;
+    }
+    p->away = 1;
+    p->away_day = clock_day();
+    p->station = (signed char)station;
+    int d = station_map_district_at_in(station, x, y);
+    if (d >= 0) p->district = (signed char)d;
+    p->home = -1;
+    p->work = -1;
+    p->day_x = p->night_x = (short)x;
+    p->day_y = p->night_y = (short)y;
+    return 1;
+}
+
+void people_set_spot(int index, int x, int y) {
+    Person* p = people_get(index);
+    if (!p) return;
+    p->day_x = p->night_x = (short)x;
+    p->day_y = p->night_y = (short)y;
+    // Off there now, not whenever they next think of it.
+    motion[index].wait = 0.0f;
+    motion[index].away = 0;
+}
+
+void people_walk_from(int index, int x, int y) {
+    if (index < 0 || index >= PEOPLE_MAX) return;
+    Motion* m = &motion[index];
+    walker_place(&m->w, x, y, FACE_DOWN);
+    m->live = 1;
+    m->night = !people_is_night(index);   // so their next step is the walk to their spot
+    m->route_len = m->route_at = 0;
+    m->away = 0;
+}
+
 void people_motion_update(float dt, int px, int py, int still) {
     if (editing) return;
     int station = station_map_current();
-    if (station != motion_station) { people_motion_reset(); motion_station = station; }
+    if (station != motion_station) {
+        people_motion_reset();
+        motion_station = station;
+        trail_x = trail_y = last_px = last_py = -1;
+    }
 
     for (int i = 0; i < world.people_count; i++) {
         const Person* p = &world.people[i];
         if (p->station != station || !p->alive) continue;
         Motion* m = &motion[i];
+        if (i == follower) { follow(i, dt, px, py); continue; }
         if (!m->live) set_up(i);
         if (i == still) {
             // Finish the step they're on, then turn to you.
@@ -701,4 +839,71 @@ int people_resident_of(int station, int building) {
             world.people[i].alive)
             return i;
     return -1;
+}
+
+/* ---- travellers ---- */
+
+static int is_traveller_spot(int station, int self, int x, int y) {
+    for (int i = 0; i < world.people_count; i++) {
+        const Person* p = &world.people[i];
+        if (i == self || !p->away || p->station != station) continue;
+        if ((p->day_x == x && p->day_y == y) || (p->night_x == x && p->night_y == y)) return 1;
+    }
+    return 0;
+}
+
+int people_hostel_room(int station) {
+    int b = station_map_hostel(station);
+    const Building* bd = b >= 0 ? station_map_building_in(station, b) : NULL;
+    if (!bd) return 0;
+    int used = 0;
+    for (int i = 0; i < world.people_count; i++)
+        if (world.people[i].away && world.people[i].station == station && world.people[i].alive) used++;
+    return bd->bed_count - used;
+}
+
+int people_travel_to(int index, int station) {
+    Person* p = people_get(index);
+    if (!p || station < 0 || station >= GEO_STATION_COUNT) return 0;
+    if (p->away && station == p->from_station) {
+        // Home again.
+        p->station = p->from_station;
+        p->district = p->from_district;
+        p->home = p->from_home;
+        p->work = p->from_work;
+        p->day_x = p->from_day_x; p->day_y = p->from_day_y;
+        p->night_x = p->from_night_x; p->night_y = p->from_night_y;
+        p->away = 0;
+        return 1;
+    }
+    if (people_hostel_room(station) <= 0) return 0;
+    int b = station_map_hostel(station);
+    const Building* bd = station_map_building_in(station, b);
+    // A free bed for the night; somewhere in the room by day.
+    int nx = -1, ny = -1, dx = -1, dy = -1;
+    for (int k = 0; k < bd->bed_count && nx < 0; k++)
+        if (!is_traveller_spot(station, index, bd->bed_x[k], bd->bed_y[k])) { nx = bd->bed_x[k]; ny = bd->bed_y[k]; }
+    for (int y = bd->y0 + 1; y < bd->y1 && dx < 0; y++)
+        for (int x = bd->x0 + 1; x < bd->x1 && dx < 0; x++)
+            if (station_map_building_at_in(station, x, y) == b && station_map_kind_in(station, x, y) == TILE_FLOOR &&
+                abs(x - bd->door_x) + abs(y - bd->door_y) > 2 && !is_traveller_spot(station, index, x, y) &&
+                (x + y) % 2 == 0) { dx = x; dy = y; }   // every other tile, so they never stand shoulder to shoulder
+    if (nx < 0 || dx < 0) return 0;
+    if (!p->away) {
+        p->from_station = p->station;
+        p->from_district = p->district;
+        p->from_home = p->home;
+        p->from_work = p->work;
+        p->from_day_x = p->day_x; p->from_day_y = p->day_y;
+        p->from_night_x = p->night_x; p->from_night_y = p->night_y;
+    }
+    p->away = 1;
+    p->away_day = clock_day();
+    p->station = (signed char)station;
+    p->district = (signed char)bd->district;
+    p->home = (short)b;
+    p->work = -1;
+    p->day_x = (short)dx; p->day_y = (short)dy;
+    p->night_x = (short)nx; p->night_y = (short)ny;
+    return 1;
 }

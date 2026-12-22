@@ -1,4 +1,7 @@
 #include "render.h"
+#include "arms.h"
+#include "shipfx.h"
+#include "vfx.h"
 #include "pixel.h"
 #include "mining.h"
 #include "fragment.h"
@@ -9,9 +12,12 @@
 #include "sprite.h"
 #include "fleetart.h"
 #include "rockart.h"
+#include <SDL2/SDL_image.h>
+#include <string.h>
 #include "cave.h"
 #include "mission.h"
 #include "world.h"
+#include "hull_shape.h"
 #include <math.h>
 
 #define M_PI 3.1415926535
@@ -210,9 +216,22 @@ void render_set_hull_wireframe(int on) { hull_wireframe = on ? 1 : 0; }
 int  render_hull_is_wireframe(void)    { return hull_wireframe; }
 
 /* The art of the hull being flown, or NULL when there is no ship to speak of. */
-static const ShipClassDef* flown_class(void) {
-    return ship_is_owned() ? ship_class_def(ship_get()->ship_class) : NULL;
-}
+
+/* Weapon art comes with the weapon, not the hull: a cannon's rounds by its
+   size, and every beam the Kla'ed ray. */
+#define KLAED_SHOTS "assets/Foozle_2DS0012_Void_EnemyFleet_1/Kla'ed/Projectiles/PNGs/Kla'ed - "
+static const SpriteSheet ROUND_ART[4] = {
+    { KLAED_SHOTS "Bullet.png",      4, 16, 4, 55 },
+    { KLAED_SHOTS "Bullet.png",      4, 16, 4, 55 },
+    { KLAED_SHOTS "Big Bullet.png",  8, 16, 4, 55 },
+    { KLAED_SHOTS "Torpedo.png",    11, 32, 3, 70 },
+};
+static const SpriteSheet RAY_ART = { KLAED_SHOTS "Ray.png", 18, 38, 4, 45 };
+static const SDL_Color BEAM_LASER_TINT = { 255, 200, 110, 255 };
+
+static float beam_width_for(int size) { return BEAM_SCALE * (0.85f + 0.15f * (size < 1 ? 1 : size)); }
+// The beam laser's is a narrower, hotter line than a mining beam's.
+static float beam_laser_width(int size) { return BEAM_SCALE * (0.5f + 0.12f * (size < 1 ? 1 : size)); }
 
 /* Loads one of a class's sheets, honouring the wireframe override. */
 static SDL_Texture* sheet_texture(SDL_Renderer* renderer, const SpriteSheet* sheet) {
@@ -229,14 +248,14 @@ static void draw_player_shield_bubble(SDL_Renderer* renderer, float cx, float cy
 
     float strength = (float)ship_shield() / (float)capacity;
 
-    const ShipClassDef* cls = flown_class();
-    SDL_Texture* envelope = cls ? sheet_texture(renderer, &cls->shield) : NULL;
+    const SpriteSheet* env_art = ship_is_owned() ? ship_look_shield(ship_look_of(ship_get())) : NULL;
+    SDL_Texture* envelope = env_art && env_art->path ? sheet_texture(renderer, env_art) : NULL;
     if (envelope) {
         int frame = sprite_frame_at(SDL_GetTicks(), 0,
-                                    cls->shield.frames, cls->shield.frame_ms);
+                                    env_art->frames, env_art->frame_ms);
         SDL_Color fade = { 255, 255, 255, (Uint8)(70 + 185 * strength) };
         sprite_draw_frame(renderer, envelope,
-                          cls->shield.frame_w, cls->shield.frame_h, frame,
+                          env_art->frame_w, env_art->frame_h, frame,
                           cx, cy, PIXEL_SCALE, angle, fade);
         return;
     }
@@ -254,6 +273,79 @@ static void draw_player_shield_bubble(SDL_Renderer* renderer, float cx, float cy
     }
 }
 
+/* Thrusters: the hull's engine flame on a forward burn, and short cuts of the
+   same flame from the nose and flanks for strafing, backing off and turning.
+   `fwd`, `side` and `turn` are what is being asked of them, -1..1: side is
+   toward the starboard beam, turn is clockwise. */
+typedef struct { float u, v, dx, dy; } Jet;
+static const Jet JETS[6] = {
+    { 0.25f, 0.12f, -1.0f, 0.0f }, { 0.75f, 0.12f, 1.0f, 0.0f },   // the nose's flanks
+    { 0.10f, 0.80f, -1.0f, 0.0f }, { 0.90f, 0.80f, 1.0f, 0.0f },   // the stern's flanks
+    { 0.38f, 0.00f,  0.0f, -1.0f }, { 0.62f, 0.00f, 0.0f, -1.0f }, // the nose, forward
+};
+
+static float push(float v) { return v > 0.0f ? v : 0.0f; }
+
+static void draw_thrusters_on(SDL_Renderer* r, HullShape* h, float cx, float cy, float scale,
+                              float angle, float fwd, float side, float turn, int size, Uint32 now) {
+    if (!h || !h->engine_path || hull_wireframe) return;
+    SDL_Texture* engine = sprite_load(r, h->engine_path);
+    if (!engine) return;
+    if (size < 1) size = 1;
+    int frame = (int)((now / 70) % (Uint32)h->engine_frames);
+    float fullness = 0.55f + 0.15f * size;   // bigger thrusters, a fuller flame
+
+    if (fwd > 0.05f) {
+        float k = fwd > 1.0f ? 1.0f : fwd;
+        sprite_draw_frame(r, engine, h->fw, h->fh, frame, cx, cy, scale, angle,
+                          (SDL_Color){ 255, 255, 255, (Uint8)(255 * k * fullness) });
+    }
+
+    float fire[6] = {
+        push(side) + push(turn),  push(-side) + push(-turn),
+        push(side) + push(-turn), push(-side) + push(turn),
+        push(-fwd),               push(-fwd),
+    };
+    // Where the jets sit on this hull, worked out once: out to its edge the
+    // way each points, so none is hidden under the hull.
+    if (!h->jets_found) {
+        for (int j = 0; j < 6; j++) {
+            float ox, oy;
+            hull_shape_point(h, JETS[j].u, JETS[j].v, &ox, &oy);
+            float ax = ox + h->fw / 2.0f, ay = oy + h->fh / 2.0f;
+            for (int step = 0; step < h->fw; step++) {
+                if (!hull_shape_solid(h, (int)(ax + JETS[j].dx), (int)(ay + JETS[j].dy))) break;
+                ax += JETS[j].dx; ay += JETS[j].dy;
+            }
+            h->jet[j][0] = ax - h->fw / 2.0f;
+            h->jet[j][1] = ay - h->fh / 2.0f;
+        }
+        h->jets_found = 1;
+    }
+    // The leftmost exhaust of the engine art, for a single small jet.
+    SDL_Rect cut = h->flame;
+    if (cut.w > cut.h) cut.w = cut.h;
+    cut.x += h->full_frames[(now / 70) & 1] * h->fw;
+    float t = angle + 1.5707963f, c = cosf(t), sn = sinf(t);
+    float js = scale * (0.50f + 0.12f * size);
+    for (int j = 0; j < 6; j++) {
+        if (fire[j] < 0.08f) continue;
+        float k = fire[j] > 1.0f ? 1.0f : fire[j];
+        float ox = h->jet[j][0], oy = h->jet[j][1];
+        float px = cx + (ox * c - oy * sn) * scale, py = cy + (ox * sn + oy * c) * scale;
+        float dx = JETS[j].dx * c - JETS[j].dy * sn, dy = JETS[j].dx * sn + JETS[j].dy * c;
+        float len = cut.h * js * (0.6f + 0.4f * k);
+        sprite_draw_region(r, engine, cut, px + dx * len / 2, py + dy * len / 2,
+                           js, atan2f(dy, dx) + 3.1415927f,
+                           (SDL_Color){ 255, 255, 255, (Uint8)(235 * k) });
+    }
+}
+
+static void draw_thrusters(SDL_Renderer* r, int look, float cx, float cy, float scale,
+                           float angle, float fwd, float side, float turn, int size, Uint32 now) {
+    draw_thrusters_on(r, hull_shape(r, look), cx, cy, scale, angle, fwd, side, turn, size, now);
+}
+
 void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player) {
     float cx = player->x + player->width / 2.0f - camera_x();
     float cy = player->y + player->height / 2.0f - camera_y();
@@ -263,11 +355,19 @@ void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player) {
 
     // The hull is a sprite when the art is there and the wireframe when it is
     // not, so a missing or unreadable file costs a log line, not a black screen.
-    const ShipClassDef* cls = flown_class();
-    SDL_Texture* hull = cls ? sheet_texture(renderer, &cls->hull) : NULL;
+    const SpriteSheet* art = ship_is_owned() ? ship_look_hull(ship_look_of(ship_get())) : NULL;
+    SDL_Texture* hull = art ? sheet_texture(renderer, art) : NULL;
     if (hull) {
-        sprite_draw_frame(renderer, hull, cls->hull.frame_w, cls->hull.frame_h, 0,
-                          cx, cy, PIXEL_SCALE, a, (SDL_Color){ 255, 255, 255, 255 });
+        draw_thrusters(renderer, ship_look_of(ship_get()), cx, cy, PIXEL_SCALE, a,
+                       player->jet_fwd, player->jet_side, player->jet_turn,
+                       ship_get()->thruster.size, SDL_GetTicks());
+        // Cloaked, only a ghost of it shows.
+        SDL_Color tint = arms_cloaked() ? (SDL_Color){ 170, 210, 255, 70 } : (SDL_Color){ 255, 255, 255, 255 };
+        sprite_draw_frame(renderer, hull, art->frame_w, art->frame_h, 0,
+                          cx, cy, PIXEL_SCALE, a, tint);
+        if (arms_last_fire())
+            shipfx_draw_firing(renderer, art->path, 0, cx, cy, PIXEL_SCALE, a,
+                               SDL_GetTicks() - arms_last_fire(), tint);
         draw_player_shield_bubble(renderer, cx, cy, a);
         return;
     }
@@ -384,7 +484,6 @@ void draw_asteroids(SDL_Renderer* renderer, const Asteroid asteroids[], int coun
 
 void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], int count) {
     Uint32 now = SDL_GetTicks();
-    const ShipClassDef* cls = flown_class();   // your cannon, your ammunition
 
     for (int i = 0; i < count; i++) {
         if (!projectiles[i].alive) continue;
@@ -407,8 +506,9 @@ void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], in
         /* Your rounds come from the hull you bought; everyone else's from the
            line they fly with. Either way the animation runs from the frame the
            shot was fired, so a stream of them ripples instead of blinking. */
+        if (projectiles[i].owner == 0 && arms_draw_shot(renderer, &projectiles[i], x, y, now)) continue;
         const SpriteSheet* gun = (projectiles[i].owner == 0)
-                               ? (cls ? &cls->cannon : NULL)
+                               ? &ROUND_ART[projectiles[i].art & 3]
                                : fleet_cannon(projectiles[i].fleet);
         SDL_Texture* round = sheet_texture(renderer, gun);
         if (round) {
@@ -431,31 +531,35 @@ void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], in
     }
 }
 
-/* Which line a ship belongs to, from what it is rather than what it looks like:
-   pirates raid in Nairan hulls, the Port Authority patrols in Nautolan ones,
-   and a prospector that fought back is still local traffic. */
-static FleetArt fleet_of(ShipFaction faction) {
-    switch (faction) {
-        case FACTION_PIRATE:   return FLEET_NAIRAN;
-        case FACTION_POLICE:   return FLEET_NAUTOLAN;
-        case FACTION_CIVILIAN:
-        default:               return FLEET_KLAED;
-    }
-}
 
 /* Draws an NPC hull, and says whether it managed to. Prospectors keep the
    random livery they have always had; raiders and patrols come in their own
    colours, so tinting those would only muddy which is which. */
-static int draw_npc_hull(SDL_Renderer* renderer, FleetArt fleet, int art,
-                         float cx, float cy, float angle, const SDL_Color* livery) {
+static void draw_thrusters_on(SDL_Renderer* r, HullShape* h, float cx, float cy, float scale,
+                              float angle, float fwd, float side, float turn, int size, Uint32 now);
+
+static int draw_npc_hull(SDL_Renderer* renderer, FleetArt fleet, int art, int flashy,
+                         float cx, float cy, float angle, const SDL_Color* livery,
+                         const float jet[3], Uint32 fired_at) {
     const FleetHull* design = fleet_hull(fleet, art);
-    SDL_Texture* texture = hull_wireframe ? NULL : sprite_load(renderer, design->sheet.path);
+    const char* path = flashy ? sprite_flashy(design->sheet.path) : design->sheet.path;
+    SDL_Texture* texture = hull_wireframe ? NULL : sprite_load(renderer, path);
     if (!texture) return 0;
+
+    // Its thrusters, under the hull: main engine, flanks and nose.
+    if (jet)
+        draw_thrusters_on(renderer, hull_shape_for(renderer, design->sheet.path, design->sheet.frame_w,
+                                                   design->sheet.frame_h, design->engine),
+                          cx, cy, PIXEL_SCALE, angle, jet[0], jet[1], jet[2], 1, SDL_GetTicks());
 
     SDL_Color tint = livery ? (SDL_Color){ livery->r, livery->g, livery->b, 255 }
                             : (SDL_Color){ 255, 255, 255, 255 };
     sprite_draw_frame(renderer, texture, design->sheet.frame_w, design->sheet.frame_h,
                       0, cx, cy, PIXEL_SCALE, angle, tint);
+    // Its guns working, for a moment after it fires.
+    if (fired_at && SDL_GetTicks() >= fired_at)
+        shipfx_draw_firing(renderer, design->sheet.path, flashy, cx, cy, PIXEL_SCALE, angle,
+                           SDL_GetTicks() - fired_at, tint);
     return 1;
 }
 
@@ -466,14 +570,16 @@ void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy) {
     if (tint.a == 0) tint = (SDL_Color){ 255, 60, 60, 255 };   // legacy fallback
 
     {
-        int civilian = (enemy->faction == FACTION_CIVILIAN);
-        const SDL_Color* livery = civilian ? &tint : NULL;
+        // Prospectors in their livery, patrols in their station's colour;
+        // raiders as their art comes.
+        int painted = enemy->faction == FACTION_CIVILIAN || enemy->faction == FACTION_POLICE;
+        const SDL_Color* livery = painted ? &tint : NULL;
         // Out of control, the hull flickers with fire.
         SDL_Color burning = { 255, 150, 90, 255 };
         if (enemy->type == ENEMY_CRIPPLED && (SDL_GetTicks() / 70) % 3 == 0) livery = &burning;
-        if (draw_npc_hull(renderer, fleet_of(enemy->faction), enemy->art,
+        if (draw_npc_hull(renderer, (FleetArt)enemy->fleet, enemy->art, enemy->flashy,
                           enemy->x - camera_x(), enemy->y - camera_y(),
-                          enemy->angle, livery))
+                          enemy->angle, livery, enemy->jet, enemy->last_shot_time))
             return;
     }
 
@@ -561,7 +667,7 @@ void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy) {
    to the plain line when the art is missing. */
 static void draw_beam_sheet(SDL_Renderer* renderer, float x0, float y0,
                             float x1, float y1, SDL_Color tint,
-                            const SpriteSheet* beam) {
+                            const SpriteSheet* beam, float width) {
     SDL_Texture* ray = sheet_texture(renderer, beam);
     if (!ray) {
         SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, tint.a);
@@ -574,7 +680,7 @@ static void draw_beam_sheet(SDL_Renderer* renderer, float x0, float y0,
     if (length < 1.0f) return;
 
     float angle = atan2f(dy, dx);
-    float step = beam->frame_h * BEAM_SCALE;
+    float step = beam->frame_h * width;
     if (step < 1.0f) return;
     int tiles = (int)(length / step) + 1;
     if (tiles > 64) tiles = 64;            // a sane ceiling on a long beam
@@ -591,15 +697,24 @@ static void draw_beam_sheet(SDL_Renderer* renderer, float x0, float y0,
         float keep = (length - start) / step;
         sprite_draw_frame_tail(renderer, ray, beam->frame_w, beam->frame_h,
                                base + i, x0 + ux * along, y0 + uy * along,
-                               BEAM_SCALE, angle, tint, keep);
+                               width, angle, tint, keep);
     }
 }
 
-// The player's own beam, cut with whatever the hull in the hangar carries.
+// A beam laser's burst: the ray laid on additively, so it burns bright.
+static void draw_hot_beam(SDL_Renderer* renderer, float x0, float y0, float x1, float y1,
+                          SDL_Color tint, float width) {
+    SDL_Texture* ray = sheet_texture(renderer, &RAY_ART);
+    if (ray) SDL_SetTextureBlendMode(ray, SDL_BLENDMODE_ADD);
+    draw_beam_sheet(renderer, x0, y0, x1, y1, tint, &RAY_ART, width);
+    draw_beam_sheet(renderer, x0, y0, x1, y1, tint, &RAY_ART, width * 0.5f);   // the core, brighter
+    if (ray) SDL_SetTextureBlendMode(ray, SDL_BLENDMODE_BLEND);
+}
+
+// The player's own beam: the ray, as wide as the laser is big.
 static void draw_beam(SDL_Renderer* renderer, float x0, float y0,
-                      float x1, float y1, SDL_Color tint) {
-    const ShipClassDef* cls = flown_class();
-    draw_beam_sheet(renderer, x0, y0, x1, y1, tint, cls ? &cls->beam : NULL);
+                      float x1, float y1, SDL_Color tint, int size) {
+    draw_beam_sheet(renderer, x0, y0, x1, y1, tint, &RAY_ART, beam_width_for(size));
 }
 
 void draw_mining_beam(SDL_Renderer* renderer, const PlayerShip* player,
@@ -618,7 +733,7 @@ void draw_mining_beam(SDL_Renderer* renderer, const PlayerShip* player,
             draw_beam(renderer, px, py,
                       beam.end_x - camera_x() + (rand() % 10) - 5,
                       beam.end_y - camera_y() + (rand() % 10) - 5,
-                      (SDL_Color){ 150, 200, 210, 200 });
+                      (SDL_Color){ 150, 200, 210, 200 }, player->mining_size);
     }
 
     // The aimed beam always draws, catching something or not.
@@ -628,8 +743,24 @@ void draw_mining_beam(SDL_Renderer* renderer, const PlayerShip* player,
         draw_beam(renderer, px, py,
                   beam.end_x - camera_x() + (rand() % 10) - 5,
                   beam.end_y - camera_y() + (rand() % 10) - 5,
-                  (SDL_Color){ 255, 255, 255, 255 });
+                  (SDL_Color){ 255, 255, 255, 255 }, player->mining_size);
     }
+}
+
+void draw_weapon_beam(SDL_Renderer* renderer, const PlayerShip* player,
+                      const Asteroid asteroids[], int acount,
+                      const Enemy enemies[], int ecount) {
+    if (!player->beam_firing) return;
+    PlayerShip probe = *player;
+    probe.mining_range = BEAM_LASER_RANGE[player->beam_size & 3];
+    MiningBeam beam = mining_trace_aimed(&probe, asteroids, acount, enemies, ecount, NULL, 0);
+    float px = player->x + player->width / 2.0f - camera_x();
+    float py = player->y + player->height / 2.0f - camera_y();
+    // A hot red burst, flickering a little as it runs.
+    SDL_Color tint = BEAM_LASER_TINT;
+    tint.a = (Uint8)(200 + rand() % 56);
+    draw_hot_beam(renderer, px, py, beam.end_x - camera_x(), beam.end_y - camera_y(),
+                  tint, beam_laser_width(player->beam_size));
 }
 
 // A bar over a wounded pirate, so chipping one down reads as progress.
@@ -654,7 +785,109 @@ void draw_enemies(SDL_Renderer* renderer, const Enemy enemies[], int ecount) {
 }
 
 
+/* Ore fragments: each a crumb of its own ore's rock, so iron debris is rust-
+   flecked stone and gold is gold-veined, tumbling as it drifts, with a soft
+   glow in the ore's colour so it reads as something to pick up. The rock art
+   is 700px a frame; it is boxed down once, by averaging, into a small chunk
+   with a crisp pixel edge, rather than squeezed every frame. */
+#define CHUNK_PX       16    // the chunk's own pixels
+#define CHUNK_VARIANTS 4     // shapes per ore
+
+static SDL_Texture* chunk_tex[ORE_COUNT][CHUNK_VARIANTS];
+static int chunk_tried[ORE_COUNT][CHUNK_VARIANTS];
+static SDL_Renderer* chunk_owner = NULL;
+
+static SDL_Texture* make_chunk(SDL_Renderer* r, OreType ore, int variant) {
+    const SpriteSheet* art = rock_art(ore, variant);
+    SDL_Surface* loaded = IMG_Load(art->path);
+    if (!loaded) return NULL;
+    SDL_Surface* src = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(loaded);
+    if (!src) return NULL;
+
+    // Just the stone: the middle of the frame, as much of it as the rock covers.
+    float ink = rock_ink_fraction(art);
+    int side = (int)(src->w * ink);
+    if (side < CHUNK_PX) side = src->w;
+    int x0 = (src->w - side) / 2, y0 = (src->h - side) / 2;
+    SDL_Surface* out = SDL_CreateRGBSurfaceWithFormat(0, CHUNK_PX, CHUNK_PX, 32, SDL_PIXELFORMAT_RGBA32);
+    if (!out) { SDL_FreeSurface(src); return NULL; }
+    const Uint8* in = (const Uint8*)src->pixels;
+    Uint8* px = (Uint8*)out->pixels;
+    for (int cy = 0; cy < CHUNK_PX; cy++)
+        for (int cx = 0; cx < CHUNK_PX; cx++) {
+            int ax = x0 + cx * side / CHUNK_PX, bx = x0 + (cx + 1) * side / CHUNK_PX;
+            int ay = y0 + cy * side / CHUNK_PX, by = y0 + (cy + 1) * side / CHUNK_PX;
+            double r = 0, g = 0, b = 0, a = 0;
+            int n = 0;
+            for (int y = ay; y < by; y += 2)
+                for (int x = ax; x < bx; x += 2) {
+                    const Uint8* p = in + y * src->pitch + x * 4;
+                    double w = p[3] / 255.0;
+                    r += p[0] * w; g += p[1] * w; b += p[2] * w; a += w;
+                    n++;
+                }
+            Uint8* o = px + cy * out->pitch + cx * 4;
+            if (n == 0 || a / n < 0.5) { o[0] = o[1] = o[2] = o[3] = 0; continue; }   // a crisp edge
+            o[0] = (Uint8)(r / a); o[1] = (Uint8)(g / a); o[2] = (Uint8)(b / a); o[3] = 255;
+        }
+    SDL_FreeSurface(src);
+    SDL_Texture* t = SDL_CreateTextureFromSurface(r, out);
+    SDL_FreeSurface(out);
+    if (t) {
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(t, SDL_ScaleModeNearest);
+    }
+    return t;
+}
+
+static SDL_Texture* chunk(SDL_Renderer* r, OreType ore, int variant) {
+    if (chunk_owner != r) {
+        memset(chunk_tex, 0, sizeof(chunk_tex));
+        memset(chunk_tried, 0, sizeof(chunk_tried));
+        chunk_owner = r;
+    }
+    if (ore < 0 || ore >= ORE_COUNT) ore = 0;
+    variant %= CHUNK_VARIANTS;
+    if (!chunk_tried[ore][variant]) {
+        chunk_tried[ore][variant] = 1;
+        chunk_tex[ore][variant] = make_chunk(r, ore, variant);
+    }
+    return chunk_tex[ore][variant];
+}
+
+// A soft round glow, white, made once; tinted per fragment.
+static SDL_Texture* glow_tex = NULL;
+static SDL_Renderer* glow_owner = NULL;
+
+static void glow(SDL_Renderer* r, float x, float y, float radius, SDL_Color c, float strength) {
+    if (glow_owner != r) { glow_tex = NULL; glow_owner = r; }
+    if (!glow_tex) {
+        const int n = 32;
+        SDL_Surface* g = SDL_CreateRGBSurfaceWithFormat(0, n, n, 32, SDL_PIXELFORMAT_RGBA32);
+        if (!g) return;
+        for (int py = 0; py < n; py++)
+            for (int px = 0; px < n; px++) {
+                float dx = (px + 0.5f - n / 2.0f) / (n / 2.0f), dy = (py + 0.5f - n / 2.0f) / (n / 2.0f);
+                float d = sqrtf(dx * dx + dy * dy), a = d >= 1.0f ? 0.0f : (1.0f - d) * (1.0f - d);
+                Uint8* o = (Uint8*)g->pixels + py * g->pitch + px * 4;
+                o[0] = o[1] = o[2] = 255;
+                o[3] = (Uint8)(a * 255.0f);
+            }
+        glow_tex = SDL_CreateTextureFromSurface(r, g);
+        SDL_FreeSurface(g);
+        if (!glow_tex) return;
+        SDL_SetTextureBlendMode(glow_tex, SDL_BLENDMODE_ADD);
+        SDL_SetTextureScaleMode(glow_tex, SDL_ScaleModeLinear);
+    }
+    SDL_SetTextureColorMod(glow_tex, c.r, c.g, c.b);
+    SDL_SetTextureAlphaMod(glow_tex, (Uint8)(strength > 1.0f ? 255 : strength * 255.0f));
+    SDL_FRect box = { x - radius, y - radius, radius * 2, radius * 2 };
+    SDL_RenderCopyF(r, glow_tex, NULL, &box);
+}
+
 void draw_fragments(SDL_Renderer* renderer, const Fragment fragments[], int count, Uint32 now) {
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (int i = 0; i < count; i++) {
         const Fragment* f = &fragments[i];
         if (!f->alive) continue;
@@ -663,32 +896,91 @@ void draw_fragments(SDL_Renderer* renderer, const Fragment fragments[], int coun
         Uint32 age = now - f->spawn_time;
         if (age > FRAGMENT_LIFETIME_MS - 5000 && ((age / 200) % 2) == 0) continue;
 
+        float x = f->x - camera_x(), y = f->y - camera_y();
         SDL_Color tint = ore_color(f->ore);
-        SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, 255);
-        SDL_FRect body = {
-            f->x - f->radius - camera_x(), f->y - f->radius - camera_y(),
-            f->radius * 2.0f, f->radius * 2.0f
-        };
-        SDL_RenderFillRectF(renderer, &body);
+        Uint32 seed = f->spawn_time * 2654435761u + (Uint32)i * 40503u;
+        int precious = f->ore == ORE_SILVER || f->ore == ORE_GOLD || f->ore == ORE_PLATINUM;
+
+        // The glow, breathing a little, stronger for the precious ones.
+        float breathe = 0.75f + 0.25f * sinf(now / 380.0f + (float)(seed % 628) / 100.0f);
+        glow(renderer, x, y, 20.0f, tint, breathe * (precious ? 0.8f : 0.5f));
+
+        SDL_Texture* t = chunk(renderer, f->ore, (int)(seed >> 8));
+        if (t) {
+            // Each tumbles its own way, at its own rate; bigger hauls, bigger chunks.
+            float spin = ((int)(seed % 7) - 3) * 0.6f + 0.4f;
+            float angle = (float)(seed % 628) / 100.0f + age / 1000.0f * spin;
+            float scale = 0.95f + 0.1f * (f->amount > 4 ? 4 : f->amount);
+            sprite_draw_frame(renderer, t, CHUNK_PX, CHUNK_PX, 0, x, y, scale, angle,
+                              (SDL_Color){ 255, 255, 255, 255 });
+        } else {
+            SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, 255);
+            SDL_FRect body = { x - f->radius, y - f->radius, f->radius * 2.0f, f->radius * 2.0f };
+            SDL_RenderFillRectF(renderer, &body);
+        }
+
+        // Precious metal catches the light now and then: a four-point glint.
+        if (precious) {
+            Uint32 cycle = 1800 + seed % 1400, phase = (now + seed) % cycle;
+            if (phase < 260) {
+                float k = 1.0f - fabsf((float)phase - 130.0f) / 130.0f;   // up and back down
+                float len = 2.0f + 6.0f * k;
+                float gx = x + (float)((int)(seed >> 4) % 7 - 3), gy = y + (float)((int)(seed >> 12) % 7 - 3);
+                SDL_SetRenderDrawColor(renderer, 255, 250, 225, (Uint8)(255 * k));
+                SDL_RenderDrawLineF(renderer, gx - len, gy, gx + len, gy);
+                SDL_RenderDrawLineF(renderer, gx, gy - len, gx, gy + len);
+            }
+        }
     }
 }
 
-void draw_limpets(SDL_Renderer* renderer, const Limpet limpets[], int count, int active) {
-    for (int i = 0; i < count && i < active; i++) {
-        const Limpet* drone = &limpets[i];
-        if (drone->state == LIMPET_IDLE) continue;   // stowed on the hull
+/* The rover drone: a little crab-clawed bot, after the station's sweeper,
+   drawn at the art's own size so it is tiny beside any hull. It faces where
+   it is going; a laden one carries its ore chunk in its claws. */
+static const SpriteSheet ROVER_ART = { "assets/ship_parts/rover_drone.png", 18, 16, 8, 90 };
+#define ROVER_SCALE 1.0f
 
-        // Laden drones glow like the ore they carry; empty ones stay cold.
-        if (drone->cargo_amount > 0) {
-            SDL_Color tint = ore_color(drone->cargo_ore);
-            SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, 255);
-        } else {
-            SDL_SetRenderDrawColor(renderer, 120, 200, 220, 255);
-        }
+static void draw_rover_bot(SDL_Renderer* renderer, float x, float y, float angle,
+                            int laden, OreType ore, float scale, Uint32 now, int seed) {
+    if (laden) {
+        // The chunk sits just in front, between the claws.
+        SDL_Color tint = ore_color(ore);
+        SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, 255);
+        float fx = x + cosf(angle) * 8.0f * scale, fy = y + sinf(angle) * 8.0f * scale;
+        SDL_FRect chunk = { fx - 2.5f * scale, fy - 2.5f * scale, 5.0f * scale, 5.0f * scale };
+        SDL_RenderFillRectF(renderer, &chunk);
+    }
+    // Its little thruster, pushing it along from behind.
+    vfx_draw_at(renderer, VFX_DRONE_THRUST, x - cosf(angle) * 7.0f * scale, y - sinf(angle) * 7.0f * scale,
+                angle + 3.14159265f, 0.55f * scale, now + (Uint32)seed * 211u, (SDL_Color){ 255, 255, 255, 230 });
+    SDL_Texture* bot = sheet_texture(renderer, &ROVER_ART);
+    if (bot) {
+        int frame = sprite_frame_at(now, (Uint32)seed * 137u, ROVER_ART.frames, ROVER_ART.frame_ms);
+        sprite_draw_frame(renderer, bot, ROVER_ART.frame_w, ROVER_ART.frame_h, frame,
+                          x, y, scale, angle, (SDL_Color){ 255, 255, 255, 255 });
+        return;
+    }
+    // No art: the plain square it used to be.
+    if (laden) { SDL_Color t = ore_color(ore); SDL_SetRenderDrawColor(renderer, t.r, t.g, t.b, 255); }
+    else       SDL_SetRenderDrawColor(renderer, 120, 200, 220, 255);
+    SDL_FRect body = { x - 3.0f * scale, y - 3.0f * scale, 6.0f * scale, 6.0f * scale };
+    SDL_RenderFillRectF(renderer, &body);
+}
 
-        SDL_FRect body = { drone->x - 3.0f - camera_x(), drone->y - 3.0f - camera_y(),
-                           6.0f, 6.0f };
-        SDL_RenderFillRectF(renderer, &body);
+void draw_rovers(SDL_Renderer* renderer, const Rover rovers[], int count, int active) {
+    // Which way each is heading, from where it was last frame.
+    static float last_x[ROVER_MAX_DRONES], last_y[ROVER_MAX_DRONES], facing[ROVER_MAX_DRONES];
+    Uint32 now = SDL_GetTicks();
+    for (int i = 0; i < count && i < active && i < ROVER_MAX_DRONES; i++) {
+        const Rover* drone = &rovers[i];
+        float dx = drone->x - last_x[i], dy = drone->y - last_y[i];
+        if (dx * dx + dy * dy > 0.01f && dx * dx + dy * dy < 400.0f) facing[i] = atan2f(dy, dx);
+        last_x[i] = drone->x;
+        last_y[i] = drone->y;
+        if (drone->state == ROVER_IDLE) continue;   // stowed on the hull
+
+        draw_rover_bot(renderer, drone->x - camera_x(), drone->y - camera_y(), facing[i],
+                        drone->cargo_amount > 0, drone->cargo_ore, ROVER_SCALE, now, i);
     }
 }
 
@@ -902,11 +1194,11 @@ void draw_npc_miners(SDL_Renderer* renderer, const NpcMiner miners[], int count,
                 draw_beam_sheet(renderer, cx, cy,
                                 cx + (dx / dist) * stop + (rand() % 8) - 4,
                                 cy + (dy / dist) * stop + (rand() % 8) - 4,
-                                livery, fleet_beam(FLEET_KLAED));
+                                livery, fleet_beam((FleetArt)m->fleet), BEAM_SCALE);
             }
         }
 
-        if (draw_npc_hull(renderer, FLEET_KLAED, m->art, cx, cy, a, &m->color))
+        if (draw_npc_hull(renderer, (FleetArt)m->fleet, m->art, m->flashy, cx, cy, a, &m->color, m->jet, 0))
             continue;
 
         SDL_FPoint corners[4] = {
@@ -923,4 +1215,293 @@ void draw_npc_miners(SDL_Renderer* renderer, const NpcMiner miners[], int count,
             SDL_RenderDrawLineF(renderer, corners[c].x, corners[c].y,
                                 corners[(c+1)%4].x, corners[(c+1)%4].y);
     }
+}
+
+
+/* ---- previews (shipyard, outfitter) ---- */
+
+// A fixed scatter of stars behind the preview, so it reads as space.
+static void preview_stars(SDL_Renderer* r, SDL_Rect box, Uint32 now) {
+    unsigned seed = 2166136261u;
+    for (int i = 0; i < 40; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        int x = box.x + (int)(seed % (unsigned)box.w);
+        seed = seed * 1664525u + 1013904223u;
+        // Drifting slowly down, as if the ship were under way.
+        int y = box.y + (int)((seed % (unsigned)box.h + now / (40 + i % 3 * 25)) % (unsigned)box.h);
+        Uint8 v = (Uint8)(90 + (seed >> 24) % 120);
+        SDL_SetRenderDrawColor(r, v, v, (Uint8)(v + 20 > 255 ? 255 : v + 20), 255);
+        SDL_RenderDrawPoint(r, x, y);
+    }
+}
+
+// An ore chunk, as fragments are drawn in flight.
+/* A fragment as it looks out in the field (draw_fragments): a tumbling crumb
+   of its ore's rock over a glow in the ore's colour. `size` is the old square's
+   side; the chunk spans about twice that. A glow of 0 leaves the rock bare. */
+static void preview_chunk_lit(SDL_Renderer* r, float x, float y, float size, OreType ore, float lit) {
+    Uint32 seed = (Uint32)ore * 2654435761u;
+    float side = size * 2.2f;
+    if (lit > 0.0f) glow(r, x, y, side * 1.15f, ore_color(ore), lit);
+    SDL_Texture* t = chunk(r, ore, (int)(seed >> 8));
+    if (!t) {
+        SDL_Color c = ore_color(ore);
+        SDL_SetRenderDrawColor(r, c.r, c.g, c.b, 255);
+        SDL_FRect body = { x - size / 2, y - size / 2, size, size };
+        SDL_RenderFillRectF(r, &body);
+        return;
+    }
+    // Each one tumbling its own way, set by where it is on the screen.
+    float spin = (float)((int)(x * 7.0f + y * 3.0f) % 5 - 2) * 0.5f + 0.7f;
+    float angle = (float)((int)(x + y) % 628) / 100.0f + SDL_GetTicks() / 1000.0f * spin;
+    sprite_draw_frame(r, t, CHUNK_PX, CHUNK_PX, 0, x, y, side / CHUNK_PX, angle,
+                      (SDL_Color){ 255, 255, 255, 255 });
+}
+
+static void preview_chunk(SDL_Renderer* r, float x, float y, float size, OreType ore) {
+    int precious = ore == ORE_SILVER || ore == ORE_GOLD || ore == ORE_PLATINUM;
+    preview_chunk_lit(r, x, y, size, ore, precious ? 0.8f : 0.5f);
+}
+
+// A rock from the mining art, `radius` across on screen, or a circle without it.
+static void preview_rock(SDL_Renderer* r, float x, float y, float radius, float spin) {
+    const SpriteSheet* art = rock_art(ORE_IRON, 0);
+    SDL_Texture* t = sheet_texture(r, art);
+    if (t) {
+        float frame = art->frame_w > 0 ? (float)art->frame_w : 700.0f;
+        float scale = radius * 2.0f / (frame * rock_ink_fraction(art));
+        sprite_draw_frame(r, t, art->frame_w, art->frame_h, 0, x, y, scale, spin,
+                          (SDL_Color){ 255, 255, 255, 255 });
+        return;
+    }
+    SDL_Color c = ore_color(ORE_IRON);
+    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, 255);
+    for (int i = 0; i < 16; i++) {
+        float a1 = 2.0f * (float)M_PI * i / 16, a2 = 2.0f * (float)M_PI * (i + 1) / 16;
+        SDL_RenderDrawLineF(r, x + cosf(a1) * radius, y + sinf(a1) * radius,
+                            x + cosf(a2) * radius, y + sinf(a2) * radius);
+    }
+}
+
+void draw_ship_preview(SDL_Renderer* r, SDL_Rect box, int look,
+                       ShipPreview what, int size, Uint32 now) {
+    if (size < 1) size = 1;
+    if (size > 3) size = 3;
+    // The class's look in its style: its own hull and envelope art.
+    struct LookArt { SpriteSheet hull, shield; } styled = { *ship_look_hull(look), *ship_look_shield(look) };
+    const struct LookArt* cls = &styled;
+    int ship_class = look;
+    SDL_Rect clip_was;
+    int clipped = SDL_RenderIsClipEnabled(r);
+    SDL_RenderGetClipRect(r, &clip_was);
+    SDL_RenderSetClipRect(r, &box);
+
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(r, 4, 6, 12, 255);
+    SDL_RenderFillRect(r, &box);
+    preview_stars(r, box, now);
+
+    // The hull nose-up, as big as sits well in the box: small hulls a little
+    // lower, leaving the space above for what they do.
+    const float up = -1.5707963f;
+    float side = (float)(box.w < box.h ? box.w : box.h);
+    // The art leaves a lot of room round the hull: a 64px frame is mostly air.
+    float scale = side * 0.80f / (float)(cls->hull.frame_w > 0 ? cls->hull.frame_w : 64);
+    if (scale < 1.0f) scale = 1.0f;
+    float span = cls->hull.frame_h * scale;            // the hull's height on screen
+    float cx = box.x + box.w / 2.0f;
+    float cy = box.y + box.h * (what == PREVIEW_HULL || what == PREVIEW_SHIELD ? 0.5f : 0.66f);
+    float nose = cy - span * 0.22f;                     // where shots leave the hull
+    float fx = scale / PIXEL_SCALE;                     // effects grow with the hull
+
+    // Things in front of the ship, drawn before it so it sits over its own fire.
+    if ((int)what >= 1000)
+        arms_draw_preview(r, box, ((int)what - 1000) / 64, ((int)what - 1000) % 64, size,
+                          cx, cy, nose, fx, now);
+    switch (what) {
+        case PREVIEW_CANNON:
+        case PREVIEW_AMMO_FAB: {
+            const SpriteSheet* gun = &ROUND_ART[what == PREVIEW_CANNON ? size : 1];
+            SDL_Texture* round = sheet_texture(r, gun);
+            const Uint32 every = 220;
+            for (int i = 0; i < 12; i++) {
+                Uint32 age = (now % every) + (Uint32)i * every;
+                float y = nose - (float)age * 0.30f * fx;
+                if (y < box.y - 20) continue;
+                if (round)
+                    sprite_draw_frame(r, round, gun->frame_w, gun->frame_h,
+                                      sprite_frame_at(now, now - age, gun->frames, gun->frame_ms),
+                                      cx, y, PROJECTILE_SCALE * fx, up, (SDL_Color){ 255, 255, 255, 255 });
+                else
+                    preview_chunk(r, cx, y, 5 * fx, ORE_IRON);
+            }
+            break;
+        }
+        case PREVIEW_THRUSTER: {
+            // Round the moves: a burn, a sidestep each way, a turn, backing off.
+            int phase = (int)((now / 900) % 5);
+            float fwd = phase == 0 ? 1.0f : phase == 4 ? -1.0f : 0.0f;
+            float side = phase == 1 ? 1.0f : phase == 2 ? -1.0f : 0.0f;
+            float turn = phase == 3 ? 1.0f : 0.0f;
+            draw_thrusters(r, ship_class, cx, cy, scale, up, fwd, side, turn, size, now);
+            break;
+        }
+        case PREVIEW_BEAM_LASER: {
+            // A short burst, a pause while it charges, another.
+            float ty = box.y + box.h * 0.12f;
+            if (now % 1000 < 340) {
+                SDL_Color tint = BEAM_LASER_TINT;
+                tint.a = (Uint8)(200 + rand() % 56);
+                draw_hot_beam(r, cx, nose, cx + (rand() % 5) - 2, ty, tint, beam_laser_width(size) * fx);
+                SDL_SetRenderDrawColor(r, 255, 200, 140, 220);
+                for (int i = 0; i < 5; i++) {
+                    float a = (float)(rand() % 628) / 100.0f, d = (float)(rand() % 14) * fx;
+                    SDL_FRect spark = { cx + cosf(a) * d - 2 * fx, ty + sinf(a) * d - 2 * fx, 4 * fx, 4 * fx };
+                    SDL_RenderFillRectF(r, &spark);
+                }
+            }
+            break;
+        }
+        case PREVIEW_MINING_LASER: {
+            float ry = box.y + box.h * 0.14f;
+            preview_rock(r, cx, ry, 28 * fx, now / 3000.0f);
+            draw_beam_sheet(r, cx, nose, cx + (rand() % 7) - 3, ry + 10 * fx,
+                            (SDL_Color){ 255, 255, 255, 255 }, &RAY_ART, beam_width_for(size) * fx);
+            // Chips knocked off it, drifting away.
+            for (int i = 0; i < 4; i++) {
+                float t = (float)((now + (Uint32)i * 400) % 1600) / 1600.0f;
+                float a = -2.4f + i * 1.2f;
+                preview_chunk(r, cx + cosf(a) * (20 + 50 * t) * fx, ry + sinf(a) * (20 + 50 * t) * fx,
+                              4 * fx, ORE_IRON);
+            }
+            break;
+        }
+        case PREVIEW_AUTO_MINER: {
+            // A rock off to the side, found and cut without aiming.
+            float rx = box.x + box.w * 0.80f, ry = box.y + box.h * 0.22f;
+            preview_rock(r, rx, ry, 22 * fx, now / 3000.0f);
+            float reach = sqrtf((rx - cx) * (rx - cx) + (ry - cy) * (ry - cy)) + 8;
+            SDL_SetRenderDrawColor(r, 150, 200, 210, 70);
+            for (int i = 0; i < 48; i += 2) {                     // its reach, dashed
+                float a1 = 2.0f * (float)M_PI * i / 48, a2 = 2.0f * (float)M_PI * (i + 1) / 48;
+                SDL_RenderDrawLineF(r, cx + cosf(a1) * reach, cy + sinf(a1) * reach,
+                                    cx + cosf(a2) * reach, cy + sinf(a2) * reach);
+            }
+            draw_beam_sheet(r, cx, cy, rx + (rand() % 7) - 3, ry + (rand() % 7) - 3,
+                            (SDL_Color){ 150, 200, 210, 200 }, &RAY_ART, BEAM_SCALE * fx);
+            break;
+        }
+        case PREVIEW_ROVER: {
+            // A drone goes out to a chunk, and brings it home glowing.
+            float tx = box.x + box.w * 0.22f, ty = box.y + box.h * 0.20f;
+            float t = (float)(now % 3000) / 3000.0f;
+            int laden = t >= 0.5f;
+            float k = laden ? (1.0f - t) * 2.0f : t * 2.0f;          // 0 home, 1 at the chunk
+            if (!laden) preview_chunk(r, tx, ty, 9 * fx, ORE_SILVER);
+            float dx = cx + (tx - cx) * k, dy = cy + (ty - cy) * k;
+            float heading = laden ? atan2f(cy - ty, cx - tx) : atan2f(ty - cy, tx - cx);
+            draw_rover_bot(r, dx, dy, heading, laden, ORE_SILVER, ROVER_SCALE * fx, now, 0);
+            break;
+        }
+        default: break;
+    }
+
+    if (what == PREVIEW_AMMO_FAB) {
+        // Iron from the hold going in: chunks drawn to the hull and gone.
+        for (int i = 0; i < 6; i++) {
+            float t = (float)((now + (Uint32)i * 420) % 2500) / 2500.0f;
+            float a = 1.0f * i + 0.4f;                           // from all round
+            float d = 30 * fx + (1.0f - t) * side * 0.40f;
+            preview_chunk(r, cx + cosf(a) * d, cy + sinf(a) * d, 6 * fx, ORE_IRON);
+        }
+    }
+
+    if (what == PREVIEW_REFINER) {
+        // Raw ore of every kind drawn in, dull as rock.
+        static const OreType ORES[5] = { ORE_IRON, ORE_SILICA, ORE_LEAD, ORE_SILVER, ORE_IRON };
+        for (int i = 0; i < 8; i++) {
+            float t = (float)((now + (Uint32)i * 330) % 2600) / 2600.0f;
+            float a = 0.8f * i + 0.2f;
+            float d = 30 * fx + (1.0f - t) * side * 0.42f;
+            // Raw: the bare rock, no glow -- that comes out of the refiner.
+            preview_chunk_lit(r, cx + cosf(a) * d, cy + sinf(a) * d, 6 * fx, ORES[i % 5], 0.0f);
+        }
+        // The furnace glow at the heart of the hull.
+        float glow = 0.5f + 0.5f * sinf(now / 260.0f);
+        for (int ring = 0; ring < 6; ring++) {
+            float rr = (10 + ring * 4) * fx;
+            SDL_SetRenderDrawColor(r, 255, 170, 60, (Uint8)((60 - ring * 9) * (0.5f + glow)));
+            for (int i = 0; i < 32; i++) {
+                float a1 = 2.0f * (float)M_PI * i / 32, a2 = 2.0f * (float)M_PI * (i + 1) / 32;
+                SDL_RenderDrawLineF(r, cx + cosf(a1) * rr, cy + sinf(a1) * rr, cx + cosf(a2) * rr, cy + sinf(a2) * rr);
+            }
+        }
+    }
+
+    SDL_Texture* hull = sheet_texture(r, &cls->hull);
+    if (hull)
+        sprite_draw_frame(r, hull, cls->hull.frame_w, cls->hull.frame_h, 0, cx, cy, scale, up,
+                          (SDL_Color){ 255, 255, 255, 255 });
+    if (what == PREVIEW_POWER) {
+        // The core alight, and the power running out along the hull.
+        float glow = 0.6f + 0.4f * sinf(now / 220.0f);
+        for (int ring = 0; ring < 8; ring++) {
+            float rr = (4 + ring * 3) * fx * (0.8f + 0.2f * size);
+            SDL_SetRenderDrawColor(r, 255, 200, 90, (Uint8)((170 - ring * 20) * glow));
+            for (int i = 0; i < 32; i++) {
+                float a1 = 2.0f * (float)M_PI * i / 32, a2 = 2.0f * (float)M_PI * (i + 1) / 32;
+                SDL_RenderDrawLineF(r, cx + cosf(a1) * rr, cy + sinf(a1) * rr, cx + cosf(a2) * rr, cy + sinf(a2) * rr);
+            }
+        }
+        const HullShape* h = hull_shape(r, ship_class);
+        if (h) {
+            SDL_SetRenderDrawColor(r, 255, 230, 150, 200);
+            for (int arc = 0; arc < 2 + size; arc++) {
+                Uint32 seed = (now / 120) * 7 + (Uint32)arc * 131;
+                float ox, oy;
+                hull_shape_point(h, (float)(seed % 97) / 96.0f, (float)((seed / 97) % 89) / 88.0f, &ox, &oy);
+                float ex = cx + ox * scale, ey = cy + oy * scale, lx = cx, ly = cy;
+                for (int k = 1; k <= 4; k++) {   // a jagged run out to it
+                    float t = k / 4.0f;
+                    float nx = cx + (ex - cx) * t + (k < 4 ? (float)((int)(seed >> k) % 9 - 4) * fx : 0);
+                    float ny = cy + (ey - cy) * t + (k < 4 ? (float)((int)(seed >> (k + 3)) % 9 - 4) * fx : 0);
+                    SDL_RenderDrawLineF(r, lx, ly, nx, ny);
+                    lx = nx; ly = ny;
+                }
+            }
+        }
+    }
+    if (what == PREVIEW_REFINER) {
+        // Refined ore coming out bright behind it.
+        for (int i = 0; i < 3; i++) {
+            float t = (float)((now + (Uint32)i * 700) % 2100) / 2100.0f;
+            SDL_SetRenderDrawColor(r, 255, 220, 120, (Uint8)(255 * (1.0f - t)));
+            SDL_FRect ingot = { cx - 4 * fx + (i - 1) * 9 * fx, cy + span * 0.15f + t * 60 * fx, 8 * fx, 4 * fx };
+            SDL_RenderFillRectF(r, &ingot);
+        }
+    }
+
+    if (what == PREVIEW_SHIELD) {
+        SDL_Texture* env = sheet_texture(r, &cls->shield);
+        Uint8 pulse = (Uint8)(150 + 100 * (0.5f + 0.5f * sinf(now / 300.0f)));
+        if (env) {
+            sprite_draw_frame(r, env, cls->shield.frame_w, cls->shield.frame_h,
+                              sprite_frame_at(now, 0, cls->shield.frames, cls->shield.frame_ms),
+                              cx, cy, scale, up, (SDL_Color){ 255, 255, 255, pulse });
+        } else {
+            // A hull with no envelope art of its own: the plain bubble.
+            float radius = span * 0.55f;
+            SDL_SetRenderDrawColor(r, 110, 190, 255, pulse);
+            for (int ring = 0; ring < 2; ring++)
+                for (int i = 0; i < 48; i++) {
+                    float a1 = 2.0f * (float)M_PI * i / 48, a2 = 2.0f * (float)M_PI * (i + 1) / 48;
+                    float rr = radius + ring;
+                    SDL_RenderDrawLineF(r, cx + cosf(a1) * rr, cy + sinf(a1) * rr,
+                                        cx + cosf(a2) * rr, cy + sinf(a2) * rr);
+                }
+        }
+    }
+
+    if (clipped) SDL_RenderSetClipRect(r, &clip_was);
+    else         SDL_RenderSetClipRect(r, NULL);
 }

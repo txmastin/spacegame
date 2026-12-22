@@ -28,12 +28,12 @@
 
    Everything comes from a fixed seed, so the same stations appear every run. */
 
-#define MAP_MAX_W      320
-#define MAP_MAX_H       48
-#define MAX_BUILDINGS   64
+#define MAP_MAX_W      STATION_MAP_MAX_W
+#define MAP_MAX_H      STATION_MAP_MAX_H
+#define MAX_BUILDINGS   96
 #define MAX_DISTRICTS    4
-#define MAX_LEAVES      40
-#define TUNNEL_GAP      14     // columns between neighbouring districts
+#define MAX_LEAVES      64
+#define TUNNEL_GAP      44     // columns between neighbouring districts: the back ways
 #define MIN_BLOCK        7     // smallest block side, walls included
 #define MAX_BLOCK       11     // blocks wider than this are divided again
 #define LANE_MIN_DEPTH  11     // a block this deep may give its back to a lane
@@ -73,7 +73,11 @@ typedef struct {
     int district;
     int x0, y0, x1, y1;       // the district's bounds
     int px0, py0, px1, py1;   // the square
-    int street_y0, street_y1; // the main street's rows
+    int street_y0, street_y1; // the main street's rows at its west end
+    int east_y0;              // ...and its first row at the east end
+    int ax, ay;               // a spot on the main street everything must be reachable from
+    int style;                // TownStyle
+    int square_above;         // the square sits above the main street (else below)
     int tram_x, tram_y;       // where you step off the tram; -1 if none
     int board_x, board_y;     // where you stand to read the board; -1 if none
 } DistrictLayout;
@@ -82,6 +86,7 @@ typedef struct {
     int x0, y0, x1, y1;       // the pad
     int front_x, front_y;     // where you stand to use it
     int toward_dy;            // from there to the pad
+    int large;                // a big ship's pad
 } Berth;
 
 // A block left over once the shops and homes have theirs: a back room.
@@ -90,7 +95,7 @@ typedef struct {
     int door_x, door_y, door_dx, door_dy;
 } Store;
 
-#define MAX_STORES 48
+#define MAX_STORES 64
 
 typedef struct {
     int w, h;
@@ -121,9 +126,9 @@ static const char* const PASSAGE_NAMES[] = {
 
 /* Heights by size; widths come from how many buildings a district needs. */
 static const int HEIGHTS[] = {
-    [DSIZE_OUTPOST] = 25,
-    [DSIZE_MEDIUM]  = 27,
-    [DSIZE_LARGE]   = 29,
+    [DSIZE_OUTPOST] = 33,
+    [DSIZE_MEDIUM]  = 41,
+    [DSIZE_LARGE]   = 47,
 };
 static const int FOR_SALE[] = { [DSIZE_OUTPOST] = 1, [DSIZE_MEDIUM] = 1, [DSIZE_LARGE] = 1 };
 static const int HOMES[]    = { [DSIZE_OUTPOST] = 2, [DSIZE_MEDIUM] = 4, [DSIZE_LARGE] = 5 };
@@ -200,13 +205,63 @@ static int fully_connected(const StationMap* m, int sx, int sy, int district) {
     return tail == total;
 }
 
+/* After tiles x0..x1 on row y were filled: whether everything in scope still
+   joins up. It does if the open tiles round them meet again close by, for
+   then any way through the filled tiles can go round them instead. If they
+   only meet far off, or not at all, the answer is no: a piece is left out
+   now and then that could have gone in, but nothing is ever cut off, and no
+   walk over the whole station is needed. */
+#define NEAR_REACH 12
+static int meet_within(const StationMap* m, int scope, int x0, int x1, int y, int reach) {
+    enum { WW = 2 * NEAR_REACH + 8, WH = 2 * NEAR_REACH + 1 };
+    int wx0 = x0 - reach, wx1 = x1 + reach, wy0 = y - reach, wy1 = y + reach;
+    if (wx1 - wx0 + 1 > WW) return 0;
+    static unsigned char seen[WH][WW];
+    for (int r = 0; r <= wy1 - wy0; r++) memset(seen[r], 0, (size_t)(wx1 - wx0 + 1));
+#define OPEN(xx, yy) (in_map(m, xx, yy) && passable_kind((TileKind)m->tiles[yy][xx].kind) && \
+                      (scope == -2 || m->tiles[yy][xx].district == scope))
+    // The open tiles next to the filled ones, four ways.
+    int nx[2 * WW + 4], ny[2 * WW + 4], n = 0;
+    for (int x = x0 - 1; x <= x1 + 1; x++)
+        for (int dy = -1; dy <= 1; dy++) {
+            int side = (x == x0 - 1 || x == x1 + 1);
+            if (side ? dy != 0 : dy == 0) continue;
+            if (OPEN(x, y + dy)) { nx[n] = x; ny[n] = y + dy; n++; }
+        }
+    if (n <= 1) return 1;   // a dead end's last tile, or shut in already
+    static int qx[WW * WH], qy[WW * WH];
+    int head = 0, tail = 0;
+    qx[tail] = nx[0]; qy[tail++] = ny[0];
+    seen[ny[0] - wy0][nx[0] - wx0] = 1;
+    static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+    while (head < tail) {
+        int x = qx[head], yy = qy[head++];
+        for (int k = 0; k < 4; k++) {
+            int ex = x + DX[k], ey = yy + DY[k];
+            if (ex < wx0 || ex > wx1 || ey < wy0 || ey > wy1 || seen[ey - wy0][ex - wx0]) continue;
+            if (!OPEN(ex, ey)) continue;
+            seen[ey - wy0][ex - wx0] = 1;
+            qx[tail] = ex; qy[tail++] = ey;
+        }
+    }
+#undef OPEN
+    for (int i = 1; i < n; i++)
+        if (!seen[ny[i] - wy0][nx[i] - wx0]) return 0;
+    return 1;
+}
+
+static int still_connected(const StationMap* m, int ax, int ay, int scope, int x0, int x1, int y) {
+    (void)ax; (void)ay;
+    return meet_within(m, scope, x0, x1, y, 3) || meet_within(m, scope, x0, x1, y, NEAR_REACH);
+}
+
 // Places a piece of furniture only if everything in scope stays reachable.
 static int place_furniture(StationMap* m, int x, int y, TileKind kind,
                            int ax, int ay, int district) {
     if (!in_map(m, x, y) || m->tiles[y][x].kind != TILE_FLOOR) return 0;
     if (x == ax && y == ay) return 0;
     m->tiles[y][x].kind = (unsigned char)kind;
-    if (fully_connected(m, ax, ay, district)) return 1;
+    if (still_connected(m, ax, ay, district, x, x, y)) return 1;
     m->tiles[y][x].kind = TILE_FLOOR;
     return 0;
 }
@@ -267,6 +322,7 @@ static void furnish(StationMap* m, Building* b, int ax, int ay) {
 
     b->keeper_x = b->keeper_y = -1;
     b->arrive_x = b->arrive_y = -1;
+    b->refiner_x = b->refiner_y = b->refiner_use_x = b->refiner_use_y = -1;
     b->bed_count = b->seat_count = 0;
 
     switch (b->kind) {
@@ -304,6 +360,14 @@ static void furnish(StationMap* m, Building* b, int ax, int ay) {
                 room_spot(&r, uc, 2, &b->arrive_x, &b->arrive_y);
                 if (D >= 5 && uc != 0)     room_set(&r, 0, D - 1, TILE_PLANTER);
                 if (D >= 5 && uc != W - 1) room_set(&r, W - 1, D - 1, TILE_PLANTER);
+                // An ore trader's refiner: on your side of the counter, against
+                // the side wall away from the door. Set down once the room is
+                // dressed (place_refiners), so nothing ends up on it.
+                if (b->dest == DEST_TRADER && W >= 4 && D >= 4) {
+                    int u = uc < W / 2 ? W - 1 : 0, in = u ? u - 1 : 1;
+                    room_xy(&r, u, 2, &b->refiner_x, &b->refiner_y);
+                    room_xy(&r, in, 2, &b->refiner_use_x, &b->refiner_use_y);
+                }
             }
             break;
 
@@ -334,6 +398,9 @@ static void furnish(StationMap* m, Building* b, int ax, int ay) {
             set_kind(m, x, y, TILE_CRATE);   // left behind by the last owner
             break;
         }
+
+        case BUILDING_HOSTEL:   // made from empty quarters later (place_hostel)
+            break;
     }
 }
 
@@ -342,49 +409,233 @@ static void furnish(StationMap* m, Building* b, int ax, int ay) {
 static Rect leaves[MAX_LEAVES];
 static int  leaf_count;
 
+/* ---- town plans ----
+
+   A district is a small town: a main street from its west gate to its east
+   one, cross streets, back alleys, blocks of buildings between. How it is
+   laid out depends on its style:
+
+     avenue   a straight main street; cross streets at uneven spacing, many
+              of them only on one side of it (T-junctions), so the blocks
+              behind them run together and are cut up their own way;
+     winding  the main street steps up or down at every cross street, the
+              blocks are cut up any which way, and some alleys are walled
+              off into dead ends;
+     old      a few long stretches, one bend in the main street, irregular
+              blocks, T-junctions, the odd dead end.
+
+   The ground is cut into slabs, column runs between the cross streets; each
+   slab has the main street across it at its own rows, and the space above
+   and below is divided into blocks. street[][] marks open ground: 1 for
+   streets and alleys, 2 for the main street (including where it turns
+   through a cross street). */
+
+enum { STYLE_GRID, STYLE_WINDING, STYLE_OLD, STYLE_COUNT };
+static int town_style;   // the district being laid out
+
 static void carve_street(StationMap* m, int x0, int y0, int x1, int y1) {
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++) {
             set_kind(m, x, y, TILE_FLOOR);
-            m->street[y][x] = 1;
+            if (m->street[y][x] != 2) m->street[y][x] = 1;
         }
 }
 
-/* Recursive division: split along the longer side with an alley, until the
-   pieces are a block each. The first cut is always the main street. */
-static void divide(StationMap* m, DistrictLayout* L, Rect r, int depth) {
+static void carve_main(StationMap* m, int x0, int y0, int x1, int y1) {
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            set_kind(m, x, y, TILE_FLOOR);
+            m->street[y][x] = 2;
+        }
+}
+
+/* Recursive division: split along the longer side with an alley, anywhere
+   along it, and now and then against the grain, until the pieces are a
+   block each. */
+static void divide(StationMap* m, Rect r) {
     int w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1;
-
-    if (depth == 0) {
-        int cw = STREET_ROWS;
-        int cy = r.y0 + (h - cw) / 2 + roll(3) - 1;
-        carve_street(m, r.x0, cy, r.x1, cy + cw - 1);
-        L->street_y0 = cy;
-        L->street_y1 = cy + cw - 1;
-        divide(m, L, (Rect){ r.x0, r.y0, r.x1, cy - 1 }, 1);
-        divide(m, L, (Rect){ r.x0, cy + cw, r.x1, r.y1 }, 1);
-        return;
-    }
-
     const int cw = 2, ch = ALLEY_ROWS;
+    int max_block = town_style == STYLE_WINDING ? MAX_BLOCK + 2 : MAX_BLOCK;
     int can_v = w >= 2 * MIN_BLOCK + cw, can_h = h >= 2 * MIN_BLOCK + ch;
-    int big = w > MAX_BLOCK || h > MAX_BLOCK;
-    if ((!can_v && !can_h) || !big || leaf_count >= MAX_LEAVES - 1) {
+    int big = w > max_block || h > max_block;
+    // A middling piece is now and then left whole: one deep block, so the
+    // rows of blocks don't all line up.
+    int middling = w <= 16 && h <= 21;
+    if ((!can_v && !can_h) || !big || leaf_count >= MAX_LEAVES - 1 || (middling && roll(3) == 0)) {
         leaves[leaf_count++] = r;
         return;
     }
 
     int vertical = can_v && (!can_h || w > h || (w == h && roll(2)));
+    if (can_v && can_h && roll(4) == 0) vertical = !vertical;
     if (vertical) {
-        int cx = r.x0 + MIN_BLOCK + roll(w - 2 * MIN_BLOCK - cw + 1);
+        int span = w - 2 * MIN_BLOCK - cw + 1;
+        int cx = r.x0 + MIN_BLOCK + roll(span);
         carve_street(m, cx, r.y0, cx + cw - 1, r.y1);
-        divide(m, L, (Rect){ r.x0, r.y0, cx - 1, r.y1 }, depth + 1);
-        divide(m, L, (Rect){ cx + cw, r.y0, r.x1, r.y1 }, depth + 1);
+        divide(m, (Rect){ r.x0, r.y0, cx - 1, r.y1 });
+        divide(m, (Rect){ cx + cw, r.y0, r.x1, r.y1 });
     } else {
-        int cy = r.y0 + MIN_BLOCK + roll(h - 2 * MIN_BLOCK - ch + 1);
+        int span = h - 2 * MIN_BLOCK - ch + 1;
+        int cy = r.y0 + MIN_BLOCK + roll(span);
         carve_street(m, r.x0, cy, r.x1, cy + ch - 1);
-        divide(m, L, (Rect){ r.x0, r.y0, r.x1, cy - 1 }, depth + 1);
-        divide(m, L, (Rect){ r.x0, cy + ch, r.x1, r.y1 }, depth + 1);
+        divide(m, (Rect){ r.x0, r.y0, r.x1, cy - 1 });
+        divide(m, (Rect){ r.x0, cy + ch, r.x1, r.y1 });
+    }
+}
+
+#define SLAB_MAX 16
+
+static void lay_streets(StationMap* m, DistrictLayout* L) {
+    Rect R = { L->x0 + 1, L->y0 + 1, L->x1 - 1, L->y1 - 1 };
+    int H = R.y1 - R.y0 + 1;
+    int sx0[SLAB_MAX], sx1[SLAB_MAX], ms[SLAB_MAX], n = 0;
+    int sw = town_style == STYLE_OLD ? 2 + roll(2) : 3;   // cross street width
+
+    {
+        static const int LO[STYLE_COUNT] = { [STYLE_GRID] = 10, [STYLE_WINDING] = 13, [STYLE_OLD] = 18 };
+        static const int HI[STYLE_COUNT] = { [STYLE_GRID] = 17, [STYLE_WINDING] = 22, [STYLE_OLD] = 30 };
+        int lo = LO[town_style], hi = HI[town_style];
+        int x = R.x0;
+        while (n < SLAB_MAX) {
+            int bw = lo + roll(hi - lo + 1);
+            if (R.x1 - x + 1 - (bw + sw) < lo || n == SLAB_MAX - 1) {
+                sx0[n] = x; sx1[n] = R.x1; n++;
+                break;
+            }
+            sx0[n] = x; sx1[n] = x + bw - 1; n++;
+            x += bw + sw;
+        }
+    }
+
+    // The main street's rows in each slab.
+    int lo_y = R.y0 + MIN_BLOCK, hi_y = R.y1 - MIN_BLOCK - STREET_ROWS + 1;
+    int mid = R.y0 + (H - STREET_ROWS) / 2;
+    int kink = n > 1 ? 1 + roll(n - 1) : n;   // the old town's bend
+    for (int i = 0; i < n; i++) {
+        int y;
+        if (town_style == STYLE_GRID) y = i ? ms[0] : mid + roll(9) - 4;
+        else if (i == 0) y = mid + roll(7) - 3;
+        else if (town_style == STYLE_OLD) y = i == kink ? ms[i - 1] + (roll(2) ? 1 : -1) * (4 + roll(4)) : ms[i - 1];
+        else {
+            int dir = roll(2) ? 1 : -1, step = 3 + roll(5);
+            y = ms[i - 1] + dir * step;
+            if (y < lo_y || y > hi_y) y = ms[i - 1] - dir * step;   // the other way, then
+        }
+        if (y < lo_y) y = lo_y;
+        if (y > hi_y) y = hi_y;
+        ms[i] = y;
+    }
+
+    /* Each cross street runs both ways from the main street, or only up,
+       or only down. Where the main street steps, it runs both ways: it is
+       the way through. */
+    int up[SLAB_MAX], down[SLAB_MAX];
+    for (int i = 0; i + 1 < n; i++) {
+        int k = town_style == STYLE_WINDING || ms[i] != ms[i + 1] ? 0 : roll(5);
+        up[i] = k != 3 && k != 4 ? 1 : k == 3;
+        down[i] = k != 3 && k != 4 ? 1 : k == 4;
+        if (k == 2 && town_style == STYLE_OLD) up[i] = 0;   // the old town: more T-junctions
+    }
+    for (int i = 0; i < n; i++) carve_main(m, sx0[i], ms[i], sx1[i], ms[i] + STREET_ROWS - 1);
+    for (int i = 0; i + 1 < n; i++) {
+        int cx = sx1[i] + 1;
+        int lo_row = ms[i] < ms[i + 1] ? ms[i] : ms[i + 1];
+        int hi_row = (ms[i] > ms[i + 1] ? ms[i] : ms[i + 1]) + STREET_ROWS - 1;
+        carve_street(m, cx, up[i] ? R.y0 : lo_row, cx + sw - 1, down[i] ? R.y1 : hi_row);
+        // Where the main street turns through it.
+        int y0 = ms[i] < ms[i + 1] ? ms[i] : ms[i + 1];
+        int y1 = (ms[i] > ms[i + 1] ? ms[i] : ms[i + 1]) + STREET_ROWS - 1;
+        carve_main(m, cx, y0, cx + sw - 1, y1);
+    }
+    // The ground either side, slabs with no cross street between them run
+    // together (their rows of main street are the same there).
+    for (int side = 0; side < 2; side++)
+        for (int i = 0, start = 0; i < n; i++) {
+            int open = i + 1 < n && !(side == 0 ? up[i] : down[i]);
+            if (open) continue;
+            if (side == 0) divide(m, (Rect){ sx0[start], R.y0, sx1[i], ms[i] - 1 });
+            else           divide(m, (Rect){ sx0[start], ms[i] + STREET_ROWS, sx1[i], R.y1 });
+            start = i + 1;
+        }
+
+    L->street_y0 = ms[0];
+    L->street_y1 = ms[0] + STREET_ROWS - 1;
+    L->east_y0 = ms[n - 1];
+    L->ax = R.x0 + 1;
+    L->ay = ms[0] + FACE_ROWS + 1;
+}
+
+/* Every bit of open ground in the district still joins up with the rest. */
+static int streets_joined(StationMap* m, const DistrictLayout* L) {
+    static unsigned char seen[MAP_MAX_H][MAP_MAX_W];
+    static short qx[MAP_MAX_W * MAP_MAX_H], qy[MAP_MAX_W * MAP_MAX_H];
+    int total = 0;
+    for (int y = L->y0; y <= L->y1; y++)
+        for (int x = L->x0; x <= L->x1; x++) {
+            seen[y][x] = 0;
+            total += m->street[y][x] != 0;
+        }
+    int head = 0, tail = 0, reached = 1;
+    qx[tail] = (short)L->ax; qy[tail++] = (short)L->ay;
+    seen[L->ay][L->ax] = 1;
+    static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+    while (head < tail) {
+        int x = qx[head], y = qy[head++];
+        for (int k = 0; k < 4; k++) {
+            int nx = x + DX[k], ny = y + DY[k];
+            if (nx < L->x0 || nx > L->x1 || ny < L->y0 || ny > L->y1) continue;
+            if (seen[ny][nx] || !m->street[ny][nx]) continue;
+            seen[ny][nx] = 1;
+            reached++;
+            qx[tail] = (short)nx; qy[tail++] = (short)ny;
+        }
+    }
+    return reached == total;
+}
+
+/* Dead ends: a stretch of alley walled across, where that cuts nothing off.
+   North-south ones are walled three rows deep, and lose two more to the new
+   wall's front; east-west ones three columns. */
+static void plug_alleys(StationMap* m, const DistrictLayout* L, int want) {
+    int W = L->x1 - L->x0 - 1, H = L->y1 - L->y0 - 1;
+    for (int tries = 0; tries < 300 && want > 0; tries++) {
+        int x = L->x0 + 1 + roll(W), y = L->y0 + 1 + roll(H);
+        if (m->street[y][x] != 1) continue;
+        int hx0 = x, hx1 = x, vy0 = y, vy1 = y;
+        while (m->street[y][hx0 - 1] == 1) hx0--;
+        while (m->street[y][hx1 + 1] == 1) hx1++;
+        while (m->street[vy0 - 1][x] == 1) vy0--;
+        while (m->street[vy1 + 1][x] == 1) vy1++;
+        int hw = hx1 - hx0 + 1, vh = vy1 - vy0 + 1;
+
+        int bx0, by0, bx1, by1, wall_rows;
+        if (hw <= 3 && vh >= 10) {            // running north-south
+            bx0 = hx0; bx1 = hx1; by0 = y; by1 = y + 2 + FACE_ROWS; wall_rows = 3;
+        } else if (vh <= ALLEY_ROWS && hw >= 8) {   // running east-west
+            bx0 = x; bx1 = x + 2; by0 = vy0; by1 = vy1; wall_rows = vh;
+        } else continue;
+
+        // Only plain alley: no junction in it, walls along both sides.
+        int ok = 1;
+        for (int yy = by0; yy <= by1 && ok; yy++)
+            for (int xx = bx0 - 1; xx <= bx1 + 1 && ok; xx++) {
+                int inside = xx >= bx0 && xx <= bx1;
+                if (inside ? m->street[yy][xx] != 1 : m->street[yy][xx] != 0) ok = 0;
+            }
+        for (int xx = bx0; xx <= bx1 && ok; xx++)
+            if (hw > 3 && (m->street[by0 - 1][xx] || m->street[by1 + 1][xx])) ok = 0;
+        if (!ok) continue;
+
+        for (int yy = by0; yy <= by1; yy++)
+            for (int xx = bx0; xx <= bx1; xx++) m->street[yy][xx] = 0;
+        if (!streets_joined(m, L)) {
+            for (int yy = by0; yy <= by1; yy++)
+                for (int xx = bx0; xx <= bx1; xx++) m->street[yy][xx] = 1;
+            continue;
+        }
+        for (int yy = by0; yy < by0 + wall_rows; yy++)
+            for (int xx = bx0; xx <= bx1; xx++) set_kind(m, xx, yy, TILE_WALL);
+        want--;
     }
 }
 
@@ -404,7 +655,8 @@ static int pick_door(const StationMap* m, const DistrictLayout* L, const Rect* b
     int best = -1, best_score = -1;
     for (int i = 0; i < 4; i++) {
         if (!is_street(m, sides[i].ox, sides[i].oy)) continue;
-        int main_street = sides[i].oy >= L->street_y0 && sides[i].oy <= L->street_y1;
+        (void)L;
+        int main_street = m->street[sides[i].oy][sides[i].ox] == 2;
         int score = main_street * 4 + (sides[i].dy != 0) * 2 + roll(2);
         if (score > best_score) { best_score = score; best = i; }
     }
@@ -414,8 +666,10 @@ static int pick_door(const StationMap* m, const DistrictLayout* L, const Rect* b
     return 1;
 }
 
-static int touches_main_street(const DistrictLayout* L, const Rect* r) {
-    return r->y1 + 1 == L->street_y0 || r->y0 - 1 == L->street_y1;
+// Its top or bottom side is on the main street.
+static int touches_main_street(const StationMap* m, const Rect* r) {
+    int mx = (r->x0 + r->x1) / 2;
+    return m->street[r->y1 + 1][mx] == 2 || m->street[r->y0 - 1][mx] == 2;
 }
 
 static int touches_edge(const DistrictLayout* L, const Rect* r) {
@@ -455,15 +709,20 @@ static void put_door(StationMap* m, const Rect* r, int dx, int dy, int* x, int* 
     t->building = building;
 }
 
-static int district_width(int district) {
+static int district_width(int district, int height) {
     const DistrictDef* def = geo_district(district);
     int needed = 1;   // the square
     for (int d = 0; d < DEST_COUNT; d++)
         if (d != DEST_TRAM && d != DEST_MISSIONS && d != DEST_HANGAR &&
             geo_district_has(district, (StationDest)d)) needed++;
     needed += FOR_SALE[def->size] + HOMES[def->size] + BACKS[def->size];
-    int per_side = (needed + 1) / 2;
-    return per_side * (MAX_BLOCK - 1) + 2;
+    // Rows of blocks the height holds; a spare block in three, for the odd
+    // back room and the hull's ragged edge.
+    int rows = (height - 7) / 10;
+    if (rows < 2) rows = 2;
+    int cols = (needed * 4 / 3 + rows - 1) / rows;
+    int w = cols * 12 + 2;
+    return w < 40 ? 40 : w;
 }
 
 /* The square: the free block on the main street nearest the middle, opened
@@ -471,7 +730,7 @@ static int district_width(int district) {
 static int make_square(StationMap* m, DistrictLayout* L, int used[]) {
     int square = -1, mid = (L->x0 + L->x1) / 2, best = 1 << 30;
     for (int i = 0; i < leaf_count; i++) {
-        if (used[i] || !touches_main_street(L, &leaves[i])) continue;
+        if (used[i] || !touches_main_street(m, &leaves[i])) continue;
         int cx = (leaves[i].x0 + leaves[i].x1) / 2;
         int d = (cx - mid) * (cx - mid);
         if (d < best) { best = d; square = i; }
@@ -485,6 +744,7 @@ static int make_square(StationMap* m, DistrictLayout* L, int used[]) {
             m->street[y][x] = 1;
         }
     L->px0 = s->x0; L->py0 = s->y0; L->px1 = s->x1; L->py1 = s->y1;
+    L->square_above = m->street[s->y1 + 1][(s->x0 + s->x1) / 2] == 2;
     return square;
 }
 
@@ -501,7 +761,10 @@ static void build_district(StationMap* m, DistrictLayout* L) {
         }
 
     leaf_count = 0;
-    divide(m, L, (Rect){ L->x0 + 1, L->y0 + 1, L->x1 - 1, L->y1 - 1 }, 0);
+    town_style = L->style;
+    lay_streets(m, L);
+    static const int PLUGS[STYLE_COUNT][2] = { [STYLE_GRID] = { 0, 2 }, [STYLE_WINDING] = { 3, 3 }, [STYLE_OLD] = { 1, 2 } };
+    plug_alleys(m, L, PLUGS[L->style][0] + roll(PLUGS[L->style][1]));
 
     // Every block gets a door side; ones facing no street can only be hull.
     int door_dx[MAX_LEAVES], door_dy[MAX_LEAVES], used[MAX_LEAVES];
@@ -518,18 +781,25 @@ static void build_district(StationMap* m, DistrictLayout* L) {
         Rect* r = &leaves[i];
         int h = r->y1 - r->y0 + 1;
         if (h < LANE_MIN_DEPTH) continue;
-        if (door_dy[i] > 0 && r->y0 <= L->y0 + 1) {          // door below, back on top
-            carve_street(m, r->x0, r->y0, r->x1, r->y0 + ALLEY_ROWS - 1);
-            r->y0 += ALLEY_ROWS;
-        } else if (door_dy[i] < 0 && r->y1 >= L->y1 - 1) {   // door above, back below
-            carve_street(m, r->x0, r->y1 - ALLEY_ROWS + 1, r->x1, r->y1);
-            r->y1 -= ALLEY_ROWS;
+        int ly0;
+        if (door_dy[i] > 0 && r->y0 <= L->y0 + 1) ly0 = r->y0;                        // door below, back on top
+        else if (door_dy[i] < 0 && r->y1 >= L->y1 - 1) ly0 = r->y1 - ALLEY_ROWS + 1;  // door above, back below
+        else continue;
+        carve_street(m, r->x0, ly0, r->x1, ly0 + ALLEY_ROWS - 1);
+        // Not into a walled-off dead end, where it would lead nowhere.
+        if (!streets_joined(m, L)) {
+            for (int y = ly0; y < ly0 + ALLEY_ROWS; y++)
+                for (int x = r->x0; x <= r->x1; x++) {
+                    set_kind(m, x, y, TILE_WALL);
+                    m->street[y][x] = 0;
+                }
+            continue;
         }
+        if (ly0 == r->y0) r->y0 += ALLEY_ROWS; else r->y1 -= ALLEY_ROWS;
     }
 
     // The square comes first where the tram and the board need it; an
     // outpost has neither, so its shops get the pick of the blocks.
-    int mid = (L->x0 + L->x1) / 2;
     int square = -1;
     int needs_square = geo_district_has(district, DEST_TRAM) || geo_district_has(district, DEST_MISSIONS);
     if (needs_square) square = make_square(m, L, used);
@@ -538,10 +808,18 @@ static void build_district(StationMap* m, DistrictLayout* L) {
     StationDest shops[DEST_COUNT];
     int shop_count = 0;
     if (geo_district_has(district, DEST_LOUNGE)) shops[shop_count++] = DEST_LOUNGE;
-    for (int d = 0; d < DEST_COUNT; d++)
+    for (int d = 0; d < DEST_COUNT; d++) {
+        if (d == DEST_ASCENSION || d == DEST_BROKER) continue;   // in the port's slot, below
+        if (d == DEST_POST) {
+            // The port's own place goes where the shuttle terminal did.
+            StationDest own = geo_port_service(def->station);
+            if (geo_district_has(district, own)) shops[shop_count++] = own;
+            continue;
+        }
         if (d != DEST_TRAM && d != DEST_MISSIONS && d != DEST_LOUNGE && d != DEST_HANGAR &&
             geo_district_has(district, (StationDest)d))
             shops[shop_count++] = (StationDest)d;
+    }
 
     int want = shop_count + FOR_SALE[def->size] + HOMES[def->size];
     int backs = 0;
@@ -558,10 +836,24 @@ static void build_district(StationMap* m, DistrictLayout* L) {
             int across, deep;
             inner_size(&leaves[i], door_dx[i], door_dy[i], &across, &deep);
             if (!fits(dest, kind, across, deep)) continue;
-            int score = across * deep + (kind == BUILDING_SHOP && touches_main_street(L, &leaves[i])) * 200;
+            int score = across * deep + (kind == BUILDING_SHOP && touches_main_street(m, &leaves[i])) * 200;
             if (score > pick_score) { pick_score = score; pick = i; }
         }
-        if (pick < 0) break;
+        if (pick < 0 && kind == BUILDING_SHOP) {
+            // Nowhere roomy enough: the roomiest there is, so the shop is somewhere.
+            for (int i = 0; i < leaf_count; i++) {
+                if (used[i]) continue;
+                int across, deep;
+                inner_size(&leaves[i], door_dx[i], door_dy[i], &across, &deep);
+                if (!fits(DEST_NONE, BUILDING_RESIDENCE, across, deep)) continue;
+                int score = across * deep;
+                if (score > pick_score) { pick_score = score; pick = i; }
+            }
+        }
+        if (pick < 0) {
+            if (n < want) continue;   // the next one may fit where this didn't
+            break;
+        }
         // Past what is needed, a spare block at the edge stays solid hull now
         // and then, so the district's outline is not a plain rectangle.
         // The first spare blocks are back rooms; any after that, more homes.
@@ -592,8 +884,15 @@ static void build_district(StationMap* m, DistrictLayout* L) {
 
     if (!needs_square) square = make_square(m, L, used);
 
-    // Leftovers: storerooms with a door and some crates, or solid hull.
+    // Leftovers: now and then an open yard off the street; else storerooms
+    // with a door and some crates, or solid hull.
     for (int i = 0; i < leaf_count; i++) {
+        if (!used[i] && roll(3) == 0) {
+            const Rect* r = &leaves[i];
+            carve_street(m, r->x0, r->y0, r->x1, r->y1);
+            used[i] = 6;
+            continue;
+        }
         if (used[i] && used[i] != 5) continue;
         if (!used[i] && touches_edge(L, &leaves[i]) && roll(3) == 0) continue;   // stays wall
         wall_block(m, &leaves[i], -1, district);
@@ -610,7 +909,7 @@ static void build_district(StationMap* m, DistrictLayout* L) {
     L->tram_x = L->tram_y = -1;
     L->board_x = L->board_y = -1;
     if (square >= 0) {
-        int above = L->py1 + 1 == L->street_y0;     // the square sits above the street
+        int above = L->square_above;
         int back = above ? L->py0 + FACE_ROWS : L->py1;   // below the wall's front
         int toward = above ? 1 : -1;
         int has_tram = geo_district_has(district, DEST_TRAM);
@@ -640,7 +939,7 @@ static void build_district(StationMap* m, DistrictLayout* L) {
 
     // Furnish now the walls are up. Rooms are checked against the district,
     // from a point on the main street.
-    int ax = mid, ay = L->street_y0 + FACE_ROWS + 1;
+    int ax = L->ax, ay = L->ay;
     for (int b = 0; b < m->building_count; b++)
         if (m->buildings[b].district == district) furnish(m, &m->buildings[b], ax, ay);
 
@@ -682,6 +981,7 @@ static void build_bay(StationMap* m, const DistrictLayout* L) {
     b->district = L->district;
     b->x0 = bay.x0; b->y0 = bay.y0; b->x1 = bay.x1; b->y1 = bay.y1;
     b->keeper_x = b->keeper_y = -1;
+    b->refiner_x = b->refiner_y = b->refiner_use_x = b->refiner_use_y = -1;
     wall_block(m, &bay, index, L->district);
 
     // The way in: three wide, straight off the main street.
@@ -699,24 +999,24 @@ static void build_bay(StationMap* m, const DistrictLayout* L) {
     }
     b->door_x = bay.x1; b->door_y = street; b->door_dx = 1; b->door_dy = 0;
 
-    // Pads along both long walls, the aisle between them.
+    /* Pads along both long walls, the aisle between them: on each, three
+       small and then a large one (two small ones' width, and the plating
+       between), nearest the way in. */
     int ix0 = bay.x0 + 1, iy0 = bay.y0 + 1, iy1 = bay.y1 - 1;
     m->berth_count = 0;
     for (int side = 0; side < 2; side++)
-        for (int i = 0; i < BERTH_MAX / 2; i++) {
+        for (int i = 0; i < BERTHS_PER_ROW; i++) {
             Berth* p = &m->berths[m->berth_count++];
+            p->large = i == BERTHS_PER_ROW - 1;
             p->x0 = ix0 + 1 + i * (PAD_W + 1);
-            p->x1 = p->x0 + PAD_W - 1;
+            p->x1 = p->x0 + (p->large ? PAD_W * 2 : PAD_W - 1);
             p->y0 = side == 0 ? iy0 + FACE_ROWS : iy1 - PAD_D + 1;
             p->y1 = p->y0 + PAD_D - 1;
             p->front_x = (p->x0 + p->x1) / 2;
             p->front_y = side == 0 ? p->y1 + 1 : p->y0 - 1;
             p->toward_dy = side == 0 ? -1 : 1;
-            // The pad, and the plating between it and the next one, so a
-            // big ship can sit across two.
-            int xend = (i < BERTH_MAX / 2 - 1) ? p->x1 + 1 : p->x1;
             for (int y = p->y0; y <= p->y1; y++)
-                for (int x = p->x0; x <= xend; x++) set_kind(m, x, y, TILE_PAD);
+                for (int x = p->x0; x <= p->x1; x++) set_kind(m, x, y, TILE_PAD);
         }
 
     // The dock terminal, against the top wall near the way in.
@@ -733,6 +1033,11 @@ static void build_bay(StationMap* m, const DistrictLayout* L) {
 }
 
 int station_map_berth_count(void) { return maps[current].berth_count; }
+
+int station_map_berth_is_large(int berth) {
+    const StationMap* m = &maps[current];
+    return berth >= 0 && berth < m->berth_count && m->berths[berth].large;
+}
 
 int station_map_berth_at(int x, int y) {
     const StationMap* m = &maps[current];
@@ -776,44 +1081,147 @@ static int void_box(const StationMap* m, int x0, int y0, int x1, int y1) {
     return 1;
 }
 
-/* A two-wide tunnel from one district's east exit to the next one's west
-   exit: out, up or down, across, back to the far exit's row, and in. Then a
-   dead-end spur or two off the sides. */
+/* The back ways between two towns: service tunnels two wide, with open
+   halls along them. The way across runs out of one town's east gate, climbs
+   or drops, crosses through a hall, and comes back to the next town's west
+   gate. Often a second way round splits off it, further up or down; another
+   hall or two hangs off the side, and short dead ends branch off anywhere.
+   A run east-west is walked on its rows y and y + 1, and carved two rows
+   taller for its wall's front. */
+
+static void hrun(StationMap* m, int xa, int xb, int y, int passage) {
+    carve_tunnel(m, xa, y - FACE_ROWS, xb, y + 1, passage);
+}
+
+static void vrun(StationMap* m, int x, int ya, int yb, int passage) {
+    carve_tunnel(m, x, ya, x + 1, yb, passage);
+}
+
+/* An open hall about (cx, y), taking in rows y and y + 1 to walk across:
+   one room or two run together, with a pillar in it if it is big enough.
+   Returns 0 if there is no room for it there. */
+static int hall(StationMap* m, int cx, int y, int passage, int pillar_rows_free) {
+    int w = 9 + roll(7), h = 9 + roll(4);
+    int x0 = cx - w / 2, y0 = y - FACE_ROWS - 1 - roll(h - 5);
+    if (y0 < 1) y0 = 1;
+    if (y0 + h - 1 > m->h - 2) y0 = m->h - 1 - h;
+    int x1 = x0 + w - 1, y1 = y0 + h - 1;
+    if (y < y0 + FACE_ROWS || y + 1 > y1) return 0;
+    if (!void_box(m, x0, y0, x1, y1)) return 0;
+    carve_tunnel(m, x0, y0, x1, y1, passage);
+    // A wing off one corner, for a shape that isn't a box.
+    if (roll(2)) {
+        int ww = 4 + roll(3), wh = 4 + roll(3);
+        int wx0 = roll(2) ? x0 - ww + 2 : x1 - 1, wy0 = roll(2) ? y0 - wh + 3 : y1 - 2;
+        // Over empty space or this hall, a tile clear of anything else.
+        int ok = wy0 >= 2 && wy0 + wh - 1 <= m->h - 3;
+        for (int yy = wy0 - 1; yy <= wy0 + wh && ok; yy++)
+            for (int xx = wx0 - 1; xx <= wx0 + ww && ok; xx++) {
+                if (!in_map(m, xx, yy)) { ok = 0; break; }
+                const Tile* t = &m->tiles[yy][xx];
+                if (t->kind != TILE_VOID && t->passage != passage) ok = 0;
+            }
+        if (ok) carve_tunnel(m, wx0, wy0, wx0 + ww - 1, wy0 + wh - 1, passage);
+    }
+    // A pillar to put your back to, clear of the way across.
+    if (w >= 10 && h >= 9) {
+        int px = x0 + 3 + roll(w - 7), py = y0 + FACE_ROWS + 1 + roll(h - FACE_ROWS - 5);
+        int clear = !pillar_rows_free || py + FACE_ROWS < y || py > y + 1;
+        if (clear) {
+            set_kind(m, px, py, TILE_WALL);
+            set_kind(m, px + 1, py, TILE_WALL);
+        }
+    }
+    return 1;
+}
+
+// The passage's open floor nearest (x, y), on rows it can be walked.
+static int nearest_way(const StationMap* m, int passage, int x, int y, int* fx, int* fy) {
+    int best = -1;
+    for (int yy = 1; yy < m->h - 1; yy++)
+        for (int xx = 0; xx < m->w; xx++) {
+            const Tile* t = &m->tiles[yy][xx];
+            if (t->passage != passage || t->kind != TILE_FLOOR) continue;
+            int d = abs(xx - x) + abs(yy - y);
+            if (best < 0 || d < best) { best = d; *fx = xx; *fy = yy; }
+        }
+    return best >= 0;
+}
+
 static void build_tunnel(StationMap* m, const DistrictLayout* a, const DistrictLayout* b, int passage) {
     // Out along the two rows below the street's facade.
-    int ya = a->street_y0 + FACE_ROWS, yb = b->street_y0 + FACE_ROWS;
+    int ya = a->east_y0 + FACE_ROWS, yb = b->street_y0 + FACE_ROWS;
     int sx = a->x1 + 1, ex = b->x0 - 1;
 
-    // Open both exits.
+    // Open both gates.
     for (int k = 0; k < 2; k++) {
         set_kind(m, a->x1, ya + k, TILE_DOOR);
         set_kind(m, b->x0, yb + k, TILE_DOOR);
     }
 
     int gap = ex - sx + 1;
-    int bend1 = sx + 2 + roll(gap / 3);
-    int bend2 = ex - 3 - roll(gap / 3);
-    if (bend2 < bend1 + 3) bend2 = bend1 + 3;
-    int ymid = 2 + FACE_ROWS + roll(m->h - 6 - FACE_ROWS);
+    int lo_y = 2 + FACE_ROWS, span_y = m->h - 5 - FACE_ROWS;
+    int bend1 = sx + 2 + roll(gap / 5);
+    int bend2 = ex - 3 - roll(gap / 5);
+    int ymid = lo_y + roll(span_y);
 
-    // Each run east-west is carved two rows taller, for its wall's front.
-    carve_tunnel(m, sx, ya - FACE_ROWS, bend1 + 1, ya + 1, passage);
-    carve_tunnel(m, bend1, ya, bend1 + 1, ymid, passage);
-    carve_tunnel(m, bend1, ymid - FACE_ROWS, bend2 + 1, ymid + 1, passage);
-    carve_tunnel(m, bend2, ymid, bend2 + 1, yb, passage);
-    carve_tunnel(m, bend2, yb - FACE_ROWS, ex, yb + 1, passage);
+    // The hall on the way across, then the way itself.
+    int cx = (bend1 + bend2) / 2 + roll(5) - 2;
+    hall(m, cx, ymid, passage, 1);
+    hrun(m, sx, bend1 + 1, ya, passage);
+    vrun(m, bend1, ya, ymid, passage);
+    hrun(m, bend1, bend2 + 1, ymid, passage);
+    vrun(m, bend2, ymid, yb, passage);
+    hrun(m, bend2, ex, yb, passage);
 
-    // Dead ends: short spurs off the tunnel into empty space.
-    for (int n = 0; n < 6; n++) {
+    // A second way round, well above or below the first.
+    if (roll(5) < 4) {
+        int y2 = -1;
+        for (int t = 0; t < 12 && y2 < 0; t++) {
+            int y = lo_y + roll(span_y);
+            if (abs(y - ymid) >= 12) y2 = y;
+        }
+        int b1 = bend1 + 5 + roll(3), b2 = bend2 - 5 - roll(3);
+        if (y2 >= 0 && b2 > b1 + 4) {
+            hall(m, (b1 + b2) / 2, y2, passage, 1);
+            hrun(m, bend1, b1 + 1, ya, passage);
+            vrun(m, b1, ya, y2, passage);
+            hrun(m, b1, b2 + 1, y2, passage);
+            vrun(m, b2, y2, yb, passage);
+            hrun(m, b2 - 1, bend2 + 1, yb, passage);
+        }
+    }
+
+    // A hall or two off to the side, down a passage of its own.
+    for (int n = 0, made = 0, want = 1 + roll(3); n < 20 && made < want; n++) {
+        int hx = sx + 6 + roll(gap - 12 > 1 ? gap - 12 : 1), hy = lo_y + roll(span_y);
+        int fx = 0, fy = 0;
+        if (!nearest_way(m, passage, hx, hy, &fx, &fy)) break;
+        if (abs(fy - hy) < 8) continue;   // not right on top of the way
+        if (!hall(m, hx, hy, passage, 1)) continue;
+        // Up or down to the way's row, then along to it.
+        int ry = fy;
+        vrun(m, hx, hy, ry, passage);
+        if (fx != hx) hrun(m, hx < fx ? hx : fx, hx < fx ? fx + 1 : hx + 1, ry, passage);
+        made++;
+    }
+
+    // Dead ends: short spurs off the tunnels into empty space, now and then
+    // opening into a little room.
+    for (int n = 0; n < 10; n++) {
         int x = sx + roll(gap), y = 1 + roll(m->h - 2);
         if (!in_map(m, x, y) || m->tiles[y][x].passage != passage) continue;
         static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
-        int k = roll(4), len = 3 + roll(4);
+        int k = roll(4), len = 3 + roll(5);
         int x0 = x + DX[k] * 2, y0 = y + DY[k] * 2;
         int x1 = x + DX[k] * (len + 1) + (DY[k] ? 1 : 0);
         int y1 = y + DY[k] * (len + 1) + (DX[k] ? 1 : 0);
         if (!void_box(m, x0, y0, x1, y1)) continue;
         carve_tunnel(m, x + DX[k], y + DY[k], x1, y1, passage);
+        if (roll(2)) {
+            int rx0 = x1 - 2 + DX[k] * 2, ry0 = y1 - 3 + DY[k] * 3;
+            if (void_box(m, rx0, ry0, rx0 + 4, ry0 + 5)) carve_tunnel(m, rx0, ry0, rx0 + 4, ry0 + 5, passage);
+        }
     }
 }
 
@@ -883,6 +1291,49 @@ static void finish_walls(StationMap* m) {
                     if (in_map(m, x + dx, y + dy) && content[y + dy][x + dx]) near = 1;
             t->kind = near ? TILE_WALL : TILE_VOID;
             if (!near) t->building = -1;
+        }
+
+    // Empty space shut inside the walls (a walled-off alley's middle, a
+    // block left solid) is wall too: only the outside is space.
+    static unsigned char outside[MAP_MAX_H][MAP_MAX_W];
+    static short qx[MAP_MAX_W * MAP_MAX_H], qy[MAP_MAX_W * MAP_MAX_H];
+    memset(outside, 0, sizeof(outside));
+    int head = 0, tail = 0;
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++)
+            if ((x == 0 || y == 0 || x == m->w - 1 || y == m->h - 1) && m->tiles[y][x].kind == TILE_VOID) {
+                outside[y][x] = 1;
+                qx[tail] = (short)x; qy[tail++] = (short)y;
+            }
+    static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+    while (head < tail) {
+        int x = qx[head], y = qy[head++];
+        for (int k = 0; k < 4; k++) {
+            int nx = x + DX[k], ny = y + DY[k];
+            if (!in_map(m, nx, ny) || outside[ny][nx] || m->tiles[ny][nx].kind != TILE_VOID) continue;
+            outside[ny][nx] = 1;
+            qx[tail] = (short)nx; qy[tail++] = (short)ny;
+        }
+    }
+    /* What is left is shut in. A small pocket is filled; a big one (inside
+       a loop of tunnels) stays open space, as the tunnels' sides are. */
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) {
+            if (m->tiles[y][x].kind != TILE_VOID || outside[y][x]) continue;
+            head = tail = 0;
+            outside[y][x] = 2;
+            qx[tail] = (short)x; qy[tail++] = (short)y;
+            while (head < tail) {
+                int cx = qx[head], cy = qy[head++];
+                for (int k = 0; k < 4; k++) {
+                    int nx = cx + DX[k], ny = cy + DY[k];
+                    if (!in_map(m, nx, ny) || outside[ny][nx] || m->tiles[ny][nx].kind != TILE_VOID) continue;
+                    outside[ny][nx] = 2;
+                    qx[tail] = (short)nx; qy[tail++] = (short)ny;
+                }
+            }
+            if (tail <= 40)
+                for (int i = 0; i < tail; i++) m->tiles[qy[i]][qx[i]].kind = TILE_WALL;
         }
 }
 
@@ -971,7 +1422,7 @@ static int place_prop(StationMap* m, int id, int x, int y, const Area* within,
         t->kind = TILE_CRATE;
         t->prop = (unsigned short)(k ? PROP_COVERED : id);
     }
-    if (fully_connected(m, ax, ay, scope)) return 1;
+    if (still_connected(m, ax, ay, scope, x, x + tw - 1, y)) return 1;
     for (int k = 0; k < tw; k++) {
         Tile* t = &m->tiles[y][x + k];
         t->kind = TILE_FLOOR;
@@ -1396,14 +1847,13 @@ static void decorate(StationMap* m) {
         const DistrictLayout* L = NULL;
         for (int i = 0; i < m->district_count; i++) if (m->layout[i].district == bd->district) L = &m->layout[i];
         if (!L) continue;
-        int ax = (L->x0 + L->x1) / 2, ay = L->street_y0 + FACE_ROWS + 1;
+        int ax = L->ax, ay = L->ay;
         Theme theme = building_theme(bd);
         if (bd->kind == BUILDING_SHOP && bd->arrive_x >= 0 && bd->dest != DEST_HANGAR)
             paint_region(m, bd->arrive_x - 1, bd->arrive_y, bd->arrive_x + 1, bd->arrive_y + 1, REGION_MAT);
         if (bd->dest == DEST_HANGAR) {
             for (int y = bd->y0; y <= bd->y1; y++)
                 for (int x = bd->x0; x <= bd->x1; x++) tile_at(m, x, y)->theme = THEME_BAY;
-            paint_region(m, bd->x1 - 3, bd->door_y - 2, bd->x1 - 1, bd->door_y + 1, REGION_HAZARD);
             Area a = { bd->x0 + 1, bd->y0 + 1 + FACE_ROWS, bd->x1 - 1, bd->y1 - 1 };
             int n = 0;
             for (int y = a.y0; y <= a.y1; y++)
@@ -1426,7 +1876,7 @@ static void decorate(StationMap* m) {
         const DistrictLayout* L = NULL;
         for (int k = 0; k < m->district_count; k++) if (m->layout[k].district == district) L = &m->layout[k];
         if (!L) continue;
-        int ax = (L->x0 + L->x1) / 2, ay = L->street_y0 + FACE_ROWS + 1;
+        int ax = L->ax, ay = L->ay;
         // The old crates go; the room is furnished for what it is now.
         for (int y = st->r.y0; y <= st->r.y1; y++)
             for (int x = st->r.x0; x <= st->r.x1; x++)
@@ -1441,7 +1891,7 @@ static void decorate(StationMap* m) {
     // and something to see in each square.
     for (int i = 0; i < m->district_count; i++) {
         DistrictLayout* L = &m->layout[i];
-        int ax = (L->x0 + L->x1) / 2, ay = L->street_y0 + FACE_ROWS + 1;
+        int ax = L->ax, ay = L->ay;
         Area plaza = { L->px0, L->py0, L->px1, L->py1 };
         int n = 0;
         for (int y = L->y0; y <= L->y1; y++)
@@ -1473,7 +1923,7 @@ static void decorate(StationMap* m) {
 
     // The tunnels: pipes on the walls, leaks and junk along them.
     const DistrictLayout* hub = &m->layout[0];
-    int ax = (hub->x0 + hub->x1) / 2, ay = hub->street_y0 + FACE_ROWS + 1;
+    int ax = hub->ax, ay = hub->ay;
     int n = 0;
     for (int y = 0; y < m->h; y++)
         for (int x = 0; x < m->w && n < SPOTS_MAX; x++) {
@@ -1710,8 +2160,8 @@ void station_map_cave_room(int i, int* x0, int* y0, int* x1, int* y1) {
 // The street tile everything must stay reachable from.
 static void anchor_of(const StationMap* m, int* ax, int* ay) {
     const DistrictLayout* hub = &m->layout[0];
-    *ax = (hub->x0 + hub->x1) / 2;
-    *ay = hub->street_y0 + FACE_ROWS + 1;
+    *ax = hub->ax;
+    *ay = hub->ay;
 }
 
 // Where someone has to be able to stand, or step through.
@@ -1722,6 +2172,7 @@ static int must_stay_clear(const StationMap* m, int x, int y) {
     for (int b = 0; b < m->building_count; b++) {
         const Building* bd = &m->buildings[b];
         if ((bd->arrive_x == x && bd->arrive_y == y) || (bd->keeper_x == x && bd->keeper_y == y)) return 1;
+        if ((bd->refiner_x == x && bd->refiner_y == y) || (bd->refiner_use_x == x && bd->refiner_use_y == y)) return 1;
         for (int i = 0; i < bd->seat_count; i++) if (bd->seat_x[i] == x && bd->seat_y[i] == y) return 1;
         for (int i = 0; i < bd->bed_count; i++)  if (bd->bed_x[i] == x && bd->bed_y[i] == y) return 1;
     }
@@ -2135,11 +2586,11 @@ int station_map_layout_save(int station) {
     return ok;
 }
 
-static void load_layout(StationMap* m, int station) {
+static int load_layout(StationMap* m, int station) {
     char path[96];
     station_map_layout_path(station, path, sizeof(path));
     FILE* f = fopen(path, "r");
-    if (!f) return;
+    if (!f) return 0;
 
     char line[160];
     int w = -1, h = -1, furniture = 0;
@@ -2150,7 +2601,7 @@ static void load_layout(StationMap* m, int station) {
     if (w != m->w || h != m->h) {
         fprintf(stderr, "%s: made for a %dx%d map, this one is %dx%d; not used\n", path, w, h, m->w, m->h);
         fclose(f);
-        return;
+        return 0;
     }
 
     // Clear what the dice put down. Their beds, tables and planters stay
@@ -2200,6 +2651,7 @@ static void load_layout(StationMap* m, int station) {
     fclose(f);
     if (furniture) rebuild_beds(m);
     if (skipped) fprintf(stderr, "%s: %d pieces no longer fit and were left out\n", path, skipped);
+    return 1;
 }
 
 /* ---- tram stops ----
@@ -2295,7 +2747,7 @@ static void widen_lane(StationMap* m, int x, int y, int side, int b) {
 
 static void build_tram_stop(StationMap* m, DistrictLayout* L) {
     if (L->tram_x < 0) return;
-    int above = L->py1 + 1 == L->street_y0;
+    int above = L->square_above;
     int back = above ? L->py0 + FACE_ROWS : L->py1;
     int cx = L->tram_x, old_x = L->tram_x, old_y = L->tram_y;
 
@@ -2368,6 +2820,127 @@ static void build_tram_stop(StationMap* m, DistrictLayout* L) {
     L->tram_y = best_y + FACE_ROWS;
 }
 
+/* ---- ore refiners: the "refiner" piece, in an ore trader's shop ---- */
+
+static int refiner_art(int id) {
+    static int refiner = -1;
+    if (refiner < 0) refiner = decor_find("refiner");
+    return id && id != PROP_COVERED && id == refiner;
+}
+
+static int shop_has_refiner(StationMap* m, int b) {
+    const Building* bd = &m->buildings[b];
+    for (int y = bd->y0; y <= bd->y1; y++)
+        for (int x = bd->x0; x <= bd->x1; x++) {
+            const Tile* t = tile_at(m, x, y);
+            if (t->building == b && refiner_art(t->prop)) return 1;
+        }
+    return 0;
+}
+
+/* Every refiner shop the dice or a layout left without a refiner gets
+   one: on its usual spot if that is free (an old layout's crate there, saved
+   when the refiner was a fixed crate, makes way), else the free spot in the
+   shop nearest it. Nothing anyone put down is moved. */
+static void place_refiners(StationMap* m) {
+    int id = decor_find("refiner");
+    if (!id) return;
+    for (int b = 0; b < m->building_count; b++) {
+        Building* bd = &m->buildings[b];
+        bd->refines = bd->refiner_x >= 0;
+        if (!bd->refines || shop_has_refiner(m, b)) continue;
+        Tile* t = tile_at(m, bd->refiner_x, bd->refiner_y);
+        if (t->kind == TILE_CRATE && !t->prop && !t->top) t->kind = TILE_FLOOR;
+        if (editor_place(m, DECOR_PROP, id, 0, 0, TILE_CRATE, bd->refiner_x, bd->refiner_y, 0)) continue;
+        int best = -1, bx = 0, by = 0;
+        for (int y = bd->y0; y <= bd->y1; y++)
+            for (int x = bd->x0; x <= bd->x1; x++) {
+                if (tile_at(m, x, y)->building != b || !can_stand_on(m, x, y) || must_stay_clear(m, x, y)) continue;
+                int d = abs(x - bd->refiner_x) + abs(y - bd->refiner_y);
+                if (best < 0 || d < best) { best = d; bx = x; by = y; }
+            }
+        if (best >= 0) editor_place(m, DECOR_PROP, id, 0, 0, TILE_CRATE, bx, by, 0);
+    }
+}
+
+/* ---- the hostel ----
+
+   The empty quarters by each station's port become its hostel once the map
+   is built (so nothing about the station's shape changes, and hand-made
+   layouts still fit). Beds go along its back wall if it has none. */
+
+static void place_hostel(StationMap* m, int station) {
+    int port = geo_port_district(station), b = -1;
+    for (int i = 0; i < m->building_count && b < 0; i++)
+        if (m->buildings[i].kind == BUILDING_FOR_SALE && m->buildings[i].district == port) b = i;
+    for (int i = 0; i < m->building_count && b < 0; i++)
+        if (m->buildings[i].kind == BUILDING_FOR_SALE) b = i;
+    if (b < 0) return;
+    Building* bd = &m->buildings[b];
+    bd->kind = BUILDING_HOSTEL;
+    rebuild_beds(m);
+    if (bd->bed_count > 0) return;
+    for (int y = bd->y0 + 1; y < bd->y1 && bd->bed_count < BUILDING_MAX_BEDS; y++)
+        for (int x = bd->x0 + 1; x < bd->x1 && bd->bed_count < BUILDING_MAX_BEDS; x++) {
+            Tile* t = tile_at(m, x, y);
+            if (t->building != b || t->kind != TILE_FLOOR || t->prop || t->top) continue;
+            TileKind above = (TileKind)tile_at(m, x, y - 1)->kind;
+            if (above != TILE_WALL && above != TILE_FACE) continue;
+            if (must_stay_clear(m, x, y) || abs(x - bd->door_x) <= 1) continue;
+            // A bed's width apart, so each can be reached.
+            int close = 0;
+            for (int k = 0; k < bd->bed_count; k++) if (abs(bd->bed_x[k] - x) < 2 && bd->bed_y[k] == y) close = 1;
+            if (close || !can_stand_on(m, x, y + 1)) continue;
+            t->kind = TILE_BED;
+            if (!still_connected(m, 0, 0, -2, x, x, y)) { t->kind = TILE_FLOOR; continue; }
+            bd->bed_x[bd->bed_count] = x;
+            bd->bed_y[bd->bed_count] = y;
+            bd->bed_count++;
+        }
+}
+
+int station_map_hostel(int station) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return -1;
+    const StationMap* m = &maps[station];
+    for (int b = 0; b < m->building_count; b++) if (m->buildings[b].kind == BUILDING_HOSTEL) return b;
+    return -1;
+}
+
+int station_map_quiet_spot(int station, unsigned pick, int* x, int* y) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return 0;
+    StationMap* m = &maps[station];
+    int n = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        int k = 0;
+        for (int ty = 0; ty < m->h; ty++)
+            for (int tx = 0; tx < m->w; tx++) {
+                const Tile* t = tile_at(m, tx, ty);
+                if (t->passage < 0 || t->kind != TILE_FLOOR || t->prop || must_stay_clear(m, tx, ty)) continue;
+                // Floor on at least two sides: on the way through, not in a corner.
+                int open = 0;
+                for (int d = 0; d < 4; d++) {
+                    static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+                    open += tile_at(m, tx + DX[d], ty + DY[d])->kind == TILE_FLOOR;
+                }
+                if (open < 2) continue;
+                if (pass == 1 && k++ == (int)(pick % (unsigned)n)) { *x = tx; *y = ty; return 1; }
+                if (pass == 0) n++;
+            }
+        if (n == 0) return 0;
+    }
+    return 0;
+}
+
+int station_map_refiner_at(int x, int y) {
+    StationMap* m = &maps[current];
+    if (!in_map(m, x, y)) return -1;
+    // A wide piece is known by its left end.
+    while (x > 0 && tile_at(m, x, y)->prop == PROP_COVERED) x--;
+    const Tile* t = tile_at(m, x, y);
+    if (!refiner_art(t->prop) || t->building < 0 || t->building >= m->building_count) return -1;
+    return m->buildings[t->building].refines ? t->building : -1;
+}
+
 static void generate_station(int station) {
     StationMap* m = &maps[station];
     memset(m, 0, sizeof(*m));
@@ -2376,15 +2949,25 @@ static void generate_station(int station) {
     m->district_count = geo_station_districts(station, districts, MAX_DISTRICTS);
     m->h = MAP_MAX_H - 4;
 
+    /* The towns' styles: shuffled, so a station has a mix and stations
+       differ, the port's town any of them. */
+    int styles[MAX_DISTRICTS];
+    for (int i = 0; i < MAX_DISTRICTS; i++) styles[i] = i % STYLE_COUNT;
+    for (int i = MAX_DISTRICTS - 1; i > 0; i--) {
+        int j = roll(i + 1), t = styles[i];
+        styles[i] = styles[j]; styles[j] = t;
+    }
+
     // Side by side, each at its own height, so the tunnels have to climb.
     // The port has its hangar bay off its west end.
     int x = 1 + BAY_W + BAY_GAP;
     for (int i = 0; i < m->district_count; i++) {
         DistrictLayout* L = &m->layout[i];
-        int h = HEIGHTS[geo_district(districts[i])->size];
+        int h = HEIGHTS[geo_district(districts[i])->size] + roll(4);
         L->district = districts[i];
+        L->style = styles[i];
         L->x0 = x;
-        L->x1 = x + district_width(districts[i]) - 1;
+        L->x1 = x + district_width(districts[i], h) - 1;
         L->y0 = 1 + roll(m->h - h - 2);
         L->y1 = L->y0 + h - 1;
         x = L->x1 + 1 + TUNNEL_GAP;
@@ -2407,10 +2990,10 @@ static void generate_station(int station) {
 
     // Cargo left in the tunnels, never closing one off.
     const DistrictLayout* hub = &m->layout[0];
-    int ax = (hub->x0 + hub->x1) / 2, ay = hub->street_y0 + FACE_ROWS + 1;
+    int ax = hub->ax, ay = hub->ay;
     for (int y = 0; y < m->h; y++)
         for (int xx = 0; xx < m->w; xx++)
-            if (m->tiles[y][xx].passage >= 0 && m->tiles[y][xx].kind == TILE_FLOOR && roll(8) == 0)
+            if (m->tiles[y][xx].passage >= 0 && m->tiles[y][xx].kind == TILE_FLOOR && roll(14) == 0)
                 place_furniture(m, xx, y, TILE_CRATE, ax, ay, -2);
 
     // Its own dice, so dressing one station never reshapes the next.
@@ -2421,6 +3004,8 @@ static void generate_station(int station) {
     for (int i = 0; i < m->district_count; i++) build_tram_stop(m, &m->layout[i]);
     // A layout someone arranged by hand, if there is one, over the dice's.
     load_layout(m, station);
+    place_refiners(m);
+    place_hostel(m, station);
 }
 
 void station_map_init(void) {

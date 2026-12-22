@@ -140,6 +140,20 @@ Jewel gear_toggle_jewel(Jewel j) {
     return off;
 }
 
+void gear_wear_jewel(Jewel j, int slot) {
+    if (slot < 0 || slot >= JEWEL_SLOTS || !gear_owns_jewel(j)) return;
+    // Worn in the other slot already: it moves here.
+    for (int s = 0; s < JEWEL_SLOTS; s++) if (gear_jewel(s) == j) world.player.jewel[s] = JEWEL_COUNT;
+    world.player.jewel[slot] = (signed char)j;
+    gear_check();
+}
+
+void gear_take_off_jewel(int slot) {
+    if (slot < 0 || slot >= JEWEL_SLOTS) return;
+    world.player.jewel[slot] = JEWEL_COUNT;
+    gear_check();
+}
+
 int gear_buy_jewel(Jewel j) {
     if (j < 0 || j >= JEWEL_COUNT || gear_owns_jewel(j) || JEWELS[j].price <= 0) return 0;
     if (!credits_spend(JEWELS[j].price)) return 0;

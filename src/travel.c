@@ -21,19 +21,6 @@ int travel_options(StationDest via, int district, TravelOption out[], int max) {
             snprintf(o->label, sizeof(o->label), "%-16s %4d cr   %d min",
                      geo_district(links[i])->name, o->fare, o->minutes);
         }
-    } else if (via == DEST_SHUTTLE) {
-        int from = geo_district(district)->station;
-        int count = geo_shuttle_links(from, links, GEO_MAX_LINKS);
-        for (int i = 0; i < count && n < max; i++) {
-            TravelOption* o = &out[n++];
-            o->via = DEST_SHUTTLE;
-            o->station = links[i];
-            o->district = geo_port_district(links[i]);
-            o->fare = SHUTTLE_FARE;
-            o->minutes = SHUTTLE_MINUTES;
-            snprintf(o->label, sizeof(o->label), "%-16s %4d cr   %d h",
-                     geo_station(links[i])->name, o->fare, o->minutes / 60);
-        }
     }
     return n;
 }

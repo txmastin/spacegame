@@ -111,15 +111,8 @@ void fragments_update(Fragment fragments[], int count, PlayerShip* player,
         f->y += f->vy;
 
         if (dist < FRAGMENT_PICKUP_RADIUS) {
-            cargo_add(f->ore, f->amount);
+            cargo_add_raw(f->ore, f->amount);   // straight from the rock
             f->alive = 0;
-            // A glint as it goes in; a burst of shards makes one, not dozens.
-            static Uint32 last_glint = 0;
-            if (now - last_glint > 120) {
-                last_glint = now;
-                vfx_spawn_moving(VFX_SPACE, VFX_GEM_PICKUP, f->x, f->y,
-                                 player->vx * VFX_PER_FRAME, player->vy * VFX_PER_FRAME, 0.0f, 0.8f);
-            }
         }
     }
 }

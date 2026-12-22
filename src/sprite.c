@@ -70,6 +70,112 @@ static SDL_Surface* fit_to_budget(SDL_Surface* source) {
     return smaller;
 }
 
+/* The Kla'ed hulls come painted red; ours are a cold grey. Each red pixel
+   becomes a bluish grey of the same brightness, so the shading stays; the
+   lights, glass and outlines (no red in them) are left as they are. */
+static void cold_grey(SDL_Surface** surface) {
+    SDL_Surface* s = SDL_ConvertSurfaceFormat(*surface, SDL_PIXELFORMAT_RGBA32, 0);
+    if (!s) return;
+    SDL_FreeSurface(*surface);
+    *surface = s;
+    Uint8* px = (Uint8*)s->pixels;
+    for (int y = 0; y < s->h; y++)
+        for (int x = 0; x < s->w; x++) {
+            Uint8* p = px + y * s->pitch + x * 4;
+            if (!p[3]) continue;
+            int r = p[0], g = p[1], b = p[2];
+            int hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            // Red: red well ahead of the rest, and properly coloured.
+            if (r != hi || hi < 30 || (hi - lo) * 100 < hi * 40 || g > b + 60) continue;
+            float v = hi / 255.0f;
+            float grey = 30.0f + 205.0f * v * 0.92f;   // as bright as the red was
+            p[0] = (Uint8)(grey * 0.86f);
+            p[1] = (Uint8)(grey * 0.92f);
+            p[2] = (Uint8)(grey > 235.0f ? 255.0f : grey * 1.08f);
+        }
+}
+
+/* Ship hulls, toned down: the packs are painted bright, and the Belt is a
+   worn, workaday place. Colour is taken down by about half and the hull a
+   little darker; running lights and glows (bright and coloured) keep more of
+   theirs, so they still read. A flashy ship, rare, keeps its paint as it came. */
+#define DULL_SATURATION  0.55f
+#define DULL_VALUE       0.88f
+#define LIGHT_SATURATION 0.75f
+
+static void rgb_to_hsv(float r, float g, float b, float* h, float* s, float* v) {
+    float hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    float lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    float d = hi - lo;
+    *v = hi;
+    *s = hi > 0.0f ? d / hi : 0.0f;
+    if (d <= 0.0f) { *h = 0.0f; return; }
+    if (hi == r)      *h = (g - b) / d + (g < b ? 6.0f : 0.0f);
+    else if (hi == g) *h = (b - r) / d + 2.0f;
+    else              *h = (r - g) / d + 4.0f;
+    *h /= 6.0f;
+}
+
+static void hsv_to_rgb(float h, float s, float v, float* r, float* g, float* b) {
+    int i = (int)(h * 6.0f) % 6;
+    float f = h * 6.0f - (float)(int)(h * 6.0f), p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+    switch (i) {
+        case 0: *r = v; *g = t; *b = p; break;
+        case 1: *r = q; *g = v; *b = p; break;
+        case 2: *r = p; *g = v; *b = t; break;
+        case 3: *r = p; *g = q; *b = v; break;
+        case 4: *r = t; *g = p; *b = v; break;
+        default: *r = v; *g = p; *b = q; break;
+    }
+}
+
+static void dull(SDL_Surface** surface) {
+    SDL_Surface* s = SDL_ConvertSurfaceFormat(*surface, SDL_PIXELFORMAT_RGBA32, 0);
+    if (!s) return;
+    SDL_FreeSurface(*surface);
+    *surface = s;
+    Uint8* px = (Uint8*)s->pixels;
+    for (int y = 0; y < s->h; y++)
+        for (int x = 0; x < s->w; x++) {
+            Uint8* p = px + y * s->pitch + x * 4;
+            if (!p[3]) continue;
+            float h, sat, v, r, g, b;
+            rgb_to_hsv(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, &h, &sat, &v);
+            int light = v > 0.85f && sat > 0.35f;
+            sat *= light ? LIGHT_SATURATION : DULL_SATURATION;
+            if (!light) v *= DULL_VALUE;
+            hsv_to_rgb(h, sat, v, &r, &g, &b);
+            p[0] = (Uint8)(r * 255.0f + 0.5f);
+            p[1] = (Uint8)(g * 255.0f + 0.5f);
+            p[2] = (Uint8)(b * 255.0f + 0.5f);
+        }
+}
+
+// A hull, or a hull firing or coming apart: the sheets that repaint it.
+static int is_hull_art(const char* path) {
+    if (!strstr(path, "Foozle_2DS001")) return 0;
+    return strstr(path, "Kla'ed/Base/") || strstr(path, "Designs - Base/") ||
+           strstr(path, "/Weapons/PNGs/") || strstr(path, "/Destruction/PNGs/");
+}
+
+static int is_klaed_hull_art(const char* path) {
+    return strstr(path, "Kla'ed/Base/") || strstr(path, "Kla'ed/Weapons/") ||
+           strstr(path, "Kla'ed/Destruction/");
+}
+
+#define FLASHY "flashy:"
+
+const char* sprite_flashy(const char* path) {
+    static char ring[8][SPRITE_PATH_MAX];
+    static int next = 0;
+    if (!path) return NULL;
+    char* out = ring[next];
+    next = (next + 1) % 8;
+    snprintf(out, SPRITE_PATH_MAX, FLASHY "%s", path);
+    return out;
+}
+
 SDL_Texture* sprite_load(SDL_Renderer* renderer, const char* path) {
     if (!path) return NULL;
 
@@ -95,7 +201,14 @@ SDL_Texture* sprite_load(SDL_Renderer* renderer, const char* path) {
     SDL_Texture* texture = NULL;
     int src_w = 0, src_h = 0;
 
-    SDL_Surface* surface = IMG_Load(path);
+    // A flashy ship's hull: the same file, its paint left as it came.
+    int flashy = !strncmp(path, FLASHY, strlen(FLASHY));
+    const char* file = flashy ? path + strlen(FLASHY) : path;
+    SDL_Surface* surface = IMG_Load(file);
+    if (surface && !flashy && is_hull_art(file)) {
+        if (is_klaed_hull_art(file)) cold_grey(&surface);
+        dull(&surface);
+    }
     if (surface) {
         src_w = surface->w;
         src_h = surface->h;
@@ -216,4 +329,29 @@ void sprite_shutdown(void) {
         IMG_Quit();
         image_ready = 0;
     }
+}
+
+void sprite_draw_region(SDL_Renderer* renderer, SDL_Texture* texture, SDL_Rect src,
+                        float cx, float cy, float scale, float angle, SDL_Color color) {
+    int w = 0, h = 0;
+    if (!texture || !sprite_source_size(texture, &w, &h) || w <= 0 || h <= 0) return;
+    float turn = angle + 1.5707963f;
+    float ca = cosf(turn), sa = sinf(turn);
+    float hw = src.w * scale / 2.0f, hh = src.h * scale / 2.0f;
+    float u0 = (float)src.x / w, u1 = (float)(src.x + src.w) / w;
+    float v0 = (float)src.y / h, v1 = (float)(src.y + src.h) / h;
+    const float lx[4] = { -hw, +hw, +hw, -hw };
+    const float ly[4] = { -hh, -hh, +hh, +hh };
+    const float u[4]  = { u0, u1, u1, u0 };
+    const float v[4]  = { v0, v0, v1, v1 };
+    SDL_Vertex quad[4];
+    for (int i = 0; i < 4; i++) {
+        quad[i].position.x  = cx + lx[i] * ca - ly[i] * sa;
+        quad[i].position.y  = cy + lx[i] * sa + ly[i] * ca;
+        quad[i].tex_coord.x = u[i];
+        quad[i].tex_coord.y = v[i];
+        quad[i].color = color;
+    }
+    const int order[6] = { 0, 1, 2, 0, 2, 3 };
+    SDL_RenderGeometry(renderer, texture, quad, 4, order, 6);
 }

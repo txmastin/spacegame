@@ -1,4 +1,4 @@
-# Space Game (needs a name)
+# Kepler Belt
 
 ## Controls
 - WASD to thrust

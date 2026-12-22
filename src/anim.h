@@ -47,7 +47,8 @@ void turn_player_ship(PlayerShip* player, float turn);
    nothing that has to be braked off deliberately. `dir_x`/`dir_y` are a
    world-space direction. */
 #define SIMPLE_SPEED     5.0f      // pixels per frame at full deflection
-#define SIMPLE_RESPONSE  0.09f     // share of the gap closed each frame
+#define SIMPLE_RESPONSE  0.09f     // share of the gap closed each frame, at...
+#define SIMPLE_BASE_THRUST 0.1f    // ...a Scout's small thrusters
 
 void move_player_ship_simple(PlayerShip* player, float dir_x, float dir_y, int boost);
 
@@ -56,6 +57,12 @@ void ship_local_axes(const PlayerShip* player, float forward, float strafe,
                      float* world_x, float* world_y);
 
 void move_player_ship(PlayerShip* player, float move_x, float move_y, int boost, int brake);
+
+/* What another ship's thrusters must have done this frame, from how its
+   velocity and heading changed, in its own axes (forward, side, turn). A burn
+   fades over a few frames rather than flickering, and a ship cruising nose
+   first keeps its main engine alight. `last` is kept between frames. */
+void track_jets(float vx, float vy, float angle, float last[3], float jet[3]);
 
 /* Thrust in ship-local axes: `forward` drives the nose, `strafe` the beam, and
    `turn` is torque about the hull. Leaves move_player_ship untouched. */

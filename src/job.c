@@ -1,4 +1,5 @@
 #include "job.h"
+#include "story.h"
 #include "daily.h"
 #include "people.h"
 #include "foe.h"
@@ -8,17 +9,21 @@
 #include "rumor.h"
 #include "network.h"
 #include "skills.h"
+#include "journal.h"
 #include "credits.h"
 #include "station_map.h"
 #include "world.h"
+#include "clock.h"
 
 #include <stdio.h>
 #include <string.h>
 
-#define POSTED_PER_DISTRICT 3
 #define LIKING_FOR_A_JOB   10
+#define LIKING_LOST_LATE   15   // a rush job missed
+#define AWAY_DAYS_MIN       3   // in a hostel this long before wanting home
 
 static int ready_notice = 0;
+static char failed_notice[160];
 
 /* What gets carried, by who is asking. */
 static const char* const PARCELS[] = {
@@ -32,7 +37,9 @@ static const char* const SHADY_PARCELS[] = {
 
 void job_init(void) {
     memset(world.jobs, 0, sizeof(world.jobs));
+    journal_init();
     ready_notice = 0;
+    failed_notice[0] = '\0';
 }
 
 int job_count(void) { return JOB_MAX; }
@@ -64,10 +71,14 @@ static const char* passage_name(int station, int group) {
     return "the tunnels";
 }
 
-static int group_size(int station, int group) {
+// How many of a group, of the same kind as `kind`, are up and about.
+static int foe_family(int kind);
+static int group_alive(int station, int group, int kind) {
     int n = 0;
-    for (int i = 0; i < foe_count(); i++)
-        if (foe_get(i)->station == station && foe_get(i)->group == group) n++;
+    for (int i = 0; i < foe_count(); i++) {
+        const Foe* f = foe_get(i);
+        if (f->station == station && f->group == group && f->alive && foe_family(f->kind) == foe_family(kind)) n++;
+    }
     return n;
 }
 
@@ -81,6 +92,23 @@ static const char* foe_plural(int kind) {
         case FOE_LOADER: case FOE_TURRET: return "hacked robots";
         default:                 return "trouble";
     }
+}
+
+// The giver's first name, for the diary.
+static const char* first_name(int p) {
+    static char out[2][32];
+    static int turn;
+    turn ^= 1;
+    snprintf(out[turn], sizeof(out[turn]), "%s", person_name(p));
+    char* space = strchr(out[turn], ' ');
+    if (space) *space = '\0';
+    return out[turn];
+}
+
+// A job taken and then lost: written up, and kept among the finished.
+static void write_failed(Job* job, const char* why) {
+    journal_add("%s", why);
+    journal_job_closed(job, 1);
 }
 
 /* ---- posting ---- */
@@ -100,11 +128,13 @@ static int free_slot(void) {
 }
 
 // Someone with a faction behind them, in the district, not already involved.
+// (Travellers in a hostel only want one thing: home.)
 static int pick_giver(int district) {
     int found[PEOPLE_MAX], n = 0;
     for (int i = 0; i < people_count(); i++) {
         const Person* p = people_get(i);
-        if (p->alive && p->district == district && p->faction != FACTION_NONE && !busy(i))
+        if (p->alive && !p->away && p->district == district && p->faction != FACTION_NONE && !busy(i) &&
+            !story_is_cast(i))
             found[n++] = i;
     }
     return n ? found[daily_roll(n)] : -1;
@@ -118,47 +148,125 @@ static int pick_other(int giver) {
     int found[PEOPLE_MAX], n = 0;
     for (int i = 0; i < people_count(); i++) {
         const Person* p = people_get(i);
-        if (!p->alive || i == giver || p->district == g->district || busy(i)) continue;
+        if (!p->alive || p->away || i == giver || p->district == g->district || busy(i) || story_is_cast(i)) continue;
         if ((p->station != g->station) != far) continue;
         found[n++] = i;
     }
     return n ? found[daily_roll(n)] : -1;
 }
 
-// A foe group on the giver's station with someone still in it.
+/* What a cull is about: one kind of trouble, however it comes. Hacked
+   machines are all one; a pirate captain is a pirate. */
+static int foe_family(int kind) {
+    if (foe_is_robot((FoeKind)kind)) return 3;
+    if (kind == FOE_PIRATE || kind == FOE_PIRATE_CAPTAIN) return 2;
+    return kind == FOE_THUG ? 1 : 0;
+}
+
+/* A foe group on the giver's station, and a kind of foe in it, with some of
+   them still up; not already somebody's job. Returns the group, -1 if none;
+   `kind` the strongest of that kind there, which names the job. */
 static int pick_group(int station, int* kind) {
-    int groups[FOE_MAX], kinds[FOE_MAX], n = 0;
+    int groups[FOE_MAX], families[FOE_MAX], n = 0;
     for (int i = 0; i < foe_count(); i++) {
         const Foe* f = foe_get(i);
-        if (f->station != station || !f->alive) continue;
-        int seen = 0;
-        for (int k = 0; k < n; k++) if (groups[k] == f->group) seen = 1;
-        // Already somebody's job?
+        if (f->station != station || !f->alive || f->group == FOE_GROUP_AMBUSH) continue;
+        int fam = foe_family(f->kind), seen = 0;
+        for (int k = 0; k < n; k++) if (groups[k] == f->group && families[k] == fam) seen = 1;
         for (int j = 0; j < JOB_MAX && !seen; j++)
             if (world.jobs[j].state != JOB_FREE && world.jobs[j].kind == JOB_CULL &&
-                world.jobs[j].station == station && world.jobs[j].group == f->group) seen = 1;
+                world.jobs[j].station == station && world.jobs[j].group == f->group &&
+                foe_family(world.jobs[j].foe_kind) == fam) seen = 1;
         if (seen) continue;
         groups[n] = f->group;
-        kinds[n++] = f->kind;
+        families[n++] = fam;
     }
     if (n == 0) return -1;
     int pick = daily_roll(n);
-    // The strongest kind in the group names it.
-    *kind = kinds[pick];
+    *kind = -1;
     for (int i = 0; i < foe_count(); i++) {
         const Foe* f = foe_get(i);
-        if (f->station == station && f->group == groups[pick] &&
-            foe_def((FoeKind)f->kind)->tier > foe_def((FoeKind)*kind)->tier) *kind = f->kind;
+        if (f->station != station || f->group != groups[pick] || foe_family(f->kind) != families[pick]) continue;
+        if (*kind < 0 || foe_def((FoeKind)f->kind)->tier > foe_def((FoeKind)*kind)->tier) *kind = f->kind;
     }
     return groups[pick];
 }
 
-static void post(int district) {
+/* Beds free in `station`'s hostel, less those promised to passengers on
+   their way there (posted or taken). Going home needs no bed. */
+static int hostel_free(int station) {
+    int free_beds = people_hostel_room(station);
+    for (int j = 0; j < JOB_MAX; j++) {
+        const Job* job = &world.jobs[j];
+        if (job->state == JOB_FREE || job->kind != JOB_PASSENGER || job->dest != station) continue;
+        const Person* g = people_get(job->giver);
+        if (g && !(g->away && station == g->from_station)) free_beds--;
+    }
+    return free_beds;
+}
+
+/* Passage for `giver` to `station`: paid on landing, more for the long way. */
+static int post_passenger(int giver, int station) {
     int slot = free_slot();
-    if (slot < 0) return;
-    int giver = pick_giver(district);
-    if (giver < 0) return;
     const Person* g = people_get(giver);
+    if (slot < 0 || !g || station == g->station) return 0;
+    if (!(g->away && station == g->from_station) && hostel_free(station) <= 0) return 0;
+    Job* job = &world.jobs[slot];
+    memset(job, 0, sizeof(*job));
+    job->kind = JOB_PASSENGER;
+    job->giver = (short)giver;
+    job->other = -1;
+    job->station = g->station;
+    job->district = g->district;
+    job->dest = (signed char)station;
+    job->posted_day = world.daily.last_day;
+    job->reward = 160 + daily_roll(5) * 20;
+    job->state = JOB_POSTED;
+    return 1;
+}
+
+// A station other than `from` with a bed free in its hostel; -1 if none.
+static int pick_destination(int from) {
+    int found[GEO_STATION_COUNT], n = 0;
+    for (int s = 0; s < GEO_STATION_COUNT; s++)
+        if (s != from && hostel_free(s) > 0) found[n++] = s;
+    return n ? found[daily_roll(n)] : -1;
+}
+
+/* What else there is to an errand: a deadline, a thug waiting, or a drop
+   after dark (deliveries only). Most have nothing more to them. */
+static void add_twist(Job* job) {
+    int r = daily_roll(10);
+    if (r < 2) {
+        job->twist = TWIST_RUSH;
+        job->reward = job->reward * 3 / 2;
+    } else if (r < 4) {
+        job->twist = TWIST_AMBUSH;   // the pay doesn't say so
+    } else if (r < 6 && job->kind == JOB_DELIVER) {
+        const Person* o = people_get(job->other);
+        int station = o ? o->station : job->station, x, y;
+        if (!station_map_quiet_spot(station, (unsigned)daily_roll(1 << 20), &x, &y)) return;
+        job->twist = TWIST_NIGHT_DROP;
+        job->dest = (signed char)station;
+        job->drop_x = (short)x;
+        job->drop_y = (short)y;
+        job->other = -1;             // nobody to hand it to
+        job->reward = job->reward * 7 / 5;
+    }
+}
+
+static int post(int district) {
+    int slot = free_slot();
+    if (slot < 0) return 0;
+    int giver = pick_giver(district);
+    if (giver < 0) return 0;
+    const Person* g = people_get(giver);
+    // Now and then: somebody wants to go somewhere. Never someone who keeps
+    // a counter (it would stand empty).
+    if (g->work < 0 && !story_is_cast(giver) && daily_roll(5) == 0) {
+        int to = pick_destination(g->station);
+        if (to >= 0) return post_passenger(giver, to);
+    }
     Job* job = &world.jobs[slot];
     memset(job, 0, sizeof(*job));
     job->giver = (short)giver;
@@ -176,17 +284,19 @@ static void post(int district) {
             job->kind = JOB_CULL;
             job->group = (signed char)group;
             job->foe_kind = (signed char)kind;
-            job->needed = (short)group_size(g->station, group);
+            // Thin them out: a handful, not every last one.
+            int alive = group_alive(g->station, group, kind), want = 3 + daily_roll(4);
+            job->needed = (short)(want < alive ? want : alive);
             static const int PAY_BY_TIER[] = { 60, 60, 160, 420, 420, 600 };
             int tier = foe_def((FoeKind)kind)->tier;
-            job->reward = PAY_BY_TIER[tier < 0 ? 0 : tier > 5 ? 5 : tier] + 10 * job->needed;
+            job->reward = PAY_BY_TIER[tier < 0 ? 0 : tier > 5 ? 5 : tier] + 15 * job->needed;
             job->state = JOB_POSTED;
-            return;
+            return 1;
         }
     }
 
     int other = pick_other(giver);
-    if (other < 0) return;
+    if (other < 0) return 0;
     job->kind = daily_roll(2) ? JOB_DELIVER : JOB_FETCH;
     job->other = (short)other;
     int shady = g->faction == FACTION_BLACK_MARKET || g->faction == FACTION_PIRATES;
@@ -196,7 +306,34 @@ static void post(int district) {
     const Person* o = people_get(other);
     job->reward = 40 + (o->station != g->station ? 120 : 30) + (shady ? 40 : 0) + daily_roll(4) * 10;
     if (job->kind == JOB_FETCH) job->reward += 20;   // there and back
+    add_twist(job);
     job->state = JOB_POSTED;
+    return 1;
+}
+
+static int posted_total(void) {
+    int n = 0;
+    for (int j = 0; j < JOB_MAX; j++) if (world.jobs[j].state == JOB_POSTED) n++;
+    return n;
+}
+
+// Up to `n` new postings, each in a district picked at random (one with
+// nobody to give work is passed over), never past JOB_POSTED_MAX in all.
+static void post_some(int n) {
+    for (int k = 0; k < n && posted_total() < JOB_POSTED_MAX; k++)
+        for (int tries = 0; tries < 12; tries++)
+            if (post(daily_roll(GEO_DISTRICT_COUNT))) break;
+}
+
+void job_start(void) {
+    // Something on every station on the first day, and one or two more.
+    for (int s = 0; s < GEO_STATION_COUNT; s++) {
+        int districts[8];
+        int n = geo_station_districts(s, districts, 8);
+        for (int tries = 0; tries < 12 && n > 0; tries++)
+            if (post(districts[daily_roll(n)])) break;
+    }
+    post_some(1 + daily_roll(2));
 }
 
 void job_daily(int today) {
@@ -206,14 +343,47 @@ void job_daily(int today) {
         if (job->state == JOB_POSTED && today - job->posted_day > JOB_POSTED_DAYS)
             job->state = JOB_FREE;
         const Person* g = people_get(job->giver);
-        if (job->state != JOB_FREE && (!g || !g->alive)) job->state = JOB_FREE;
+        if (job->state != JOB_FREE && (!g || !g->alive)) {
+            if (job->state == JOB_ACTIVE || job->state == JOB_READY) {
+                char why[160];
+                snprintf(why, sizeof(why), "%s is dead. Whatever I was doing for them, it's over.", person_name(job->giver));
+                write_failed(job, why);
+            }
+            job->state = JOB_FREE;
+        }
+    }
+    // A rush job not done in time: it's off, and they remember.
+    for (int j = 0; j < JOB_MAX; j++) {
+        Job* job = &world.jobs[j];
+        if ((job->state != JOB_ACTIVE && job->state != JOB_READY) || job->twist != TWIST_RUSH) continue;
+        if (today <= job->due_day) continue;
+        Person* g = people_get(job->giver);
+        if (g) {
+            int liking = g->liking - LIKING_LOST_LATE;
+            g->liking = (unsigned char)(liking < 0 ? 0 : liking);
+        }
+        snprintf(failed_notice, sizeof(failed_notice), "Too late: %s gave up waiting for %s. They won't forget it.",
+                 person_name(job->giver), job->item);
+        {
+            char why[160];
+            snprintf(why, sizeof(why), "Too late with %s. %s has given up on me, and won't forget it.",
+                     job->item, first_name(job->giver));
+            write_failed(job, why);
+        }
+        job->state = JOB_FREE;
     }
 
-    for (int d = 0; d < GEO_DISTRICT_COUNT; d++) {
-        int posted[JOB_MAX];
-        if (job_posted_in(d, posted, JOB_MAX) >= POSTED_PER_DISTRICT) continue;
-        if (daily_chance(0.8f)) post(d);
+    // Travellers who have been away a while want taking home.
+    for (int i = 0; i < people_count(); i++) {
+        const Person* p = people_get(i);
+        if (!p->away || !p->alive || busy(i) || today - p->away_day < AWAY_DAYS_MIN) continue;
+        if (posted_total() >= JOB_POSTED_MAX || daily_roll(2)) continue;
+        post_passenger(i, p->from_station);
     }
+
+    // One or two new jobs a day, half and half.
+    static const int NEW_TODAY[4] = { 1, 1, 2, 2 };
+    post_some(NEW_TODAY[daily_roll(4)]);
 }
 
 /* ---- queries ---- */
@@ -238,19 +408,66 @@ int job_offered_by(int person) {
     return -1;
 }
 
-int job_accept(int j) {
-    if (j < 0 || j >= JOB_MAX || world.jobs[j].state != JOB_POSTED) return 0;
+static int passenger_job(void) {
+    for (int j = 0; j < JOB_MAX; j++)
+        if (world.jobs[j].state == JOB_ACTIVE && world.jobs[j].kind == JOB_PASSENGER) return j;
+    return -1;
+}
+
+const char* job_accept_problem(int j) {
+    if (j < 0 || j >= JOB_MAX || world.jobs[j].state != JOB_POSTED) return "Someone beat you to it.";
     int mine[JOB_MAX];
-    if (job_active(mine, JOB_MAX) >= JOB_ACTIVE_MAX) return 0;
-    world.jobs[j].state = JOB_ACTIVE;
-    world.jobs[j].killed = 0;
+    if (job_active(mine, JOB_MAX) >= JOB_ACTIVE_MAX) return "You have as many jobs as you can handle.";
+    if (world.jobs[j].kind == JOB_PASSENGER && passenger_job() >= 0) return "You already have a passenger.";
+    return NULL;
+}
+
+int job_accept(int j) {
+    if (job_accept_problem(j)) return 0;
+    Job* job = &world.jobs[j];
+    job->state = JOB_ACTIVE;
+    job->killed = 0;
+    job->sprung = 0;
+    if (job->twist == TWIST_RUSH) job->due_day = clock_day() + JOB_RUSH_DAYS - 1;   // today counts as the first
+
+    char place[96], there[96];
+    where(job->giver, place, sizeof(place));
+    const char* soon = job->twist == TWIST_RUSH ? " Three days, no more." : "";
+    switch (job->kind) {
+        case JOB_DELIVER:
+            if (job->twist == TWIST_NIGHT_DROP)
+                journal_add("%s, in %s, gave me %s to leave in the %s on %s. After dark, and no questions.",
+                            person_name(job->giver), place, job->item,
+                            station_map_area_name_in(job->dest, job->drop_x, job->drop_y), geo_station(job->dest)->name);
+            else {
+                where(job->other, there, sizeof(there));
+                journal_add("%s, in %s, gave me %s to take to %s in %s.%s", person_name(job->giver), place,
+                            job->item, person_name(job->other), there, soon);
+            }
+            break;
+        case JOB_FETCH:
+            where(job->other, there, sizeof(there));
+            journal_add("%s, in %s, wants %s collected from %s in %s.%s", person_name(job->giver), place,
+                        job->item, person_name(job->other), there, soon);
+            break;
+        case JOB_CULL:
+            journal_add("%s, in %s, will pay me to put down %d of the %s in the %s.", person_name(job->giver),
+                        place, job->needed, foe_plural(job->foe_kind), passage_name(job->station, job->group));
+            break;
+        case JOB_PASSENGER:
+            journal_add("%s, in %s, wants passage to %s. They'll follow me to the ship.", person_name(job->giver),
+                        place, geo_station(job->dest)->name);
+            break;
+    }
     return 1;
 }
 
 int job_step_with(int person) {
     for (int j = 0; j < JOB_MAX; j++) {
         const Job* job = &world.jobs[j];
-        if (job->state == JOB_ACTIVE && job->kind != JOB_CULL && job->other == person) return j;
+        if (job->state == JOB_ACTIVE && (job->kind == JOB_DELIVER || job->kind == JOB_FETCH) && job->other == person) return j;
+        // A passenger taken from the board: go and fetch them.
+        if (job->state == JOB_ACTIVE && job->kind == JOB_PASSENGER && !job->sprung && job->giver == person) return j;
         if (job->state == JOB_READY && job->giver == person) return j;
     }
     return -1;
@@ -258,7 +475,33 @@ int job_step_with(int person) {
 
 /* ---- finishing ---- */
 
+static void write_finished(const Job* job) {
+    switch (job->kind) {
+        case JOB_DELIVER:
+            if (job->twist == TWIST_NIGHT_DROP)
+                journal_add("Left %s at the drop and walked away without looking back. %d cr from %s.",
+                            job->item, job->reward, first_name(job->giver));
+            else
+                journal_add("Handed %s to %s. %s paid me %d cr.", job->item, person_name(job->other),
+                            first_name(job->giver), job->reward);
+            break;
+        case JOB_FETCH:
+            journal_add("Brought %s back to %s. %d cr.", job->item, person_name(job->giver), job->reward);
+            break;
+        case JOB_CULL:
+            journal_add("Told %s the %s are thinner on the ground. %d cr.", person_name(job->giver),
+                        foe_plural(job->foe_kind), job->reward);
+            break;
+        case JOB_PASSENGER:
+            journal_add("Set %s down at %s. %d cr for the ride.", person_name(job->giver),
+                        geo_station(job->dest)->name, job->reward);
+            break;
+    }
+}
+
 static void finish(Job* job) {
+    write_finished(job);
+    journal_job_closed(job, 0);
     Person* g = people_get(job->giver);
     credits_add(job->reward);
     if (g) {
@@ -271,8 +514,10 @@ static void finish(Job* job) {
     // Word gets around, a little.
     char deed[RUMOR_DEED], text[RUMOR_TEXT];
     if (job->kind == JOB_CULL)
-        snprintf(deed, sizeof(deed), "cleared the %s out of the %s", foe_plural(job->foe_kind),
+        snprintf(deed, sizeof(deed), "thinned out the %s in the %s", foe_plural(job->foe_kind),
                  passage_name(job->station, job->group));
+    else if (job->kind == JOB_PASSENGER)
+        snprintf(deed, sizeof(deed), "flew %s to %s", person_name(job->giver), geo_station(job->dest)->name);
     else
         snprintf(deed, sizeof(deed), "did a job for %s", person_name(job->giver));
     snprintf(text, sizeof(text), "Somebody %s.", deed);
@@ -286,8 +531,17 @@ int job_do_step(int j) {
     if (j < 0 || j >= JOB_MAX) return 0;
     Job* job = &world.jobs[j];
     int pay = job->reward;
+    if (job->state == JOB_ACTIVE && job->kind == JOB_PASSENGER) {   // met: they follow
+        if (!job->sprung) journal_add("%s is with me. Next stop, %s.", person_name(job->giver), geo_station(job->dest)->name);
+        job->sprung = 1;
+        return 0;
+    }
     if (job->state == JOB_ACTIVE && job->kind == JOB_DELIVER) { finish(job); return pay; }
-    if (job->state == JOB_ACTIVE && job->kind == JOB_FETCH)   { job->state = JOB_READY; return 0; }
+    if (job->state == JOB_ACTIVE && job->kind == JOB_FETCH) {
+        journal_add("Collected %s from %s. Now back to %s.", job->item, person_name(job->other), first_name(job->giver));
+        job->state = JOB_READY;
+        return 0;
+    }
     if (job->state == JOB_READY)                               { finish(job); return pay; }
     return 0;
 }
@@ -299,7 +553,10 @@ void job_foe_down(int foe) {
         Job* job = &world.jobs[j];
         if (job->state != JOB_ACTIVE || job->kind != JOB_CULL) continue;
         if (job->station != f->station || job->group != f->group) continue;
+        if (foe_family(f->kind) != foe_family(job->foe_kind)) continue;   // the vent rats don't count for the robots
         if (++job->killed >= job->needed) {
+            journal_add("That's %d of the %s down in the %s. Time to tell %s.", job->needed,
+                        foe_plural(job->foe_kind), passage_name(job->station, job->group), first_name(job->giver));
             job->state = JOB_READY;
             ready_notice = 1;
         }
@@ -312,14 +569,134 @@ int job_take_ready_notice(void) {
     return n;
 }
 
+const char* job_take_failed_notice(void) {
+    static char out[160];
+    if (!failed_notice[0]) return NULL;
+    snprintf(out, sizeof(out), "%s", failed_notice);
+    failed_notice[0] = '\0';
+    return out;
+}
+
+/* ---- on the station ---- */
+
+void job_on_station(int station, int px, int py, char* said, int said_size) {
+    said[0] = '\0';
+    int j = passenger_job();
+    const Job* job = job_get(j);
+    if (!job || !job->sprung) { people_set_follower(-1); return; }
+    Person* p = people_get(job->giver);
+    if (!p || !p->alive) { world.jobs[j].state = JOB_FREE; people_set_follower(-1); return; }
+    p->station = (signed char)station;   // with you, wherever you go
+    if (station != job->dest) { people_set_follower(job->giver); return; }
+
+    // Landed: they get off here.
+    people_set_follower(-1);
+    int home = p->away && station == p->from_station;
+    int pay = job->reward;
+    p->station = job->station;   // where they set out from, so that is what they remember as home
+    people_travel_to(job->giver, station);   // (no bed after all: they go back the way they came)
+    people_walk_from(job->giver, px, py);
+    finish(&world.jobs[j]);
+    if (home) snprintf(said, (size_t)said_size, "\"Home at last. Thank you.\" %s pays you %d cr.", p->name, pay);
+    else      snprintf(said, (size_t)said_size, "\"Thanks for the ride. I'll be at the hostel.\" %s pays you %d cr.",
+                       p->name, pay);
+}
+
+// What a thug says, eyeing what you carry.
+static void thug_line(const Job* job, char* out, int size) {
+    int shady = 0;
+    for (int i = 0; i < COUNT(SHADY_PARCELS); i++) if (!strcmp(job->item, SHADY_PARCELS[i])) shady = 1;
+    static const char* const PLAIN[] = {
+        "\"That's %s, isn't it? Hand it over and you can walk away.\"",
+        "\"Somebody's paying good money for %s. Me, now.\"",
+        "\"Heavy, is it? %s. I'll carry it from here.\"",
+    };
+    static const char* const SHADY[] = {
+        "\"%s, from the people you're running for? Wrong people. Give it here.\"",
+        "\"I know what's in %s. So do the people who sent me.\"",
+    };
+    const char* form = shady ? SHADY[(job->giver + job->reward) % COUNT(SHADY)]
+                             : PLAIN[(job->giver + job->reward) % COUNT(PLAIN)];
+    char item[40];
+    snprintf(item, sizeof(item), "%s", job->item);
+    if (form[1] == '%' && item[0] >= 'a' && item[0] <= 'z') item[0] = (char)(item[0] - 32);   // starts the line
+    snprintf(out, (size_t)size, form, item);
+}
+
+int job_ambush_due(int station, int district, char* line, int line_size) {
+    for (int j = 0; j < JOB_MAX; j++) {
+        const Job* job = &world.jobs[j];
+        if (job->twist != TWIST_AMBUSH || job->sprung) continue;
+        // Delivering: where it's going. Fetching: on the way back with it.
+        int to = job->kind == JOB_DELIVER && job->state == JOB_ACTIVE ? job->other
+               : job->kind == JOB_FETCH && job->state == JOB_READY ? job->giver : -1;
+        const Person* p = people_get(to);
+        if (!p || p->station != station || p->district != district) continue;
+        thug_line(job, line, line_size);
+        return j;
+    }
+    return -1;
+}
+
+void job_ambush_sprung(int j) {
+    if (j < 0 || j >= JOB_MAX) return;
+    Job* job = &world.jobs[j];
+    if (!job->sprung)
+        journal_add("Someone was waiting for me. They knew I had %s, and they wanted it.", job->item);
+    job->sprung = 1;
+}
+
+void job_robbed(void) {
+    for (int j = 0; j < JOB_MAX; j++) {
+        Job* job = &world.jobs[j];
+        if (job->twist != TWIST_AMBUSH || !job->sprung) continue;
+        int carrying = (job->kind == JOB_DELIVER && job->state == JOB_ACTIVE) ||
+                       (job->kind == JOB_FETCH && job->state == JOB_READY);
+        if (!carrying) continue;
+        Person* g = people_get(job->giver);
+        if (g) {
+            int liking = g->liking - LIKING_LOST_LATE;
+            g->liking = (unsigned char)(liking < 0 ? 0 : liking);
+        }
+        snprintf(failed_notice, sizeof(failed_notice), "They took %s. %s won't be pleased.",
+                 job->item, person_name(job->giver));
+        char why[160];
+        snprintf(why, sizeof(why), "Came to on the deck with my head ringing. %s is gone. %s won't be pleased.",
+                 job->item, first_name(job->giver));
+        write_failed(job, why);
+        job->state = JOB_FREE;
+    }
+}
+
+int job_drop_at(int station, int x, int y) {
+    for (int j = 0; j < JOB_MAX; j++) {
+        const Job* job = &world.jobs[j];
+        if (job->state == JOB_ACTIVE && job->twist == TWIST_NIGHT_DROP && job->dest == station &&
+            job->drop_x == x && job->drop_y == y) return j;
+    }
+    return -1;
+}
+
+int job_drop_spots(int station, int xs[], int ys[], int max) {
+    int n = 0;
+    for (int j = 0; j < JOB_MAX && n < max; j++) {
+        const Job* job = &world.jobs[j];
+        if (job->state == JOB_ACTIVE && job->twist == TWIST_NIGHT_DROP && job->dest == station) {
+            xs[n] = job->drop_x; ys[n] = job->drop_y; n++;
+        }
+    }
+    return n;
+}
+
 /* ---- words ---- */
 
-void job_title(int j, char* out, int size) {
-    const Job* job = job_get(j);
+void job_title(int j, char* out, int size) { job_title_of(job_get(j), out, size); }
+
+void job_title_of(const Job* job, char* out, int size) {
     if (!job) { out[0] = '\0'; return; }
     switch (job->kind) {
         case JOB_CULL:
-            snprintf(out, (size_t)size, "Clear the %s out of the %s", foe_plural(job->foe_kind),
+            snprintf(out, (size_t)size, "Put down %d %s in the %s", job->needed, foe_plural(job->foe_kind),
                      passage_name(job->station, job->group));
             break;
         case JOB_DELIVER:
@@ -328,7 +705,14 @@ void job_title(int j, char* out, int size) {
         case JOB_FETCH:
             snprintf(out, (size_t)size, "Collect %s from %s", job->item, person_name(job->other));
             break;
+        case JOB_PASSENGER:
+            snprintf(out, (size_t)size, "Fly %s to %s", person_name(job->giver), geo_station(job->dest)->name);
+            break;
     }
+    if (job->twist == TWIST_NIGHT_DROP)
+        snprintf(out, (size_t)size, "Drop %s in the %s after dark", job->item,
+                 station_map_area_name_in(job->dest, job->drop_x, job->drop_y));
+    if (job->twist == TWIST_RUSH && strlen(out) + 12 < (size_t)size) strcat(out, " (3 days)");
 }
 
 void job_next_step(int j, char* out, int size) {
@@ -353,6 +737,22 @@ void job_next_step(int j, char* out, int size) {
             where(job->other, place, sizeof(place));
             snprintf(out, (size_t)size, "Find %s in %s.", person_name(job->other), place);
             break;
+        case JOB_PASSENGER:
+            where(job->giver, place, sizeof(place));
+            if (!job->sprung) snprintf(out, (size_t)size, "Meet %s in %s.", person_name(job->giver), place);
+            else snprintf(out, (size_t)size, "%s is with you. Land at %s.", person_name(job->giver),
+                          geo_station(job->dest)->name);
+            break;
+    }
+    if (job->twist == TWIST_NIGHT_DROP && job->state == JOB_ACTIVE)
+        snprintf(out, (size_t)size, "Leave it at the marked spot in the %s, %s, after dark.",
+                 station_map_area_name_in(job->dest, job->drop_x, job->drop_y), geo_station(job->dest)->name);
+    if (job->twist == TWIST_RUSH) {
+        int left = job->due_day - clock_day();
+        size_t len = strlen(out);
+        if (job->state == JOB_POSTED) snprintf(out + len, (size_t)size - len, " Within %d days.", JOB_RUSH_DAYS);
+        else if (left > 0) snprintf(out + len, (size_t)size - len, " %d day%s left.", left + 1, left ? "s" : "");
+        else snprintf(out + len, (size_t)size - len, " Today, or never.");
     }
 }
 
@@ -374,19 +774,85 @@ void job_pitch(int j, char* out, int size) {
     char place[96];
     switch (job->kind) {
         case JOB_CULL:
-            snprintf(out, (size_t)size, "There are %s in the %s, and nobody can get through. "
-                     "Clear them out and there's %d in it for you.",
-                     foe_plural(job->foe_kind), passage_name(job->station, job->group), job->reward);
+            snprintf(out, (size_t)size, "There are %s all through the %s, and nobody can get through. "
+                     "Put down %d of them and there's %d in it for you.",
+                     foe_plural(job->foe_kind), passage_name(job->station, job->group), job->needed, job->reward);
             break;
         case JOB_DELIVER:
+            if (job->twist == TWIST_NIGHT_DROP) {
+                snprintf(out, (size_t)size, "I need %s left in the %s on %s. After dark, when nobody's about, "
+                         "and don't wait around for whoever picks it up. %d for it.", job->item,
+                         station_map_area_name_in(job->dest, job->drop_x, job->drop_y),
+                         geo_station(job->dest)->name, job->reward);
+                break;
+            }
             where(job->other, place, sizeof(place));
             snprintf(out, (size_t)size, "I need %s taken to %s, in %s. Don't open it. %d on delivery.",
                      job->item, person_name(job->other), place, job->reward);
             break;
+        case JOB_PASSENGER: {
+            const Person* g = people_get(job->giver);
+            if (g && g->away && job->dest == g->from_station)
+                snprintf(out, (size_t)size, "I've been away long enough. Could you fly me home to %s? "
+                         "I'll follow you to your ship. %d when we land.", geo_station(job->dest)->name, job->reward);
+            else
+                snprintf(out, (size_t)size, "I need to get to %s. Take me in your ship and I'll follow you aboard. "
+                         "%d when we land.", geo_station(job->dest)->name, job->reward);
+            break;
+        }
         case JOB_FETCH:
             where(job->other, place, sizeof(place));
             snprintf(out, (size_t)size, "%s in %s is holding %s for me. Bring it back and it's %d.",
                      person_name(job->other), place, job->item, job->reward);
             break;
     }
+    if (job->twist == TWIST_RUSH) {
+        size_t len = strlen(out);
+        snprintf(out + len, (size_t)size - len, " And I need it done in %d days, not a day more.", JOB_RUSH_DAYS);
+    }
+}
+
+/* ---- the journal's list of things to do ---- */
+
+int job_checklist(const Job* job, int finished, char lines[][JOB_STEP_TEXT], int done[], int max) {
+    int n = 0;
+    char place[96];
+#define STEP(ok, ...) do { if (n < max) { snprintf(lines[n], JOB_STEP_TEXT, __VA_ARGS__); done[n] = (ok) || finished; n++; } } while (0)
+    int ready = job->state == JOB_READY;
+    char due[48] = "";
+    if (job->twist == TWIST_RUSH && !finished)
+        snprintf(due, sizeof(due), " By the end of day %d.", job->due_day + 1);
+    switch (job->kind) {
+        case JOB_DELIVER:
+            STEP(1, "Take %s from %s.", job->item, person_name(job->giver));
+            if (job->twist == TWIST_AMBUSH && job->sprung) STEP(1, "Get past whoever was waiting for me.");
+            if (job->twist == TWIST_NIGHT_DROP)
+                STEP(0, "Leave it at the marked spot in the %s, %s, after dark.%s",
+                     station_map_area_name_in(job->dest, job->drop_x, job->drop_y), geo_station(job->dest)->name, due);
+            else {
+                where(job->other, place, sizeof(place));
+                STEP(0, "Hand it to %s in %s.%s", person_name(job->other), place, due);
+            }
+            break;
+        case JOB_FETCH:
+            where(job->other, place, sizeof(place));
+            STEP(ready, "Collect %s from %s in %s.%s", job->item, person_name(job->other), place, ready ? "" : due);
+            if (job->twist == TWIST_AMBUSH && job->sprung) STEP(1, "Get past whoever was waiting for me.");
+            where(job->giver, place, sizeof(place));
+            STEP(0, "Bring it back to %s in %s.%s", person_name(job->giver), place, ready ? due : "");
+            break;
+        case JOB_CULL:
+            STEP(ready, "%c%s down in the %s: %d of %d.", foe_plural(job->foe_kind)[0] - 32, foe_plural(job->foe_kind) + 1,
+                 passage_name(job->station, job->group), finished || ready ? job->needed : job->killed, job->needed);
+            where(job->giver, place, sizeof(place));
+            STEP(0, "Report back to %s in %s.", person_name(job->giver), place);
+            break;
+        case JOB_PASSENGER:
+            where(job->giver, place, sizeof(place));
+            STEP(job->sprung, "Meet %s in %s.", person_name(job->giver), place);
+            STEP(0, "Fly them to %s.", geo_station(job->dest)->name);
+            break;
+    }
+#undef STEP
+    return n;
 }

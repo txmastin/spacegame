@@ -18,7 +18,7 @@ void fragments_burst(Fragment fragments[], int count,
                      const int composition[ORE_COUNT], int total_units, Uint32 now);
 
 // Drifts debris, expires what has sat too long, and collects anything the hull
-// flies into. Limpet drones fetch ore separately, in limpet.c.
+// flies into. Rover drones fetch ore separately, in rover.c.
 void fragments_update(Fragment fragments[], int count, PlayerShip* player,
                       Uint32 now);
 

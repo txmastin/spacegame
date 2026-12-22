@@ -1,4 +1,5 @@
 #include "input.h"
+#include "tap.h"
 
 #include <math.h>
 #include <string.h>
@@ -27,10 +28,18 @@ typedef enum {
     EDGE_END_TURN,
     EDGE_DEBUG_GIVE,
     EDGE_STEP_UP, EDGE_STEP_DOWN, EDGE_STEP_LEFT, EDGE_STEP_RIGHT,
+    EDGE_ABILITY_1, EDGE_ABILITY_2, EDGE_ABILITY_3, EDGE_ABILITY_4,
     EDGE_COUNT
 } EdgeAction;
 
 static int prev_held[EDGE_COUNT];
+
+/* Pointing (see tap.h): a press waiting to be handled, and the item the
+   cursor is being stepped toward. */
+static int press_pending = 0, press_x, press_y, cancel_pending = 0;
+static int hover_pending = 0, hover_x, hover_y;
+static int steer_target = -1, steer_confirm = 0, steer_frames = 0;
+#define STEER_GIVE_UP 40   // frames: the cursor never got there
 
 // Opens the first attached controller, if we do not already hold one.
 static void open_first_controller(void) {
@@ -61,7 +70,20 @@ void input_shutdown(void) {
 }
 
 void input_handle_event(const SDL_Event* event) {
-    if (event->type == SDL_CONTROLLERDEVICEADDED) {
+    if (event->type == SDL_MOUSEBUTTONDOWN) {
+        if (event->button.button == SDL_BUTTON_LEFT) {
+            press_pending = 1;
+            press_x = event->button.x;
+            press_y = event->button.y;
+        } else if (event->button.button == SDL_BUTTON_RIGHT) {
+            cancel_pending = 1;   // a right click backs out, like B
+        }
+    } else if (event->type == SDL_MOUSEMOTION && event->motion.which != SDL_TOUCH_MOUSEID) {
+        // A finger dragging is not hovering; a mouse over a row is.
+        hover_pending = 1;
+        hover_x = event->motion.x;
+        hover_y = event->motion.y;
+    } else if (event->type == SDL_CONTROLLERDEVICEADDED) {
         open_first_controller();
     } else if (event->type == SDL_CONTROLLERDEVICEREMOVED) {
         if (pad && event->cdevice.which ==
@@ -99,6 +121,67 @@ static int trigger_down(SDL_GameControllerAxis axis) {
     return pad && SDL_GameControllerGetAxis(pad, axis) > TRIGGER_THRESHOLD;
 }
 
+/* Turns a press on a menu item into menu input, one step a frame, watching
+   the cursor the screen last drew until it sits on the item. */
+static void update_pointing(void) {
+    state.pointed = 0;
+    state.clicked = 0;
+    state.menu_jump = 0;
+    if (cancel_pending) { state.menu_cancel = 1; cancel_pending = 0; }
+    if (press_pending) {
+        press_pending = 0;
+        int item = tap_find(press_x, press_y);
+        if (item < 0) {
+            state.clicked = 1;
+            state.click_x = press_x;
+            state.click_y = press_y;
+        } else {
+            state.pointed = 1;
+            int selected = tap_selected();
+            steer_target = item;
+            steer_confirm = !tap_first_selects() || item == selected;
+            steer_frames = 0;
+        }
+    } else if (hover_pending && steer_target < 0) {
+        int item = tap_find(hover_x, hover_y);
+        if (item >= 0 && item != tap_selected()) {
+            steer_target = item;
+            steer_confirm = 0;
+            steer_frames = 0;
+        }
+    }
+    hover_pending = 0;
+    if (steer_target < 0) return;
+
+    int selected = tap_selected();
+    if (selected < 0 || ++steer_frames > STEER_GIVE_UP) { steer_target = -1; return; }
+    if (selected == steer_target) {
+        if (steer_confirm) state.menu_confirm = 1;
+        steer_target = -1;
+        return;
+    }
+    // Laid out anyhow: no step leads there, so say where to jump.
+    if (tap_nav() == TAP_FREE) { state.menu_jump = steer_target + 1; return; }
+
+    // One step toward it. Lists wrap, so either way gets there.
+    int dx = 0, dy = 0;
+    switch (tap_nav()) {
+        case TAP_LIST: dy = steer_target > selected ? 1 : -1; break;
+        case TAP_ROW:  dx = steer_target > selected ? 1 : -1; break;
+        case TAP_FREE: break;   // handled above
+        case TAP_GRID: {
+            int c = tap_columns();
+            int tc = steer_target % c, sc = selected % c;
+            if (tc != sc) dx = tc > sc ? 1 : -1;
+            else          dy = steer_target > selected ? 1 : -1;
+            break;
+        }
+    }
+    // Menus read the menu edges; grids and tile cursors read the steps.
+    if (dy) { state.menu_down = dy > 0; state.menu_up = dy < 0; state.step_y = dy; }
+    if (dx) { state.menu_right = dx > 0; state.menu_left = dx < 0; state.step_x = dx; }
+}
+
 void input_update(void) {
     const Uint8* keys = SDL_GetKeyboardState(NULL);
     Uint32 buttons = SDL_GetMouseState(&state.mouse_x, &state.mouse_y);
@@ -124,15 +207,17 @@ void input_update(void) {
     state.dpad_y = button_down(SDL_CONTROLLER_BUTTON_DPAD_DOWN) -
                    button_down(SDL_CONTROLLER_BUTTON_DPAD_UP);
 
-    // A and B are free during flight (they only mean confirm/cancel in menus).
+    /* In flight A B X Y are the four ability keys, so boost and brake sit on
+       the stick clicks (and the D-pad, up and down). */
     state.boost = keys[SDL_SCANCODE_SPACE] ||
-                  button_down(SDL_CONTROLLER_BUTTON_A);
+                  button_down(SDL_CONTROLLER_BUTTON_LEFTSTICK) ||
+                  button_down(SDL_CONTROLLER_BUTTON_DPAD_UP);
     state.brake = keys[SDL_SCANCODE_LSHIFT] ||
-                  button_down(SDL_CONTROLLER_BUTTON_B);
+                  button_down(SDL_CONTROLLER_BUTTON_RIGHTSTICK) ||
+                  button_down(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
 
-    // The same physical controls: braking in flight, running on foot. The two
-    // contexts never overlap, so one binding can serve both.
-    state.sprint = state.brake;
+    // On foot, B runs, as it always has; on the keyboard, shift does both.
+    state.sprint = keys[SDL_SCANCODE_LSHIFT] || button_down(SDL_CONTROLLER_BUTTON_B);
 
     /* ---- weapons ---- */
     // Hardpoint 1 is the primary trigger: left mouse, or R2 on a pad. Hulls with
@@ -193,9 +278,13 @@ void input_update(void) {
     // C and V: adjacent, reachable without leaving WASD, and C is mnemonic for
     // contracts. R and F were too close to the hardpoint keys.
     held[EDGE_TOGGLE_CONTRACTS] = keys[SDL_SCANCODE_C] ||
-                                  button_down(SDL_CONTROLLER_BUTTON_X);
+                                  button_down(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
     held[EDGE_TOGGLE_HOLD] = keys[SDL_SCANCODE_V] ||
-                             button_down(SDL_CONTROLLER_BUTTON_Y);
+                             button_down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    held[EDGE_ABILITY_1] = keys[SDL_SCANCODE_1] || button_down(SDL_CONTROLLER_BUTTON_A);
+    held[EDGE_ABILITY_2] = keys[SDL_SCANCODE_2] || button_down(SDL_CONTROLLER_BUTTON_B);
+    held[EDGE_ABILITY_3] = keys[SDL_SCANCODE_3] || button_down(SDL_CONTROLLER_BUTTON_X);
+    held[EDGE_ABILITY_4] = keys[SDL_SCANCODE_4] || button_down(SDL_CONTROLLER_BUTTON_Y);
 
     // DEBUG: Select on a pad, F1 on the keyboard. Remove with the cheat itself.
     held[EDGE_DEBUG_CREDITS] = keys[SDL_SCANCODE_F1] ||
@@ -229,9 +318,11 @@ void input_update(void) {
 #define PRESSED(e) (held[e] && !prev_held[e])
     state.step_x = PRESSED(EDGE_STEP_RIGHT) - PRESSED(EDGE_STEP_LEFT);
     state.step_y = PRESSED(EDGE_STEP_DOWN)  - PRESSED(EDGE_STEP_UP);
+    for (int k = 0; k < 4; k++) state.ability[k] = PRESSED(EDGE_ABILITY_1 + k);
 #undef PRESSED
 
     memcpy(prev_held, held, sizeof(held));
+    update_pointing();
 }
 
 void input_consume_edges(void) {

@@ -106,6 +106,9 @@ int   gear_wearing_jewel(Jewel j);       // in either slot
 // On if off, off if on. Into an empty slot, or else in place of the first.
 // Returns the jewel it took off to make room, or JEWEL_COUNT.
 Jewel gear_toggle_jewel(Jewel j);
+// Into that slot, in place of whatever is there (moved from the other if worn).
+void  gear_wear_jewel(Jewel j, int slot);
+void  gear_take_off_jewel(int slot);
 int   gear_buy_jewel(Jewel j);           // spends credits, puts it on if there is room
 // What everything worn adds up to.
 int   gear_bonus_health(void);

@@ -3,8 +3,8 @@
 #include "vfx.h"
 #include <math.h>
 
-void spawn_projectile(Projectile projectiles[], float x, float y, float angle,
-                      float base_vx, float base_vy, int owner, int fleet) {
+Projectile* spawn_projectile(Projectile projectiles[], float x, float y, float angle,
+                             float base_vx, float base_vy, int owner, int fleet) {
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         if (!projectiles[i].alive) {
             projectiles[i].x = x;
@@ -24,15 +24,28 @@ void spawn_projectile(Projectile projectiles[], float x, float y, float angle,
             projectiles[i].owner = owner;
             projectiles[i].fleet = fleet;
             projectiles[i].spawn_time = SDL_GetTicks();
+            projectiles[i].damage = CANNON_DAMAGE;
+            projectiles[i].art = 1;
+            projectiles[i].kind = 0;
+            projectiles[i].size = 1;
+            projectiles[i].life = 0;
+            projectiles[i].target = -1;
+            projectiles[i].pierce = 0;
+            for (int h = 0; h < 4; h++) projectiles[i].hits[h] = 0;
+            projectiles[i].splash = 0.0f;
+            projectiles[i].reach = 0.0f;
+            projectiles[i].stun_ms = 0;
+            projectiles[i].detonate = 0;
             /* A flash at the muzzle that keeps up with the gun. Yours spawn at
                the muzzle already; everyone else fires from mid-hull. */
             float ahead = owner == 0 ? 0.0f : 16.0f;
             vfx_spawn_moving(VFX_SPACE, VFX_MUZZLE, x + cosf(angle) * ahead, y + sinf(angle) * ahead,
                              base_vx * VFX_PER_FRAME, base_vy * VFX_PER_FRAME,
                              angle, owner == 0 ? 0.8f : 0.6f);
-            break;
+            return &projectiles[i];
         }
     }
+    return NULL;
 }
 
 

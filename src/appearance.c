@@ -28,7 +28,7 @@ static unsigned char some_hue(unsigned h) {
 Appearance appearance_random_in(unsigned seed, Look body) {
     unsigned h = mix(seed * 0x9E3779B1u + 0x632BE5ABu);
     Appearance a;
-    a.pad = 0;
+    a.flags = 0;
     a.body = (unsigned char)body;
     if (look_is_human(body)) {
         /* Any human head on any human body. Most of the pack's heads wear

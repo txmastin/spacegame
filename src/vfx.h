@@ -24,6 +24,7 @@ typedef enum {
     VFX_EXPLOSION_SMALL,
     VFX_MECH_EXPLOSION,
     VFX_ROCK_SHATTER,
+    VFX_ROCK_SHARDS,     // a ring of shards flying out: for a top-down view
     VFX_MINING_CHIP,
     VFX_GEM_PICKUP,
     VFX_COIN_PICKUP,
@@ -59,6 +60,38 @@ typedef enum {
     VFX_AIR_BURST,         // a shove along its angle
     VFX_SLAM,
     VFX_FIZZLE,
+    // Ship weapons and gear (arms.c)
+    VFX_TRACER,            // an autocannon round, along its angle (loops)
+    VFX_PLASMA_BOLT,       // a plasma bolt in flight (loops)
+    VFX_RAILGUN,           // the slug's streak, out along the angle
+    VFX_ROCKET_EXHAUST,    // behind a rocket, the anchor at its tail (loops)
+    VFX_DRONE_THRUST,      // under a drone, flame along the angle (loops)
+    VFX_EMP_PULSE,
+    VFX_ENERGY_SHIELD,     // loops
+    VFX_CLOAK,             // loops
+    VFX_TELEPORT,
+    VFX_SCANNER,           // loops
+    VFX_HOLOGRAM,          // loops
+    VFX_LASER_BEAM,        // a point-defence zap, out along the angle (loops)
+    VFX_CLUSTER_BOMB,
+    VFX_SHRAPNEL,
+    VFX_IMPLOSION,
+    VFX_LIGHTNING_BLAST,
+    VFX_BARREL_BLAST,
+    VFX_CHAIN_LIGHTNING,   // out along the angle
+    VFX_EMP_RING,
+    VFX_STATIC_BURST,
+    VFX_BALL_LIGHTNING,    // out along the angle
+    VFX_OVERCHARGE,        // loops
+    VFX_STORM_FIELD,       // loops
+    VFX_DAMAGE_SMOKE,      // a dark puff off a damaged hull: left where it is made
+    VFX_SOOT_BURST,        // along the angle
+    VFX_GUN_SMOKE,         // along the angle
+    VFX_SMOKE_SCREEN,
+    VFX_ASH_DRIFT,         // loops
+    VFX_SPEED_LINES,       // along the angle (loops)
+    VFX_SHOCKWAVE,
+    VFX_WIRE_SPARKS,       // loops
     VFX_COUNT
 } Vfx;
 
@@ -76,6 +109,19 @@ void vfx_spawn_tinted(VfxLayer layer, Vfx kind, float x, float y, float angle,
    keeps up with the gun, a wreck's blast with the wreck. */
 void vfx_spawn_moving(VfxLayer layer, Vfx kind, float x, float y, float vx, float vy,
                       float angle, float scale);
+
+/* A looping effect that plays for `life_ms` and is gone. */
+void vfx_spawn_for(VfxLayer layer, Vfx kind, float x, float y, float angle,
+                   float scale, Uint32 life_ms);
+
+/* One cell of an effect that follows something about (a rocket's exhaust, the
+   shimmer round a cloaked hull), drawn straight to (sx, sy) as it stands
+   `age_ms` in. A loop wraps; anything else returns 0 once it has finished. */
+int vfx_draw_at(SDL_Renderer* r, Vfx kind, float sx, float sy, float angle,
+                float scale, Uint32 age_ms, SDL_Color tint);
+
+// How long an effect takes to play through once, in ms.
+Uint32 vfx_length_ms(Vfx kind);
 
 /* A bolt flying from (x0, y0) to (x1, y1) at `speed` units a second, gone
    when it gets there. Returns how long that takes in ms, for timing what it

@@ -15,6 +15,7 @@
 #include "sprite.h"
 #include "skin.h"
 #include "vfx.h"
+#include "shipfx.h"
 #include "camera.h"
 #include "cargo.h"
 #include "bounty.h"
@@ -35,6 +36,10 @@
 #include "ship.h"
 #include "difficulty.h"
 #include "start_menu.h"
+#include "music.h"
+#include "tap.h"
+#include "refine.h"
+#include "story.h"
 
 #define DEBUG_CREDIT_GRANT 10000   // DEBUG: handed out by Select / F1
 
@@ -50,11 +55,15 @@ static void new_world(const char* name, Appearance look) {
     missions_init();
     station_map_init();
     people_generate();
+    story_init();   // the written quests' people, picked from those just made
     foes_generate();
     skills_init();
     gear_init();
     clock_start();
+    refine_init();
     daily_start((unsigned)time(NULL));   // each new game unfolds its own way
+    broker_init((unsigned)time(NULL) * 2654435761u);
+    memset(&world.mail, 0, sizeof(world.mail));
     world.player.station = 0;
     snprintf(world.player.name, sizeof(world.player.name), "%s", name);
     world.player.look = look;
@@ -84,7 +93,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    SDL_Window* window = SDL_CreateWindow("Space Game",
+    SDL_Window* window = SDL_CreateWindow("Kepler Belt",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         VIEW_WIDTH, VIEW_HEIGHT, SDL_WINDOW_SHOWN);
     /* Presented in step with the display, or the picture tears as it scrolls.
@@ -114,8 +123,10 @@ int main(int argc, char** argv) {
     input_init();
     (void)argc; (void)argv;
 
-    // Start at the menu: continue a character, or make a new one.
+    // Start at the menu: continue a character, or make a new one, to its song.
+    music_init();
     start_menu_open();
+    music_play_menu();
     GameMode current_mode = MODE_MENU;
     int running = 1;
 
@@ -151,6 +162,7 @@ int main(int argc, char** argv) {
                    : current_mode == MODE_STATION ? station_mode_is_paused()
                                                   : space_mode_is_paused();
         if (!paused) clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
+        if (current_mode != MODE_MENU) refine_update();   // the refiners work on the clock
         if (current_mode != MODE_MENU) daily_catch_up();   // nothing happens until midnight
 
         // DEBUG: instant cash for trying out equipment. Delete this block, the
@@ -180,7 +192,10 @@ int main(int argc, char** argv) {
                 current_mode = MODE_STATION;
             }
             // The confirm press is spent here, not on whatever is in front of you.
-            if (current_mode != MODE_MENU) input_consume_edges();
+            if (current_mode != MODE_MENU) {
+                input_consume_edges();
+                music_play_game(1500);   // the menu's song fades, the game's comes in
+            }
         } else if (current_mode == MODE_STATION) {
             update_station_mode(input);
             draw_station_mode(renderer, font);
@@ -206,8 +221,12 @@ int main(int argc, char** argv) {
             static Uint32 wrecked_at = 0;
             if (player.destroyed && station_any_alive() && wrecked_at == 0) {
                 wrecked_at = SDL_GetTicks() | 1;
+                if (ship_is_owned())   // your hull breaking up, as its yard drew it
+                    shipfx_wreck(ship_look_hull(ship_look_of(ship_get()))->path, 0,
+                                 player.x + player.width / 2.0f, player.y + player.height / 2.0f,
+                                 0.0f, 0.0f, player.angle);
                 vfx_blast(VFX_SPACE, player.x + player.width / 2.0f, player.y + player.height / 2.0f,
-                          0.0f, 0.0f, 1.4f);
+                          0.0f, 0.0f, 1.0f);
             }
             if (player.destroyed && station_any_alive() && SDL_GetTicks() - wrecked_at < 1800) {
                 space_mode_draw_wreck(&player, renderer, font);
@@ -258,6 +277,14 @@ int main(int argc, char** argv) {
         }
 
         SDL_RenderPresent(renderer);
+        // The song for where you are: walking about on an asteroid, or anywhere
+        // else in the game (stations, and flying, till space has its own).
+        if (current_mode == MODE_STATION && station_map_is_cave())
+            music_play_asteroid(1500);
+        else if (current_mode == MODE_STATION || current_mode == MODE_SPACE)
+            music_play_game(1500);
+        music_update();
+        tap_frame_end();   // what was drawn is what a click lands on
 
         Uint32 frame_time = SDL_GetTicks() - last_time;
         if (pace_frames && frame_time < 16) SDL_Delay(16 - frame_time);
@@ -275,6 +302,7 @@ int main(int argc, char** argv) {
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     TTF_CloseFont(font);
+    music_shutdown();
     TTF_Quit();
     SDL_Quit();
     return 0;

@@ -25,12 +25,11 @@ void npc_reset(NpcMiner miners[], int count) {
     for (int i = 0; i < count; i++) miners[i].target = -1;
 }
 
-// A readable, well-lit outline colour so each prospector is distinguishable.
+/* A readable, well-lit outline colour so each prospector is distinguishable.
+   No blues, greens or reds: those are the police's (fleet_police). */
 static SDL_Color random_livery(void) {
     static const SDL_Color LIVERY[] = {
         { 240, 160,  90, 255 },   /* amber   */
-        { 130, 220, 160, 255 },   /* jade    */
-        { 160, 180, 250, 255 },   /* cobalt  */
         { 235, 140, 200, 255 },   /* magenta */
         { 245, 225, 130, 255 },   /* straw   */
         { 140, 225, 235, 255 },   /* cyan    */
@@ -49,8 +48,17 @@ static void spawn_miner(NpcMiner* m, float focus_x, float focus_y) {
     m->y = focus_y + sinf(angle) * distance;
     m->vx = m->vy = 0.0f;
     m->angle = angle;
+    m->fleet = fleet_pick_line();   // anyone's design
+    m->art = fleet_pick_light((FleetArt)m->fleet);
+    m->flashy = fleet_pick_flashy(FLASHY_ODDS);
     m->color = random_livery();
-    m->art = fleet_pick_light(FLEET_KLAED);   // local traffic, in local hulls
+    if (!m->flashy) {
+        // Worn paint: the livery halfway to a plain light grey, so it reads
+        // without shouting. A flashy one keeps it bright.
+        m->color.r = (Uint8)((m->color.r * 55 + 225 * 45) / 100);
+        m->color.g = (Uint8)((m->color.g * 55 + 225 * 45) / 100);
+        m->color.b = (Uint8)((m->color.b * 55 + 225 * 45) / 100);
+    }
     m->max_health = NPC_MINER_HEALTH;
     m->health = m->max_health;
     m->alive = 1;
@@ -86,7 +94,9 @@ int npc_take_damage(NpcMiner* miner, int damage, Enemy enemies[], int ecount) {
         enemies[i].health = miner->health;
         enemies[i].faction = FACTION_CIVILIAN;
         enemies[i].color = miner->color;
+        enemies[i].fleet = miner->fleet;
         enemies[i].art = miner->art;      // the same ship, now shooting back
+        enemies[i].flashy = miner->flashy;
         break;
     }
 

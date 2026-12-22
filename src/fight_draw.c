@@ -1,4 +1,5 @@
 #include "fight_draw.h"
+#include "tap.h"
 #include "station_draw.h"
 #include "station_map.h"
 #include "combat.h"
@@ -452,6 +453,7 @@ static void menu_button(SDL_Renderer* r, TTF_Font* font, SDL_Rect box, const cha
     const int pad = 22;
     int th = TTF_FontHeight(font);
     skin_button(r, box, !enabled ? SKIN_BUTTON_OFF : on ? SKIN_BUTTON_ON : SKIN_BUTTON_NORMAL);
+    if (!enabled && on) skin_chosen_edge(r, box);   // the cursor shows even on what can't be used
     SDL_Color c = !enabled ? (SDL_Color){ 90, 90, 100, 255 }
                 : on ? SKIN_ACCENT : (SDL_Color){ 220, 220, 225, 255 };
     int tx = box.x + pad;
@@ -480,8 +482,11 @@ void fight_draw_menu(SDL_Renderer* r, TTF_Font* font, const char* const labels[]
     if (count <= 0) return;
 
     int x = VIEW_WIDTH / 2 - total / 2;
+    if (selected >= 0) tap_group(selected, TAP_ROW, 1, 0);
     for (int i = 0; i < count && i < 8; i++) {
-        menu_button(r, font, (SDL_Rect){ x, y, widths[i], th + 24 }, labels[i],
+        SDL_Rect box = { x, y, widths[i], th + 24 };
+        if (selected >= 0) tap_item(box, i);
+        menu_button(r, font, box, labels[i],
                     icons ? icons[i] : ICON_NONE, enabled[i], i == selected);
         x += widths[i] + gap;
     }
@@ -503,7 +508,10 @@ void fight_draw_grid(SDL_Renderer* r, TTF_Font* font, const char* const labels[]
     int y0 = VIEW_HEIGHT - 60 - rows * bh - (rows - 1) * gap;
     menu_status(r, font, status, y0);
     int x0 = VIEW_WIDTH / 2 - (columns * w + (columns - 1) * gap) / 2;
-    for (int i = 0; i < count; i++)
-        menu_button(r, font, (SDL_Rect){ x0 + (i % columns) * (w + gap), y0 + (i / columns) * (bh + gap), w, bh },
-                    labels[i], icons ? icons[i] : ICON_NONE, enabled[i], i == selected);
+    tap_group(selected, TAP_GRID, columns, 0);
+    for (int i = 0; i < count; i++) {
+        SDL_Rect box = { x0 + (i % columns) * (w + gap), y0 + (i / columns) * (bh + gap), w, bh };
+        tap_item(box, i);
+        menu_button(r, font, box, labels[i], icons ? icons[i] : ICON_NONE, enabled[i], i == selected);
+    }
 }

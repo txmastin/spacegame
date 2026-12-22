@@ -3,22 +3,42 @@
 
 /* Odd jobs inside the stations: the on-foot cousin of the space contracts.
    People with a faction behind them post work on their district's contract
-   board, and will offer it if you ask. The daily update keeps a few going in
-   every district, so there is always something.
+   board, and will offer it if you ask. About one new job goes up a day
+   (some days none, some two), never more than JOB_POSTED_MAX waiting in all.
 
      Deliver  the giver hands you something; take it to someone else.
      Fetch    go and collect something from someone; bring it back.
      Cull     clear a group of rats, thugs or pirates out of a tunnel; report
               back.
 
+     Passenger someone wants passage to another station: they follow you
+              on foot and come along however you travel, and get off when
+              you arrive. They stay in that station's hostel, and after a
+              few days want taking home again.
+
+   Deliveries and fetches sometimes have more to them (JobTwist): due in
+   three days, a thug waiting at the far end, or a drop after dark.
+
    A finished job pays in credits, makes the giver like you more, gives their
-   faction a little ground, and starts a rumor about you. No graphics here. */
+   faction a little ground, and starts a rumor about you. A failed one costs
+   you the giver's goodwill. No graphics here. */
 
 #define JOB_MAX          32
 #define JOB_ACTIVE_MAX    5
-#define JOB_POSTED_DAYS   5    // unaccepted work goes stale after this
+#define JOB_POSTED_DAYS   6    // unaccepted work goes stale after this
+#define JOB_POSTED_MAX    9    // waiting to be taken, every station together
 
-typedef enum { JOB_DELIVER, JOB_FETCH, JOB_CULL } JobKind;
+typedef enum { JOB_DELIVER, JOB_FETCH, JOB_CULL, JOB_PASSENGER } JobKind;
+
+// What else there is to a delivery or a fetch.
+typedef enum {
+    TWIST_NONE,
+    TWIST_RUSH,       // due within JOB_RUSH_DAYS of taking it; late, it fails
+    TWIST_AMBUSH,     // a thug is waiting where you're going (you aren't told)
+    TWIST_NIGHT_DROP  // deliver: left at a quiet spot after dark, not handed over
+} JobTwist;
+
+#define JOB_RUSH_DAYS 3
 
 typedef enum {
     JOB_FREE,
@@ -40,9 +60,25 @@ typedef struct {
     int           reward;
     int           posted_day;
     char          item[32];   // "a sealed case"
+    unsigned char twist;      // JobTwist
+    unsigned char sprung;     // the ambush has happened
+    signed char   dest;       // passenger: the station they want; night drop: the drop's station
+    short         drop_x, drop_y;
+    int           due_day;    // rush: the last day it counts
 } Job;
 
+// A job's title, from the job itself (a finished one, say).
+void job_title_of(const Job* job, char* out, int size);
+
+/* The job as a list of things to do, for the journal: each step's words and
+   whether it is done. `finished`: the job is over and done, every step
+   ticked. Returns how many steps. */
+#define JOB_STEPS_MAX  4
+#define JOB_STEP_TEXT 256
+int job_checklist(const Job* job, int finished, char lines[][JOB_STEP_TEXT], int done[], int max);
+
 void job_init(void);
+void job_start(void);        // a new game's first postings: one or two
 
 // One day: stale postings come down, new ones go up. Called by the daily update.
 void job_daily(int today);
@@ -59,6 +95,8 @@ int job_offered_by(int person);
 
 // Takes a posted job. Returns 0 if you already have as many as you can carry.
 int job_accept(int j);
+// Why taking job `j` isn't possible, or NULL if it is.
+const char* job_accept_problem(int j);
 
 /* What talking to this person can do for one of your jobs: hand over, pick
    up, or report in. Returns the job, or -1. */
@@ -73,6 +111,30 @@ void job_foe_down(int foe);
 
 // Once, after something you did finished a job's hard part: "Job done".
 int job_take_ready_notice(void);
+
+/* Something gone wrong to tell the player about (a rush job missed), once;
+   NULL when nothing has. */
+const char* job_take_failed_notice(void);
+
+/* Called every frame you're on foot on a station (not in a cave). Keeps any
+   passenger at your heels and lets them off at their station (`said` gets
+   their goodbye, else is emptied). */
+void job_on_station(int station, int px, int py, char* said, int said_size);
+
+/* An ambush due where you are now: the job, with what the thug says in
+   `line`; -1 if none. Mark it sprung with job_ambush_sprung once the thug
+   is down on the deck. */
+int  job_ambush_due(int station, int district, char* line, int line_size);
+void job_ambush_sprung(int j);
+/* You lost to the thug: they took what you were carrying for every job
+   whose ambush has been sprung. Those jobs fail, and the givers like you
+   less (told through job_take_failed_notice). */
+void job_robbed(void);
+
+/* A night drop's spot at (x, y) on this station: the job, or -1. */
+int  job_drop_at(int station, int x, int y);
+// For marking them: the drop spots of the jobs you've taken, on `station`.
+int  job_drop_spots(int station, int xs[], int ys[], int max);
 
 // "Clear the vent rats out of the Service Tunnel" -- what it is.
 void job_title(int j, char* out, int size);

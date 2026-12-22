@@ -8,7 +8,7 @@
 #include "reputation.h"
 #include "station.h"
 #include "people.h"
-#include "difficulty.h"
+#include "journal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,6 +183,16 @@ int mission_accept(int district, MissionFaction faction, int index) {
     world.missions.active[world.missions.active_count].taken = 1;
     world.missions.active_count++;
     m->taken = 1;
+
+    char what[96];
+    mission_describe(m, what, sizeof(what));
+    if (m->type == MISSION_BOUNTY)
+        journal_add("Took a bounty from the %s: %s, last seen near %s. %d cr when it's done.",
+                    mission_faction_name(faction), m->name, station_name(station_nearest(m->x, m->y)),
+                    m->reward);
+    else
+        journal_add("Took a contract from the %s: %s, for %d cr.", mission_faction_name(faction),
+                    what, m->reward);
     return 1;
 }
 
@@ -201,6 +211,11 @@ int mission_turn_in_completed(void) {
 
     for (int i = 0; i < world.missions.active_count; i++) {
         if (world.missions.active[i].complete) {
+            char what[96];
+            mission_describe(&world.missions.active[i], what, sizeof(what));
+            journal_add("Paid %d cr for the %s contract: %s.", world.missions.active[i].reward,
+                        mission_faction_name(world.missions.active[i].faction), what);
+            journal_contract_closed(&world.missions.active[i], 0);
             paid += world.missions.active[i].reward;
             reputation_add(world.missions.active[i].faction,
                            reputation_award_for(world.missions.active[i].difficulty));
@@ -217,6 +232,12 @@ int mission_turn_in_completed(void) {
 void mission_abandon_all(void) {
     // Losing the ship means losing the contracts with it -- nothing is paid,
     // including quotas that were already filled.
+    for (int i = 0; i < world.missions.active_count; i++) {
+        char what[96];
+        mission_describe(&world.missions.active[i], what, sizeof(what));
+        journal_add("Lost the ship, and the contract with it: %s.", what);
+        journal_contract_closed(&world.missions.active[i], 1);
+    }
     world.missions.active_count = 0;
 }
 
@@ -241,6 +262,9 @@ static void report_progress(MissionType type, OreType ore, int amount) {
         if (m->progress >= m->target) {
             m->progress = m->target;
             m->complete = 1;  // reward is paid at the station, not here
+            if (type == MISSION_KILL)
+                journal_add("That's the last of the %d pirates for the %s. The pay waits at any port.",
+                            m->target, mission_faction_name(m->faction));
         }
     }
 }
@@ -256,6 +280,7 @@ void mission_report_bounty(unsigned id) {
         if (m->type != MISSION_BOUNTY || m->id != id || m->complete) continue;
         m->progress = m->target;
         m->complete = 1;   // paid at the station, like the rest
+        journal_add("%s is dead. The bounty waits at any port.", m->name);
     }
 }
 
@@ -290,6 +315,9 @@ int mission_deliver(int index) {
     if (m->progress >= m->target) {
         credits_add(m->reward);
         reputation_add(m->faction, reputation_award_for(m->difficulty));
+        journal_add("Handed over the last of the %s for the %s, and took %d cr.", ore_name(m->ore),
+                    mission_faction_name(m->faction), m->reward);
+        journal_contract_closed(m, 0);
         retire_mission(index);
     }
     return amount;
@@ -312,4 +340,42 @@ void mission_describe(const Mission* m, char* out, size_t out_size) {
                  m->name, m->threat);
     else
         snprintf(out, out_size, "Mine %d %s", m->target, ore_name(m->ore));
+}
+
+/* The contract as a list of things to do, for the journal's tasks page. */
+int mission_checklist(const Mission* m, int finished, char lines[][MISSION_STEP_TEXT], int done[], int max) {
+    int n = 0;
+    if (!m || max < 2) return 0;
+    const char* who = mission_faction_name(m->faction);
+    int met = finished || m->complete;
+    switch (m->type) {
+        case MISSION_KILL:
+            snprintf(lines[n], MISSION_STEP_TEXT, "Shoot down %d pirates (%d of %d)", m->target,
+                     met ? m->target : m->progress, m->target);
+            done[n++] = met;
+            snprintf(lines[n], MISSION_STEP_TEXT, "Collect the pay at any port");
+            done[n++] = finished;
+            break;
+        case MISSION_BOUNTY: {
+            const char* near = station_name(station_nearest(m->x, m->y));
+            if (m->holed_up)
+                snprintf(lines[n], MISSION_STEP_TEXT, "Find %s's hideout in a hollow rock near %s, and clear it out",
+                         m->name, near);
+            else
+                snprintf(lines[n], MISSION_STEP_TEXT, "Hunt down %s, last seen near %s", m->name, near);
+            done[n++] = met;
+            snprintf(lines[n], MISSION_STEP_TEXT, "Collect the bounty at any port");
+            done[n++] = finished;
+            break;
+        }
+        default:
+            snprintf(lines[n], MISSION_STEP_TEXT, "Mine %d %s (%d in the hold)", m->target, ore_name(m->ore),
+                     cargo_get(m->ore));
+            done[n++] = finished || cargo_get(m->ore) >= m->target - m->progress;
+            snprintf(lines[n], MISSION_STEP_TEXT, "Hand it over at a %s office (%d of %d delivered)", who,
+                     finished ? m->target : m->progress, m->target);
+            done[n++] = finished;
+            break;
+    }
+    return n;
 }

@@ -1,0 +1,3 @@
+# Estelle Pirate
+## Profile
+Estelle is a vain and glamorous elderly pirate, about the same age as Vector Crane. She was childhood friends with Vector and harbors some secret sentimentality for their youthful love. Estelle insists that her last name is not Pirate, but *pee-rat* (it’s French). No one thinks that’s any better. She can be found at any of the three space stations, and will usually ask the player to commit some sort of theft. Some of these thefts are related to sentimental objects that remind her of Vector. Eventually, the player has the opportunity to invite Estelle and Vector to rendezvous at the same bar, and the lovers are reunited.

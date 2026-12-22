@@ -93,7 +93,9 @@ Icon icon_for_dest(int dest) {
         case DEST_LOUNGE:    return ICON_POTION;
         case DEST_HANGAR:    return ICON_ROCKET;
         case DEST_TRAM:      return ICON_MOVE;
-        case DEST_SHUTTLE:   return ICON_DISH;
+        case DEST_POST:      return ICON_BAG;
+        case DEST_ASCENSION: return ICON_DISH;
+        case DEST_BROKER:    return ICON_DISH;
         case DEST_ARMORY:    return ICON_SWORDS;
         case DEST_AUTHORITY: return ICON_POLICE;
         case DEST_HELION:    return ICON_LIGHTNING;

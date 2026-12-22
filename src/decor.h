@@ -29,7 +29,9 @@ typedef struct {
 
 int            decor_count(void);          // ids run 1 .. decor_count()
 const PropDef* decor_prop(int id);         // NULL for none or covered
-int            decor_find(const char* name);   // 0 if unknown
+int            decor_find(const char* name);   // 0 if unknown; old names of renamed pieces work
+// The art's file name (props/<file>.png), which for a renamed piece isn't its name.
+const char*    decor_art_file(const PropDef* p);
 int            decor_tiles_wide(int id);   // how many tiles it takes up
 // One of the wall pieces drawn from the tileset rather than props/ or animated/.
 int            decor_is_wall_tile(int id);

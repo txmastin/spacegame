@@ -7,7 +7,7 @@
    stations. Both cost money and take in-game time. No graphics here. */
 
 typedef struct {
-    StationDest via;       // DEST_TRAM or DEST_SHUTTLE
+    StationDest via;       // DEST_TRAM (between stations, you fly yourself)
     int  station;          // where you end up
     int  district;
     int  fare;

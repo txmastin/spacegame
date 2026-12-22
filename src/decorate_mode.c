@@ -67,7 +67,7 @@ static int undo_count = 0;
 static int dirty[GEO_STATION_COUNT];
 static int changes = 0;   // counts every change to the map, for knowing what is stale
 
-static char message[128];
+static char message[168];
 static Uint32 message_until = 0;
 
 static void say(const char* text) {
@@ -895,7 +895,7 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
         const Person* p = people_get(sel_person);
         int px, py;
         people_tile(sel_person, &px, &py);
-        snprintf(line, sizeof(line), "%s, %s: by %s at %d, %d%s", p->name, p->title, clock_is_night() ? "night" : "day",
+        snprintf(line, sizeof(line), "%s%s%s: by %s at %d, %d%s", p->name, p->title[0] ? ", " : "", p->title, clock_is_night() ? "night" : "day",
                  px, py, hold == HOLD_SOMEONE ? "  (moving)" : "");
         draw_text(r, font, line, 40, 62, white, 0);
     } else if (hold != HOLD_NONE) {

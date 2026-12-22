@@ -1,4 +1,6 @@
 #include "deck_art.h"
+#include "story.h"
+#include "refine.h"
 #include "station_draw.h"
 #include "station_map.h"
 #include "people.h"
@@ -199,7 +201,7 @@ static const Building* building_of(int x, int y) {
 /* ---- props from the catalogue (decor.h) ---- */
 
 static Art* prop_art(const PropDef* p) {
-    return p->frames ? art("animated/%s_strip.png", p->name) : art("props/%s.png", p->name);
+    return p->frames ? art("animated/%s_strip.png", decor_art_file(p)) : art("props/%s.png", decor_art_file(p));
 }
 
 // One prop with the middle of its bottom edge at (cx, bottom), animated if it is.
@@ -394,6 +396,7 @@ static Floor floor_at(int x, int y) {
     switch (b->kind) {
         case BUILDING_RESIDENCE: return FLOOR_CARPET;
         case BUILDING_FOR_SALE:  return FLOOR_DECK_DARK;
+        case BUILDING_HOSTEL:    return FLOOR_CARPET;
         case BUILDING_SHOP:
             switch (b->dest) {
                 case DEST_LOUNGE:    return FLOOR_CHECKER;
@@ -492,12 +495,13 @@ static const char* const PAD_NAMES[9] = { "tl", "t", "tr", "l", "c", "r", "bl", 
 static void draw_pad(SDL_Renderer* r, int x, int y, int sx, int sy) {
     draw_floor(r, x, y, sx, sy, FLOOR_TREAD);
     int b = station_map_berth_at(x, y);
-    if (b < 0) return;   // the plating between two pads
+    if (b < 0) return;
+    // Marked out in hazard stripes, round the pad's edge.
     int x0, y0, x1, y1;
     station_map_berth_rect(b, &x0, &y0, &x1, &y1);
     int col = x == x0 ? 0 : x == x1 ? 2 : 1;
     int row = y == y0 ? 0 : y == y1 ? 2 : 1;
-    put(r, art("tileset/tiles/pad_%s.png", PAD_NAMES[row * 3 + col]), sx, sy);
+    put(r, art("tileset/tiles/hazard_%s.png", PAD_NAMES[row * 3 + col]), sx, sy);
 }
 /* ---- the tile pass ---- */
 
@@ -517,7 +521,9 @@ static SDL_Color counter_accent(StationDest dest) {
         case DEST_LOUNGE:    return (SDL_Color){ 170, 110,  70, 255 };
         case DEST_HANGAR:    return (SDL_Color){  70, 220, 200, 255 };
         case DEST_TRAM:      return (SDL_Color){ 230,  90,  90, 255 };
-        case DEST_SHUTTLE:   return (SDL_Color){ 170, 120, 230, 255 };
+        case DEST_POST:      return (SDL_Color){ 230, 170,  80, 255 };
+        case DEST_ASCENSION: return (SDL_Color){ 170, 120, 230, 255 };
+        case DEST_BROKER:    return (SDL_Color){ 110, 200, 130, 255 };
         case DEST_ARMORY:    return (SDL_Color){ 200,  70,  60, 255 };
         case DEST_AUTHORITY: return (SDL_Color){  90, 140, 230, 255 };
         case DEST_HELION:    return (SDL_Color){ 120, 220, 240, 255 };
@@ -1076,6 +1082,13 @@ void deck_art_props_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, 
         palette = palette_of(x, row);
         int id = station_map_prop(x, row);
         if (id == PROP_COVERED) continue;
+        // An ore refiner, spinning while it has ore to do.
+        int refiner = station_map_refiner_at(x, row);
+        if (refiner >= 0) {
+            static int still = -1, spinning = -1;
+            if (still < 0) { still = decor_find("refiner"); spinning = decor_find("centrifuge_spin"); }
+            id = refine_waiting(station_map_current(), refiner) > 0 ? spinning : still;
+        }
         if (!id && x < x0) continue;
         int nudge = station_map_decor_nudge(x, row, DECOR_PROP);
         sx += NUDGE_X(nudge) * QUARTER;
@@ -1424,7 +1437,16 @@ static int dyeable(Uint32 rgb) {
     return mx >= 56 && (mx - mn) * 100 >= mx * 20;
 }
 
-static Uint32 recolor(Uint32 rgb, int skin_shift, int hue) {
+// Hair gone silver: its colour taken out, and lifted toward white.
+static Uint32 silver(Uint32 rgb) {
+    int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+    int l = (r * 30 + g * 59 + b * 11) / 100;
+    int v = 120 + l * 135 / 255;
+    int cool = v + 8 > 255 ? 255 : v + 8;   // a little blue in it
+    return ((Uint32)v << 16) | ((Uint32)v << 8) | (Uint32)cool;
+}
+
+static Uint32 recolor(Uint32 rgb, int skin_shift, int hue, int silvered) {
     int i = skin_index(rgb);
     if (i >= 0) {
         if (!skin_shift) return rgb;
@@ -1433,12 +1455,13 @@ static Uint32 recolor(Uint32 rgb, int skin_shift, int hue) {
         if (i >= SKIN_RAMP_LEN) i = SKIN_RAMP_LEN - 1;
         return SKIN_RAMP[i];
     }
+    if (silvered && !is_face_detail(rgb) && dyeable(rgb)) return silver(rgb);
     if (hue && !is_face_detail(rgb) && dyeable(rgb)) return turn_hue(rgb, hue);
     return rgb;
 }
 
 // One strip for one appearance: dir 0 down, 1 up, 2 right, 3 left (mirrored).
-static SDL_Texture* build_strip(const Appearance* a, int walking, int dir, int* w) {
+static SDL_Surface* build_strip_pixels(const Appearance* a, int walking, int dir) {
     int src_dir = dir == 3 ? 2 : dir;
     SDL_Surface* body = crew_pixels(a->body, walking, src_dir);
     SDL_Surface* head = crew_pixels(a->head, walking, src_dir);
@@ -1463,7 +1486,8 @@ static SDL_Texture* build_strip(const Appearance* a, int walking, int dir, int* 
             Uint32 p = y < from->h ? pixel(from, fx, y) : 0;
             Uint32 alpha = p & 0xFF000000u;
             if (alpha) p = alpha | recolor(p & 0xFFFFFF, in_head ? head_shift : body_shift,
-                                           in_head ? a->hair_hue : a->outfit_hue);
+                                           in_head ? a->hair_hue : a->outfit_hue,
+                                           in_head && (a->flags & APPEAR_SILVER_HAIR));
             int ox = dir == 3 ? out->w - 1 - x : x;
             row[ox] = p;
         }
@@ -1471,7 +1495,12 @@ static SDL_Texture* build_strip(const Appearance* a, int walking, int dir, int* 
     SDL_UnlockSurface(out);
     SDL_UnlockSurface(head);
     SDL_UnlockSurface(body);
+    return out;
+}
 
+static SDL_Texture* build_strip(const Appearance* a, int walking, int dir, int* w) {
+    SDL_Surface* out = build_strip_pixels(a, walking, dir);
+    if (!out) return NULL;
     SDL_Texture* t = SDL_CreateTextureFromSurface(renderer_seen, out);
     if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     *w = out->w;
@@ -1495,7 +1524,7 @@ static Built built[BUILT_MAX];
 
 static int same_look(const Appearance* a, const Appearance* b) {
     return a->head == b->head && a->body == b->body && a->skin == b->skin &&
-           a->hair_hue == b->hair_hue && a->outfit_hue == b->outfit_hue;
+           a->hair_hue == b->hair_hue && a->outfit_hue == b->outfit_hue && a->flags == b->flags;
 }
 
 static SDL_Texture* strip_for(const Appearance* a, int walking, int dir, int* w) {
@@ -1530,6 +1559,8 @@ Appearance deck_art_person_appearance(int person) {
     unsigned seed = 2166136261u ^ (unsigned)person;
     if (p) for (const char* c = p->name; *c; c++) seed = (seed ^ (unsigned char)*c) * 16777619u;
     // Some jobs come with a uniform.
+    Appearance cast = appearance_random(seed);
+    if (story_look(person, &cast)) return cast;   // a written quest's people dress the part
     if (p && strcmp(p->title, "Bartender") == 0) return appearance_random_in(seed, LOOK_COOK);
     if (p && strcmp(p->title, "Armorer") == 0)   return appearance_random_in(seed, LOOK_SECURITY);
     return appearance_random(seed);
@@ -1537,6 +1568,11 @@ Appearance deck_art_person_appearance(int person) {
 
 void deck_art_character(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
                         int walking, Uint32 phase, SDL_Color tint) {
+    deck_art_character_posed(r, sx, sy, look, facing, walking, phase, tint, 0, 0, 0);
+}
+
+void deck_art_character_posed(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
+                              int walking, Uint32 phase, SDL_Color tint, int lift, int dw, int dh) {
     renderer_seen = r;
     int dir = facing == FACE_DOWN ? 0 : facing == FACE_UP ? 1 : facing == FACE_RIGHT ? 2 : 3;
     int w = 0;
@@ -1549,14 +1585,29 @@ void deck_art_character(SDL_Renderer* r, int sx, int sy, const Appearance* look,
     int frame = (int)(((SDL_GetTicks() + phase) / ms) % (Uint32)frames);
     if (dir == 3) frame = frames - 1 - frame;   // the mirrored strip runs backwards
 
-    // A soft shadow at the feet.
+    // A soft shadow at the feet: it stays on the deck when they hop.
     fill(r, sx, sy, 3, 14, 10, 2, (SDL_Color){ 0, 0, 0, 70 });
 
+    // Stretched about the feet, which stay put; lifted clear of the deck.
     SDL_Rect src = { frame * 16, 0, 16, 32 };
-    SDL_Rect dst = { sx, sy + TILE_SCREEN - 32 * TILE_SCALE, 16 * TILE_SCALE, 32 * TILE_SCALE };
+    SDL_Rect dst = { sx - dw / 2, sy + TILE_SCREEN - 32 * TILE_SCALE - dh - lift,
+                     16 * TILE_SCALE + dw, 32 * TILE_SCALE + dh };
     SDL_SetTextureColorMod(t, tint.r, tint.g, tint.b);
     SDL_RenderCopy(r, t, &src, &dst);
     SDL_SetTextureColorMod(t, 255, 255, 255);
+}
+
+SDL_Surface* deck_art_character_still(const Appearance* look) {
+    SDL_Surface* strip = build_strip_pixels(look, 0, 0);
+    if (!strip) return NULL;
+    SDL_Surface* one = SDL_CreateRGBSurfaceWithFormat(0, 16, 32, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (one) {
+        SDL_Rect src = { 0, 0, 16, 32 };
+        SDL_SetSurfaceBlendMode(strip, SDL_BLENDMODE_NONE);
+        SDL_BlitSurface(strip, &src, one, NULL);
+    }
+    SDL_FreeSurface(strip);
+    return one;
 }
 
 void deck_art_sleeper(SDL_Renderer* r, int sx, int sy, const Appearance* look) {

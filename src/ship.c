@@ -40,72 +40,196 @@ static Uint32 last_regen_tick = 0;
 /* The line-up. Price and hull climb all the way up; guns and auxiliaries do
    not move in step, because the hulls have different jobs -- the torpedo boat
    and the support ship carry payload where the bomber carries guns. Four
-   hardpoints and eight auxiliaries are the ceilings the arrays are sized for.
+   hardpoints and nine auxiliaries are the ceilings the arrays are sized for.
    The Scout keeps two hardpoints: the free starter has to be able to carry a
    cannon beside the laser it comes with. The capitals are drawn from 128px
-   frames, so at the shared PIXEL_SCALE they are twice the size on screen. */
+   frames, so at the shared PIXEL_SCALE they are twice the size on screen.
+   Slot sizes are 1 small, 2 medium, 3 large; the big guns sit on the nose. */
 static const ShipClassDef SHIP_CLASSES[SHIP_CLASS_COUNT] = {
-    { "Scout",          3200, 2, 2,  90, 17,
+    { "Scout",          3200, 2, 3,  90, 17,
       HULL_ART("Scout", 64),        SHIELD_ART("Scout", 64, 14),
-      ART_BULLET,     ART_RAY },
+      ART_BULLET,     ART_RAY,
+      {1,1}, {1,1,1}, 1, 1.0f  },
 
-    { "Fighter",        6500, 2, 3, 120, 19,
+    { "Fighter",        6500, 2, 4, 120, 19,
       HULL_ART("Fighter", 64),      SHIELD_ART("Fighter", 64, 10),
-      ART_BULLET,     ART_RAY },
+      ART_BULLET,     ART_RAY,
+      {2,1}, {1,1,1,1}, 1, 1.15f  },
 
-    { "Bomber",        11000, 3, 3, 160, 23,
+    { "Bomber",        11000, 3, 4, 160, 23,
       HULL_ART("Bomber", 64),       SHIELD_ART("Bomber", 64, 6),
-      ART_BIG_BULLET, ART_RAY },
+      ART_BIG_BULLET, ART_RAY,
+      {2,2,1}, {2,1,1,1}, 2, 1.6f  },
 
-    { "Torpedo Ship",  15000, 2, 4, 190, 26,
+    { "Torpedo Ship",  15000, 2, 5, 190, 26,
       HULL_ART("Torpedo Ship", 64), SHIELD_ART("Torpedo Ship", 64, 10),
-      ART_TORPEDO,    ART_RAY },
+      ART_TORPEDO,    ART_RAY,
+      {3,1}, {2,2,1,1,1}, 2, 1.8f  },
 
-    { "Frigate",       24000, 3, 5, 240, 29,
+    { "Frigate",       24000, 3, 6, 240, 29,
       HULL_ART("Frigate", 64),      SHIELD_ART("Frigate", 64, 40),
-      ART_BIG_BULLET, ART_RAY },
+      ART_BIG_BULLET, ART_RAY,
+      {2,2,2}, {2,2,1,1,1,1}, 2, 2.4f  },
 
-    { "Support ship",  30000, 2, 6, 220, 21,
+    { "Support ship",  30000, 2, 7, 220, 21,
       HULL_ART("Support ship", 64), NO_SHIELD,
-      ART_BULLET,     ART_RAY },
+      ART_BULLET,     ART_RAY,
+      {1,1}, {3,2,2,1,1,1,1}, 2, 2.2f  },
 
-    { "Battlecruiser", 48000, 4, 7, 340, 62,
+    { "Battlecruiser", 48000, 4, 8, 340, 62,
       HULL_ART("Battlecruiser", 128), SHIELD_ART("Battlecruiser", 128, 16),
-      ART_BIG_BULLET, ART_RAY },
+      ART_BIG_BULLET, ART_RAY,
+      {3,3,2,2}, {3,2,2,2,1,1,1,1}, 3, 3.5f  },
 
-    { "Dreadnought",   75000, 4, 8, 460, 69,
+    { "Dreadnought",   75000, 4, 9, 460, 69,
       HULL_ART("Dreadnought", 128), SHIELD_ART("Dreadnought", 128, 10),
-      ART_BIG_BULLET, ART_RAY },
+      ART_BIG_BULLET, ART_RAY,
+      {3,3,3,2}, {3,3,2,2,2,1,1,1,1}, 3, 4.5f  },
 };
 
-/* Shield capacity and regeneration per installed mark (index 0 = none). */
-static const int SHIELD_CAPACITY[AUX_MAX_LEVEL + 1] = { 0, 20, 45, 45 };
-static const int SHIELD_REGEN_PER_SEC[AUX_MAX_LEVEL + 1] = { 0, 6, 10, 10 };
+/* ---------- styles: each class in each shipwright's art ---------- */
+
+#define NAIRAN_DIR   "assets/Foozle_2DS0013_Void_EnemyFleet_2/Nairan"
+#define NAUTOLAN_DIR "assets/Foozle_2DS0014_Void_EnemyFleet_3/Nautolan"
+
+static const char* const STYLE_NAMES[SHIP_STYLE_COUNT] = { "Kla'ed", "Nairan", "Nautolan" };
+
+const char* ship_style_name(int style) {
+    return style >= 0 && style < SHIP_STYLE_COUNT ? STYLE_NAMES[style] : STYLE_NAMES[0];
+}
+
+/* Each pack's name for each class, in SHIP_CLASSES order, and the frames in
+   its shield strip (0: it has none). The packs don't quite agree on names. */
+static const char* const STYLE_CLASS_NAME[SHIP_STYLE_COUNT][SHIP_CLASS_COUNT] = {
+    { "Scout", "Fighter", "Bomber", "Torpedo Ship", "Frigate", "Support ship", "Battlecruiser", "Dreadnought" },
+    { "Scout", "Fighter", "Bomber", "Torpedo Ship", "Frigate", "Support Ship", "Battlecruiser", "Dreadnought" },
+    { "Scout", "Fighter", "Bomber", "Torpedo Ship", "Frigate", "Support",      "Battlecruiser", "Dreadnought" },
+};
+static const int SHIELD_FRAMES[SHIP_STYLE_COUNT][SHIP_CLASS_COUNT] = {
+    { 14, 10,  6, 10, 40, 0, 16, 10 },
+    { 18, 20, 10,  8,  8, 0,  8,  8 },
+    { 13, 10, 10,  8, 36, 0, 11, 20 },
+};
+
+static int look_ok(int look) { return look >= 0 && look < SHIP_LOOK_COUNT; }
+
+int ship_look_of(const Ship* ship) {
+    if (!ship) return 0;
+    int style = ship->style >= 0 && ship->style < SHIP_STYLE_COUNT ? ship->style : 0;
+    return SHIP_LOOK(ship->ship_class, style);
+}
+
+static char look_paths[SHIP_LOOK_COUNT][3][192];   // hull, shield, engine
+static SpriteSheet look_hull[SHIP_LOOK_COUNT], look_shield[SHIP_LOOK_COUNT];
+static int look_made[SHIP_LOOK_COUNT];
+
+static void make_look(int look) {
+    if (look_made[look]) return;
+    look_made[look] = 1;
+    ShipClass cls = SHIP_LOOK_CLASS(look);
+    int style = SHIP_LOOK_STYLE(look);
+    const char* n = STYLE_CLASS_NAME[style][cls];
+    int size = SHIP_CLASSES[cls].hull.frame_w;
+    char* hull = look_paths[look][0];
+    char* shield = look_paths[look][1];
+    char* engine = look_paths[look][2];
+    size_t len = sizeof(look_paths[0][0]);
+    switch (style) {
+        case SHIP_STYLE_NAIRAN:
+            snprintf(hull, len, NAIRAN_DIR "/Designs - Base/PNGs/Nairan - %s - Base.png", n);
+            snprintf(shield, len, NAIRAN_DIR "/Shields/PNGs/Nairan - %s - Shield.png", n);
+            snprintf(engine, len, NAIRAN_DIR "/Engine Effects/PNGs/Nairan - %s - Engine.png", n);
+            break;
+        case SHIP_STYLE_NAUTOLAN:
+            if (cls == SHIP_CLASS_TORPEDO)   // the one file without "- Base"
+                snprintf(hull, len, NAUTOLAN_DIR "/Designs - Base/PNGs/Nautolan Ship - %s.png", n);
+            else
+                snprintf(hull, len, NAUTOLAN_DIR "/Designs - Base/PNGs/Nautolan Ship - %s - Base.png", n);
+            snprintf(shield, len, NAUTOLAN_DIR "/Shields/PNGs/Nautolan Ship - %s - Shield.png", n);
+            snprintf(engine, len, NAUTOLAN_DIR "/Engine Effects/PNGs/Nautolan Ship - %s - Engine Effect.png", n);
+            break;
+        default:
+            snprintf(hull, len, KLAED "/Base/PNGs/Kla'ed - %s - Base.png", n);
+            snprintf(shield, len, KLAED "/Shield/PNGs/Kla'ed - %s - Shield.png", n);
+            snprintf(engine, len, KLAED "/Engine/PNGs/Kla'ed - %s - Engine.png", n);
+            break;
+    }
+    look_hull[look] = (SpriteSheet){ hull, size, size, 1, 0 };
+    int frames = SHIELD_FRAMES[style][cls];
+    // One Nautolan frigate strip is drawn a pixel short: 63 square.
+    int fsize = (style == SHIP_STYLE_NAUTOLAN && cls == SHIP_CLASS_FRIGATE) ? 63 : size;
+    look_shield[look] = frames ? (SpriteSheet){ shield, fsize, fsize, frames, 70 } : (SpriteSheet){ NULL, 0, 0, 0, 0 };
+}
+
+const SpriteSheet* ship_look_hull(int look) {
+    if (!look_ok(look)) look = 0;
+    make_look(look);
+    return &look_hull[look];
+}
+
+const SpriteSheet* ship_look_shield(int look) {
+    if (!look_ok(look)) look = 0;
+    make_look(look);
+    return &look_shield[look];
+}
+
+const char* ship_look_engine(int look) {
+    if (!look_ok(look)) look = 0;
+    make_look(look);
+    return look_paths[look][2];
+}
+
+/* ---------- what each part does, by size (index 0 = none) ---------- */
+
+static const int   SHIELD_CAPACITY[SIZE_COUNT]      = { 0, 20, 45, 80 };
+static const int   SHIELD_REGEN_PER_SEC[SIZE_COUNT] = { 0,  6, 10, 15 };
 #define SHIELD_RECHARGE_DELAY_MS 3500
 
-// Reach of the mining laser per installed auto-miner mark (index 0 = none).
-static const float AUTO_MINER_RANGE[AUX_MAX_LEVEL + 1] = {
-    MINING_RANGE_BASE, 140.0f, 190.0f, 250.0f
-};
-static const float LIMPET_RANGE[AUX_MAX_LEVEL + 1] = { 0.0f, 260.0f, 420.0f, 420.0f };
-static const int   LIMPET_DRONES[AUX_MAX_LEVEL + 1] = { 0, 1, 2, 2 };
+// Reach of the mining laser per auto-miner size.
+static const float AUTO_MINER_RANGE[SIZE_COUNT] = { MINING_RANGE_BASE, 140.0f, 190.0f, 250.0f };
+static const float ROVER_RANGE[SIZE_COUNT]      = { 0.0f, 260.0f, 420.0f, 560.0f };
+static const int   ROVER_DRONES[SIZE_COUNT]     = { 0, 1, 2, 3 };
 
-/* The outfitter's stock: parts only. Hulls are the shipyard's business. */
-static const StoreItem STORE[] = {
-    { "Mining Laser",      600, STORE_MODULE, MODULE_MINING_LASER, AUX_NONE,        0, SHIP_CLASS_SCOUT,  0 },
-    { "Cannon",           1500, STORE_MODULE, MODULE_CANNON,       AUX_NONE,        0, SHIP_CLASS_SCOUT,  0 },
-    { "Cannon Ammo x50",   250, STORE_AMMO,   MODULE_NONE,         AUX_NONE,        0, SHIP_CLASS_SCOUT, 50 },
-    { "Auto-Miner Mk1",   1200, STORE_AUX,    MODULE_NONE,         AUX_AUTO_MINER,  1, SHIP_CLASS_SCOUT,  0 },
-    { "Auto-Miner Mk2",   3000, STORE_AUX,    MODULE_NONE,         AUX_AUTO_MINER,  2, SHIP_CLASS_SCOUT,  0 },
-    { "Auto-Miner Mk3",   6000, STORE_AUX,    MODULE_NONE,         AUX_AUTO_MINER,  3, SHIP_CLASS_SCOUT,  0 },
-    { "Auto-Limpet Mk1",   900, STORE_AUX,    MODULE_NONE,         AUX_AUTO_LIMPET, 1, SHIP_CLASS_SCOUT,  0 },
-    { "Auto-Limpet Mk2",  2200, STORE_AUX,    MODULE_NONE,         AUX_AUTO_LIMPET, 2, SHIP_CLASS_SCOUT,  0 },
-    { "Ammo Fab Mk1",     1400, STORE_AUX,    MODULE_NONE,         AUX_AMMO_FAB,    1, SHIP_CLASS_SCOUT,  0 },
-    { "Ammo Fab Mk2",     3200, STORE_AUX,    MODULE_NONE,         AUX_AMMO_FAB,    2, SHIP_CLASS_SCOUT,  0 },
-    { "Shield Mk1",       1100, STORE_AUX,    MODULE_NONE,         AUX_SHIELD,      1, SHIP_CLASS_SCOUT,  0 },
-    { "Shield Mk2",       2600, STORE_AUX,    MODULE_NONE,         AUX_SHIELD,      2, SHIP_CLASS_SCOUT,  0 },
+// Kilowatts. A Power System gives; everything else takes.
+static const int POWER_SUPPLY[SIZE_COUNT] = { 0, 12, 22, 36 };
+static const int MODULE_DRAW[MODULE_COUNT][SIZE_COUNT] = {
+    [MODULE_MINING_LASER] = { 0, 2, 3, 5 },
+    [MODULE_CANNON]       = { 0, 3, 5, 8 },
+    [MODULE_BEAM_LASER]   = { 0, 4, 7, 11 },
+    [MODULE_AUTOCANNON]   = { 0, 3, 5, 8 },
+    [MODULE_FLAK]         = { 0, 3, 5, 8 },
+    [MODULE_RAILGUN]      = { 0, 6, 10, 15 },
+    [MODULE_PLASMA]       = { 0, 5, 8, 12 },
+    [MODULE_SPINNER]      = { 0, 3, 5, 8 },
+    [MODULE_WAVE]         = { 0, 6, 9, 13 },
+    [MODULE_ION]          = { 0, 5, 8, 11 },
+    [MODULE_ARC]          = { 0, 6, 9, 13 },
+    [MODULE_ROCKET_POD]   = { 0, 2, 3, 5 },
+    [MODULE_SEEKER]       = { 0, 3, 4, 6 },
+    [MODULE_TORPEDO]      = { 0, 3, 5, 7 },
+    [MODULE_BOMB_RACK]    = { 0, 2, 3, 5 },
 };
-static const int STORE_SIZE = (int)(sizeof(STORE) / sizeof(STORE[0]));
+static const int AUX_DRAW[AUX_COUNT][SIZE_COUNT] = {
+    [AUX_AUTO_MINER] = { 0, 1, 2, 3 },
+    [AUX_ROVER]      = { 0, 2, 3, 4 },
+    [AUX_AMMO_FAB]   = { 0, 2, 3, 5 },
+    [AUX_SHIELD]     = { 0, 3, 5, 8 },
+    [AUX_REFINER]    = { 0, 2, 4, 6 },
+    [AUX_POINT_DEFENSE] = { 0, 3, 5, 7 },
+    [AUX_EMP]        = { 0, 3, 4, 6 },
+    [AUX_CLOAK]      = { 0, 4, 6, 8 },
+    [AUX_BLINK]      = { 0, 3, 4, 6 },
+    [AUX_SCANNER]    = { 0, 1, 2, 3 },
+    [AUX_DECOY]      = { 0, 2, 3, 4 },
+    [AUX_CHAFF]      = { 0, 2, 3, 4 },
+    [AUX_OVERDRIVE]  = { 0, 4, 6, 9 },
+    [AUX_BARRIER]    = { 0, 4, 6, 8 },
+};
+static const int THRUSTER_DRAW[SIZE_COUNT] = { 0, 2, 4, 7 };
+
+/* Thruster push, divided by the hull's mass for its acceleration. A Scout on
+   small thrusters handles as every ship did before thrusters were parts. */
+static const float THRUST[SIZE_COUNT] = { 0.0f, 0.10f, 0.22f, 0.40f };
 
 /* ---------- names ---------- */
 
@@ -113,19 +237,103 @@ const char* module_name(ModuleType type) {
     switch (type) {
         case MODULE_MINING_LASER: return "Mining Laser";
         case MODULE_CANNON:       return "Cannon";
+        case MODULE_BEAM_LASER:   return "Beam Laser";
+        case MODULE_AUTOCANNON:   return "Autocannon";
+        case MODULE_FLAK:         return "Flak Cannon";
+        case MODULE_RAILGUN:      return "Railgun";
+        case MODULE_PLASMA:       return "Plasma Caster";
+        case MODULE_SPINNER:      return "Spin Driver";
+        case MODULE_WAVE:         return "Wave Emitter";
+        case MODULE_ION:          return "Ion Pulser";
+        case MODULE_ARC:          return "Arc Projector";
+        case MODULE_ROCKET_POD:   return "Rocket Pod";
+        case MODULE_SEEKER:       return "Seeker Launcher";
+        case MODULE_TORPEDO:      return "Torpedo Tube";
+        case MODULE_BOMB_RACK:    return "Bomb Rack";
         default:                  return "-- empty --";
     }
 }
 
+static const char* aux_base_name(AuxType type) {
+    switch (type) {
+        case AUX_AUTO_MINER: return "Auto-Miner";
+        case AUX_ROVER:      return "Rover Drone";
+        case AUX_AMMO_FAB:   return "Ammo Fab";
+        case AUX_SHIELD:     return "Shield";
+        case AUX_REFINER:    return "Ore Refiner";
+        case AUX_POINT_DEFENSE: return "Point Defense";
+        case AUX_EMP:        return "EMP Burst";
+        case AUX_CLOAK:      return "Cloak";
+        case AUX_BLINK:      return "Blink Drive";
+        case AUX_SCANNER:    return "Sensor";
+        case AUX_DECOY:      return "Holo Decoy";
+        case AUX_CHAFF:      return "Chaff Launcher";
+        case AUX_OVERDRIVE:  return "Overdrive";
+        case AUX_BARRIER:    return "Barrier";
+        default:             return "-- empty --";
+    }
+}
+
+char size_letter(int size) {
+    return size == SIZE_S ? 'S' : size == SIZE_M ? 'M' : size == SIZE_L ? 'L' : '-';
+}
+
 const char* aux_name(AuxType type, int level) {
     static char buffer[32];
-    switch (type) {
-        case AUX_AUTO_MINER:  snprintf(buffer, sizeof(buffer), "Auto-Miner Mk%d", level);  return buffer;
-        case AUX_AUTO_LIMPET: snprintf(buffer, sizeof(buffer), "Auto-Limpet Mk%d", level); return buffer;
-        case AUX_AMMO_FAB:    snprintf(buffer, sizeof(buffer), "Ammo Fab Mk%d", level);    return buffer;
-        case AUX_SHIELD:      snprintf(buffer, sizeof(buffer), "Shield Mk%d", level);      return buffer;
-        default:              return "-- empty --";
+    if (type == AUX_NONE) return "-- empty --";
+    snprintf(buffer, sizeof(buffer), "%s (%c)", aux_base_name(type), size_letter(level));
+    return buffer;
+}
+
+const char* part_base_name(PartSpec part) {
+    if (part.type == 0) return "-- empty --";
+    switch (part.cls) {
+        case SLOT_HARDPOINT: return module_name((ModuleType)part.type);
+        case SLOT_AUX:       return aux_base_name((AuxType)part.type);
+        case SLOT_POWER:     return "Power System";
+        case SLOT_THRUSTER:  return "Thrusters";
     }
+    return "?";
+}
+
+const char* part_name(PartSpec part) {
+    static char buffer[4][40];
+    static int next = 0;
+    if (part.type == 0) return "-- empty --";
+    char* out = buffer[next++ & 3];   // a few at once, for one line of text
+    snprintf(out, 40, "%s (%c)", part_base_name(part), size_letter(part.size));
+    return out;
+}
+
+const char* slot_class_name(SlotClass cls) {
+    switch (cls) {
+        case SLOT_HARDPOINT: return "Hardpoint";
+        case SLOT_AUX:       return "Auxiliary";
+        case SLOT_POWER:     return "Power";
+        case SLOT_THRUSTER:  return "Thrusters";
+        default:             return "?";
+    }
+}
+
+static int clamp_size(int size) { return size < 0 ? 0 : size >= SIZE_COUNT ? SIZE_COUNT - 1 : size; }
+
+int part_power_draw(PartSpec part) {
+    if (part.type == 0) return 0;
+    int z = clamp_size(part.size);
+    switch (part.cls) {
+        case SLOT_HARDPOINT: return part.type < MODULE_COUNT ? MODULE_DRAW[part.type][z] : 0;
+        case SLOT_AUX:       return part.type < AUX_COUNT ? AUX_DRAW[part.type][z] : 0;
+        case SLOT_THRUSTER:  return THRUSTER_DRAW[z];
+        default:             return 0;
+    }
+}
+
+int part_power_supply(PartSpec part) {
+    return (part.cls == SLOT_POWER && part.type) ? POWER_SUPPLY[clamp_size(part.size)] : 0;
+}
+
+float part_thrust(PartSpec part) {
+    return (part.cls == SLOT_THRUSTER && part.type) ? THRUST[clamp_size(part.size)] : 0.0f;
 }
 
 const ShipClassDef* ship_class_def(ShipClass cls) {
@@ -184,13 +392,23 @@ void ship_fleet_set_active(int index) {
     if (slot >= 0) world.ships.active = slot;
 }
 
+// "Nairan Scout": the style, then the class.
+static const char* styled_name(ShipClass cls, int style) {
+    static char names[4][48];
+    static int next = 0;
+    char* out = names[next];
+    next = (next + 1) % 4;
+    snprintf(out, sizeof(names[0]), "%s %s", ship_style_name(style), ship_class_def(cls)->name);
+    return out;
+}
+
 const char* ship_fleet_name(int index) {
     Ship* s = ship_fleet_get(index);
-    return s ? ship_class_def(s->ship_class)->name : "";
+    return s ? styled_name(s->ship_class, s->style) : "";
 }
 
 const char* ship_class_name(void) {
-    return ship_is_owned() ? ship_class_def(ship_get()->ship_class)->name : "-- none --";
+    return ship_is_owned() ? styled_name(ship_get()->ship_class, ship_get()->style) : "-- none --";
 }
 
 int ship_hit_size(void) {
@@ -202,67 +420,205 @@ int ship_hit_size(void) {
 int ship_hardpoint_count(void) { return ship_is_owned() ? ship_get()->hardpoint_count : 0; }
 int ship_aux_slot_count(void)  { return ship_is_owned() ? ship_get()->aux_slot_count : 0; }
 
-/* ---------- parts accounting, across the whole fleet ---------- */
+/* ---------- storage ---------- */
 
-static int equipped_count(ModuleType type) {
-    int count = 0;
-    for (int s = 0; s < FLEET_MAX; s++) {
-        if (!world.ships.fleet[s].owned) continue;
-        for (int i = 0; i < world.ships.fleet[s].hardpoint_count; i++)
-            if (world.ships.fleet[s].hardpoint[i] == type) count++;
-    }
-    return count;
+int ship_storage_count(void) { return world.ships.stored_count; }
+
+const PartSpec* ship_storage_get(int index) {
+    if (index < 0 || index >= world.ships.stored_count) return NULL;
+    return &world.ships.stored[index];
 }
 
-// A module can go on a hardpoint only if a spare is sitting in storage.
-static int module_available(ModuleType type) {
-    if (type == MODULE_NONE) return 1;
-    return world.ships.owned_modules[type] - equipped_count(type) > 0;
+static int same_part(PartSpec a, PartSpec b) {
+    return a.cls == b.cls && a.type == b.type && a.size == b.size;
 }
 
-// An auxiliary is a single unit: fitted to one ship at a time, fleet-wide.
-static int aux_fitted_elsewhere(AuxType type, const Ship* except, int except_slot) {
-    for (int s = 0; s < FLEET_MAX; s++) {
-        if (!world.ships.fleet[s].owned) continue;
-        for (int i = 0; i < world.ships.fleet[s].aux_slot_count; i++) {
-            if (&world.ships.fleet[s] == except && i == except_slot) continue;
-            if (world.ships.fleet[s].aux[i] == type) return 1;
-        }
+int ship_storage_has(PartSpec part) {
+    int n = 0;
+    for (int i = 0; i < world.ships.stored_count; i++) if (same_part(world.ships.stored[i], part)) n++;
+    return n;
+}
+
+static int store_part(PartSpec part) {
+    if (part.type == 0) return 1;
+    if (world.ships.stored_count >= STORAGE_MAX) return 0;
+    world.ships.stored[world.ships.stored_count++] = part;
+    return 1;
+}
+
+static PartSpec take_stored(int index) {
+    PartSpec part = world.ships.stored[index];
+    memmove(&world.ships.stored[index], &world.ships.stored[index + 1],
+            sizeof(PartSpec) * (size_t)(world.ships.stored_count - index - 1));
+    world.ships.stored_count--;
+    return part;
+}
+
+static int stored_index(PartSpec part) {
+    for (int i = 0; i < world.ships.stored_count; i++) if (same_part(world.ships.stored[i], part)) return i;
+    return -1;
+}
+
+/* ---------- slots ---------- */
+
+int ship_slot_count(const Ship* ship) {
+    return ship && ship->owned ? 2 + ship->hardpoint_count + ship->aux_slot_count : 0;
+}
+
+SlotClass ship_slot_class(const Ship* ship, int slot) {
+    if (slot == 0) return SLOT_POWER;
+    if (slot == 1) return SLOT_THRUSTER;
+    return slot - 2 < ship->hardpoint_count ? SLOT_HARDPOINT : SLOT_AUX;
+}
+
+int ship_slot_index(const Ship* ship, int slot) {
+    if (slot < 2) return 0;
+    return slot - 2 < ship->hardpoint_count ? slot - 2 : slot - 2 - ship->hardpoint_count;
+}
+
+int ship_slot_size(const Ship* ship, int slot) {
+    const ShipClassDef* def = ship_class_def(ship->ship_class);
+    int i = ship_slot_index(ship, slot);
+    switch (ship_slot_class(ship, slot)) {
+        case SLOT_HARDPOINT: return def->hardpoint_size[i] ? def->hardpoint_size[i] : SIZE_S;
+        case SLOT_AUX:       return def->aux_size[i] ? def->aux_size[i] : SIZE_S;
+        default:             return def->core_size ? def->core_size : SIZE_S;
     }
+}
+
+Fitted* ship_slot(Ship* ship, int slot) {
+    if (!ship || slot < 0 || slot >= ship_slot_count(ship)) return NULL;
+    int i = ship_slot_index(ship, slot);
+    switch (ship_slot_class(ship, slot)) {
+        case SLOT_POWER:     return &ship->power;
+        case SLOT_THRUSTER:  return &ship->thruster;
+        case SLOT_HARDPOINT: return &ship->hardpoint[i];
+        default:             return &ship->aux[i];
+    }
+}
+
+PartSpec ship_slot_part(const Ship* ship, int slot) {
+    PartSpec part = { (unsigned char)ship_slot_class(ship, slot), 0, 0 };
+    const Fitted* f = ship_slot((Ship*)ship, slot);
+    if (f && f->type) { part.type = f->type; part.size = f->size; }
+    return part;
+}
+
+/* ---------- power ---------- */
+
+int ship_power_supply_of(const Ship* ship) {
+    if (!ship || !ship->owned) return 0;
+    return part_power_supply(ship_slot_part(ship, 0));
+}
+
+int ship_power_draw_of(const Ship* ship) {
+    if (!ship || !ship->owned) return 0;
+    int draw = 0;
+    for (int s = 1; s < ship_slot_count(ship); s++) {
+        const Fitted* f = ship_slot((Ship*)ship, s);
+        if (f->type && f->on) draw += part_power_draw(ship_slot_part(ship, s));
+    }
+    return draw;
+}
+
+// After the supply drops: the last slots go dark first, the thrusters last.
+static void hold_to_budget(Ship* ship) {
+    for (int s = ship_slot_count(ship) - 1; s >= 1; s--) {
+        if (ship_power_draw_of(ship) <= ship_power_supply_of(ship)) return;
+        Fitted* f = ship_slot(ship, s);
+        if (f->type && f->on && part_power_draw(ship_slot_part(ship, s)) > 0) f->on = 0;
+    }
+}
+
+static int power_free(const Ship* ship) {
+    return ship_power_supply_of(ship) - ship_power_draw_of(ship);
+}
+
+/* ---------- fitting ---------- */
+
+int ship_part_fits(const Ship* ship, int slot, PartSpec part) {
+    if (!ship || slot < 0 || slot >= ship_slot_count(ship) || part.type == 0) return 0;
+    return part.cls == ship_slot_class(ship, slot) && part.size <= ship_slot_size(ship, slot);
+}
+
+// Puts `part` in the slot (which must be empty), on if the power allows.
+static int seat(Ship* ship, int slot, PartSpec part) {
+    Fitted* f = ship_slot(ship, slot);
+    f->type = part.type;
+    f->size = part.size;
+    f->on = 0;
+    if (slot == 0) {   // the Power System is always on; a smaller one sheds load
+        f->on = 1;
+        hold_to_budget(ship);
+        return 1;
+    }
+    if (part_power_draw(part) <= power_free(ship)) f->on = 1;
+    return f->on ? 1 : 2;
+}
+
+int ship_fit(Ship* ship, int slot, int stored) {
+    const PartSpec* want = ship_storage_get(stored);
+    if (!want || !ship_part_fits(ship, slot, *want)) return 0;
+    PartSpec part = take_stored(stored);
+    PartSpec old = ship_slot_part(ship, slot);
+    Fitted* f = ship_slot(ship, slot);
+    f->type = f->size = f->on = 0;
+    store_part(old);   // room: one just came out
+    return seat(ship, slot, part);
+}
+
+int ship_unfit(Ship* ship, int slot) {
+    Fitted* f = ship_slot(ship, slot);
+    if (!f || !f->type) return 0;
+    if (!store_part(ship_slot_part(ship, slot))) return 0;
+    f->type = f->size = f->on = 0;
+    hold_to_budget(ship);
+    return 1;
+}
+
+int ship_toggle(Ship* ship, int slot) {
+    Fitted* f = ship_slot(ship, slot);
+    if (!f || !f->type || slot == 0) return 0;
+    if (f->on) { f->on = 0; return 1; }
+    if (part_power_draw(ship_slot_part(ship, slot)) > power_free(ship)) return 0;
+    f->on = 1;
+    return 1;
+}
+
+// The emptiest-fitting empty slot for `part`: the smallest it fits in.
+static int empty_slot_for(const Ship* ship, PartSpec part) {
+    int best = -1;
+    for (int s = 0; s < ship_slot_count(ship); s++) {
+        if (!ship_part_fits(ship, s, part)) continue;
+        if (ship_slot_part(ship, s).type) continue;
+        if (best < 0 || ship_slot_size(ship, s) < ship_slot_size(ship, best)) best = s;
+    }
+    return best;
+}
+
+static int ship_has_aux_type(const Ship* ship, int type) {
+    for (int i = 0; i < ship->aux_slot_count; i++) if (ship->aux[i].type == type) return 1;
     return 0;
 }
 
-static int fit_aux_to(Ship* ship, AuxType type, int level) {
-    for (int i = 0; i < ship->aux_slot_count; i++) {
-        if (ship->aux[i] == type) { ship->aux_level[i] = level; return 1; }
-    }
-    for (int i = 0; i < ship->aux_slot_count; i++) {
-        if (ship->aux[i] == AUX_NONE && !aux_fitted_elsewhere(type, ship, i)) {
-            ship->aux[i] = type;
-            ship->aux_level[i] = level;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-// Bolts on whatever is spare, filling this hull's slots in order.
+/* A new hull takes spare parts from storage: guns first, the biggest that
+   fit, then one of each auxiliary it hasn't got. */
 static void refit_from_storage(Ship* ship) {
-    for (int i = 0; i < ship->hardpoint_count; i++) {
-        if (ship->hardpoint[i] != MODULE_NONE) continue;
-        for (int type = MODULE_NONE + 1; type < MODULE_COUNT; type++) {
-            if (!module_available((ModuleType)type)) continue;
-            ship->hardpoint[i] = (ModuleType)type;
-            break;
+    for (int s = 2; s < ship_slot_count(ship); s++) {
+        if (ship_slot_part(ship, s).type) continue;
+        int best = -1;
+        for (int i = 0; i < world.ships.stored_count; i++) {
+            PartSpec p = world.ships.stored[i];
+            if (!ship_part_fits(ship, s, p)) continue;
+            if (p.cls == SLOT_AUX && ship_has_aux_type(ship, p.type)) continue;
+            if (best < 0 || p.size > world.ships.stored[best].size) best = i;
         }
+        if (best >= 0) ship_fit(ship, s, best);
     }
-    for (int type = AUX_NONE + 1; type < AUX_COUNT; type++)
-        if (world.ships.owned_aux_level[type] > 0 && !aux_fitted_elsewhere((AuxType)type, NULL, -1))
-            fit_aux_to(ship, (AuxType)type, world.ships.owned_aux_level[type]);
 }
 
 // Adds a bare hull of `cls` to the fleet and makes it active. -1 if full.
-static int commission(ShipClass cls) {
+static int commission(ShipClass cls, int style) {
     int slot = -1;
     for (int i = 0; i < FLEET_MAX; i++) if (!world.ships.fleet[i].owned) { slot = i; break; }
     if (slot < 0) return -1;
@@ -273,10 +629,15 @@ static int commission(ShipClass cls) {
     memset(ship, 0, sizeof(*ship));
     ship->owned = 1;
     ship->ship_class = cls;
+    ship->style = style;
     ship->max_hull = def->max_hull;
     ship->hull = def->max_hull;
     ship->hardpoint_count = def->hardpoints;
     ship->aux_slot_count = def->aux_slots;
+
+    // Every hull leaves the yard able to fly: a Power System and thrusters of its size.
+    ship->power    = (Fitted){ CORE_PART, def->core_size, 1 };
+    ship->thruster = (Fitted){ CORE_PART, def->core_size, 1 };
 
     refit_from_storage(ship);
     world.ships.active = slot;
@@ -285,9 +646,7 @@ static int commission(ShipClass cls) {
 }
 
 void ship_init(void) {
-    memset(world.ships.fleet, 0, sizeof(world.ships.fleet));
-    memset(world.ships.owned_modules, 0, sizeof(world.ships.owned_modules));
-    memset(world.ships.owned_aux_level, 0, sizeof(world.ships.owned_aux_level));
+    memset(&world.ships, 0, sizeof(world.ships));
     world.ships.active = -1;
     last_damage_time = 0;
     ship_claim_base();
@@ -296,28 +655,18 @@ void ship_init(void) {
 void ship_claim_base(void) {
     if (ship_fleet_count() > 0) return;   // only when you have nothing left
 
-    // The starter hull is a gift, and comes with a laser if you own none.
-    if (world.ships.owned_modules[MODULE_MINING_LASER] < 1)
-        world.ships.owned_modules[MODULE_MINING_LASER] = 1;
-
-    commission(SHIP_CLASS_SCOUT);
+    // The starter hull is a gift, and it comes with a laser if storage has none.
+    PartSpec laser = { SLOT_HARDPOINT, MODULE_MINING_LASER, SIZE_S };
+    if (stored_index(laser) < 0) store_part(laser);
+    commission(SHIP_CLASS_SCOUT, SHIP_STYLE_KLAED);
 }
 
 void ship_destroy(void) {
     if (!ship_is_owned()) return;
 
-    Ship* ship = &world.ships.fleet[world.ships.active];
-
-    // Everything bolted to this hull goes down with it; the rest of the fleet
-    // and anything in storage is untouched.
-    for (int i = 0; i < ship->hardpoint_count; i++) {
-        ModuleType type = ship->hardpoint[i];
-        if (type != MODULE_NONE && world.ships.owned_modules[type] > 0) world.ships.owned_modules[type]--;
-    }
-    for (int i = 0; i < ship->aux_slot_count; i++)
-        if (ship->aux[i] != AUX_NONE) world.ships.owned_aux_level[ship->aux[i]] = 0;
-
-    memset(ship, 0, sizeof(*ship));
+    // Everything fitted goes down with it; the rest of the fleet and the
+    // spares in storage are untouched.
+    memset(&world.ships.fleet[world.ships.active], 0, sizeof(Ship));
     world.ships.active = -1;
 
     // Fall back to another hull if you have one; otherwise start over.
@@ -327,37 +676,54 @@ void ship_destroy(void) {
 
 /* ---------- derived stats for the active hull ---------- */
 
-int ship_has_module(ModuleType type) {
+int ship_module_size(ModuleType type) {
     if (!ship_is_owned()) return 0;
     const Ship* ship = ship_get();
+    int best = 0;
     for (int i = 0; i < ship->hardpoint_count; i++)
-        if (ship->hardpoint[i] == type) return 1;
-    return 0;
+        if (ship->hardpoint[i].type == type && ship->hardpoint[i].on && ship->hardpoint[i].size > best)
+            best = ship->hardpoint[i].size;
+    return best;
 }
+
+int ship_has_module(ModuleType type) { return ship_module_size(type) > 0; }
 
 int ship_aux_level(AuxType type) {
     if (!ship_is_owned() || type == AUX_NONE) return 0;
     const Ship* ship = ship_get();
+    int best = 0;
     for (int i = 0; i < ship->aux_slot_count; i++)
-        if (ship->aux[i] == type) return ship->aux_level[i];
-    return 0;
+        if (ship->aux[i].type == type && ship->aux[i].on && ship->aux[i].size > best)
+            best = ship->aux[i].size;
+    return best;
 }
 
-static int clamp_level(int level) {
-    if (level < 0) return 0;
-    if (level > AUX_MAX_LEVEL) return AUX_MAX_LEVEL;
-    return level;
+float ship_acceleration(void) {
+    if (!ship_is_owned()) return 0.0f;
+    const Ship* ship = ship_get();
+    if (!ship->thruster.type || !ship->thruster.on) return 0.0f;
+    float mass = ship_class_def(ship->ship_class)->mass;
+    return part_thrust(ship_slot_part(ship, 1)) / (mass > 0.1f ? mass : 1.0f);
+}
+
+const char* ship_flight_problem(void) {
+    if (!ship_is_owned()) return "You have no ship.";
+    const Ship* ship = ship_get();
+    if (!ship->power.type)    return "No Power System fitted.";
+    if (!ship->thruster.type) return "No thrusters fitted.";
+    if (!ship->thruster.on)   return "The thrusters are switched off.";
+    return NULL;
 }
 
 float ship_mining_range(void) {
     if (!ship_has_module(MODULE_MINING_LASER)) return 0.0f;
-    return AUTO_MINER_RANGE[clamp_level(ship_aux_level(AUX_AUTO_MINER))];
+    return AUTO_MINER_RANGE[clamp_size(ship_aux_level(AUX_AUTO_MINER))];
 }
 int ship_mining_is_automatic(void) {
     return ship_has_module(MODULE_MINING_LASER) && ship_aux_level(AUX_AUTO_MINER) > 0;
 }
-float ship_limpet_range(void)  { return LIMPET_RANGE[clamp_level(ship_aux_level(AUX_AUTO_LIMPET))]; }
-int   ship_limpet_drones(void) { return LIMPET_DRONES[clamp_level(ship_aux_level(AUX_AUTO_LIMPET))]; }
+float ship_rover_range(void)  { return ROVER_RANGE[clamp_size(ship_aux_level(AUX_ROVER))]; }
+int   ship_rover_drones(void) { return ROVER_DRONES[clamp_size(ship_aux_level(AUX_ROVER))]; }
 int   ship_fabricator_level(void) { return ship_aux_level(AUX_AMMO_FAB); }
 
 Uint32 ship_last_damage_time(void) { return last_damage_time; }
@@ -367,7 +733,7 @@ int ship_max_hull(void) { return ship_is_owned() ? ship_get()->max_hull : 0; }
 int ship_shield(void)   { return ship_is_owned() ? ship_get()->shield : 0; }
 
 int ship_shield_capacity(void) {
-    return SHIELD_CAPACITY[clamp_level(ship_aux_level(AUX_SHIELD))];
+    return SHIELD_CAPACITY[clamp_size(ship_aux_level(AUX_SHIELD))];
 }
 
 int ship_take_damage(int amount, Uint32 now) {
@@ -397,7 +763,7 @@ void ship_update_shield(Uint32 now) {
     if (now - last_regen_tick < 1000) return;
 
     last_regen_tick = now;
-    ship->shield += SHIELD_REGEN_PER_SEC[clamp_level(ship_aux_level(AUX_SHIELD))];
+    ship->shield += SHIELD_REGEN_PER_SEC[clamp_size(ship_aux_level(AUX_SHIELD))];
     if (ship->shield > capacity) ship->shield = capacity;
 }
 
@@ -434,13 +800,48 @@ int ship_use_ammo(void) {
     return 1;
 }
 
+/* ---------- ordnance ---------- */
+
+static const int ORDNANCE_CAPACITY[ORDNANCE_COUNT] = { 40, 12, 20 };
+static const char* const ORDNANCE_NAMES[ORDNANCE_COUNT] = { "Rockets", "Torpedoes", "Bombs" };
+
+static int ordnance_ok(int kind) { return kind >= 0 && kind < ORDNANCE_COUNT; }
+
+const char* ordnance_name(int kind) { return ordnance_ok(kind) ? ORDNANCE_NAMES[kind] : "?"; }
+int ship_ordnance_capacity(int kind) { return ordnance_ok(kind) ? ORDNANCE_CAPACITY[kind] : 0; }
+
+int ship_ordnance(int kind) {
+    return ship_is_owned() && ordnance_ok(kind) ? ship_get()->ordnance[kind] : 0;
+}
+
+int ship_use_ordnance(int kind) {
+    if (!ordnance_ok(kind) || ship_ordnance(kind) <= 0) return 0;
+    ship_get()->ordnance[kind]--;
+    return 1;
+}
+
+int aux_is_ability(AuxType type) {
+    return type >= AUX_EMP && type < AUX_COUNT && type != AUX_SCANNER;   // the Sensor is passive
+}
+
 /* ---------- the shipyard ---------- */
 
-int shipyard_count(void) { return SHIP_CLASS_COUNT; }
+/* Every class in every style: a class's three side by side. */
+int shipyard_count(void) { return SHIP_LOOK_COUNT; }
 
 const ShipClassDef* shipyard_get(int index) {
-    if (index < 0 || index >= SHIP_CLASS_COUNT) return NULL;
-    return &SHIP_CLASSES[index];
+    if (index < 0 || index >= SHIP_LOOK_COUNT) return NULL;
+    return &SHIP_CLASSES[index / SHIP_STYLE_COUNT];
+}
+
+int shipyard_look(int index) {
+    if (index < 0 || index >= SHIP_LOOK_COUNT) return 0;
+    return SHIP_LOOK(index / SHIP_STYLE_COUNT, index % SHIP_STYLE_COUNT);
+}
+
+const char* shipyard_name(int index) {
+    if (index < 0 || index >= SHIP_LOOK_COUNT) return "";
+    return styled_name((ShipClass)(index / SHIP_STYLE_COUNT), index % SHIP_STYLE_COUNT);
 }
 
 int shipyard_price(int index) {
@@ -454,34 +855,114 @@ int shipyard_buy(int index) {
     if (ship_fleet_count() >= FLEET_MAX) return 0;
     if (!credits_spend(def->price)) return 0;
 
-    return commission((ShipClass)index) >= 0;
+    return commission((ShipClass)(index / SHIP_STYLE_COUNT), index % SHIP_STYLE_COUNT) >= 0;
 }
 
 /* ---------- the outfitter ---------- */
 
-int ship_store_count(void) { return STORE_SIZE; }
+/* Every part in every size, small first. Medium costs two and a half times
+   the small, large six times. */
+typedef struct { unsigned char cls, type; int price; } PartLine;
+static const PartLine LINES[] = {
+    { SLOT_POWER,     CORE_PART,           2000 },
+    { SLOT_THRUSTER,  CORE_PART,           1200 },
+    { SLOT_HARDPOINT, MODULE_MINING_LASER,  600 },
+    { SLOT_HARDPOINT, MODULE_CANNON,       1500 },
+    { SLOT_HARDPOINT, MODULE_BEAM_LASER,   2400 },
+    { SLOT_HARDPOINT, MODULE_AUTOCANNON,   1800 },
+    { SLOT_HARDPOINT, MODULE_FLAK,         1700 },
+    { SLOT_HARDPOINT, MODULE_SPINNER,      2000 },
+    { SLOT_HARDPOINT, MODULE_PLASMA,       2800 },
+    { SLOT_HARDPOINT, MODULE_RAILGUN,      3600 },
+    { SLOT_HARDPOINT, MODULE_WAVE,         3200 },
+    { SLOT_HARDPOINT, MODULE_ION,          3000 },
+    { SLOT_HARDPOINT, MODULE_ARC,          3400 },
+    { SLOT_HARDPOINT, MODULE_ROCKET_POD,   2200 },
+    { SLOT_HARDPOINT, MODULE_SEEKER,       3000 },
+    { SLOT_HARDPOINT, MODULE_TORPEDO,      3800 },
+    { SLOT_HARDPOINT, MODULE_BOMB_RACK,    2400 },
+    { SLOT_AUX,       AUX_AUTO_MINER,      1200 },
+    { SLOT_AUX,       AUX_ROVER,            900 },
+    { SLOT_AUX,       AUX_AMMO_FAB,        1400 },
+    { SLOT_AUX,       AUX_SHIELD,          1100 },
+    { SLOT_AUX,       AUX_REFINER,         2800 },
+    { SLOT_AUX,       AUX_POINT_DEFENSE,   2600 },
+    { SLOT_AUX,       AUX_EMP,             3000 },
+    { SLOT_AUX,       AUX_CLOAK,           3600 },
+    { SLOT_AUX,       AUX_BLINK,           2800 },
+    { SLOT_AUX,       AUX_SCANNER,         1500 },
+    { SLOT_AUX,       AUX_DECOY,           2400 },
+    { SLOT_AUX,       AUX_CHAFF,           1800 },
+    { SLOT_AUX,       AUX_OVERDRIVE,       3200 },
+    { SLOT_AUX,       AUX_BARRIER,         3000 },
+};
+#define LINE_COUNT ((int)(sizeof(LINES) / sizeof(LINES[0])))
+static StoreItem store[LINE_COUNT * 3 + 1 + ORDNANCE_COUNT];
+static int store_size = 0;
+#define STORE_MAX (LINE_COUNT * 3 + 1 + ORDNANCE_COUNT)
 
-const StoreItem* ship_store_get(int index) {
-    if (index < 0 || index >= STORE_SIZE) return NULL;
-    return &STORE[index];
+/* A box of ordnance, sold beside the first launcher that fires it. */
+static void add_ammo_item(int ordnance, const char* name, int count, int price) {
+    StoreItem* ammo = &store[store_size++];
+    memset(ammo, 0, sizeof(*ammo));
+    snprintf(ammo->name, sizeof(ammo->name), "%s", name);
+    ammo->price = price;
+    ammo->kind = STORE_AMMO;
+    ammo->ammo_rounds = count;
+    ammo->ordnance = ordnance;
 }
 
+
+static void build_store(void) {
+    if (store_size) return;
+    static const float FACTOR[SIZE_COUNT] = { 0, 1.0f, 2.5f, 6.0f };
+    for (int l = 0; l < LINE_COUNT; l++) {
+        for (int z = SIZE_S; z <= SIZE_L; z++) {
+            StoreItem* it = &store[store_size++];
+            memset(it, 0, sizeof(*it));
+            it->kind = STORE_PART;
+            it->part = (PartSpec){ LINES[l].cls, LINES[l].type, (unsigned char)z };
+            it->price = (int)(LINES[l].price * FACTOR[z] / 50.0f + 0.5f) * 50;
+            snprintf(it->name, sizeof(it->name), "%s", part_name(it->part));
+        }
+        if (LINES[l].cls != SLOT_HARDPOINT) continue;
+        switch (LINES[l].type) {
+            case MODULE_CANNON:     add_ammo_item(-1, "Cannon Ammo x50", 50, 250); break;
+            case MODULE_ROCKET_POD: add_ammo_item(ORDNANCE_ROCKET, "Rockets x10", 10, 300); break;
+            case MODULE_TORPEDO:    add_ammo_item(ORDNANCE_TORPEDO, "Torpedoes x2", 2, 400); break;
+            case MODULE_BOMB_RACK:  add_ammo_item(ORDNANCE_BOMB, "Bombs x5", 5, 350); break;
+            default: break;
+        }
+    }
+}
+
+int ship_store_count(void) { build_store(); return store_size; }
+
+const StoreItem* ship_store_get(int index) {
+    build_store();
+    if (index < 0 || index >= store_size) return NULL;
+    return &store[index];
+}
+
+// How many of it are spare in storage (parts are not one-per-customer).
 int ship_store_is_owned(int index) {
     const StoreItem* item = ship_store_get(index);
-    if (!item) return 0;
-
-    switch (item->kind) {
-        case STORE_AMMO: return 0;   // a consumable is never "owned"
-        case STORE_AUX:  return world.ships.owned_aux_level[item->aux] >= item->aux_level;
-        case STORE_MODULE:
-        default:         return world.ships.owned_modules[item->module] > 0;
-    }
+    return item && item->kind == STORE_PART ? ship_storage_has(item->part) : 0;
 }
 
 int ship_store_buy(int index) {
     const StoreItem* item = ship_store_get(index);
     if (!item) return 0;
 
+    if (item->kind == STORE_AMMO && item->ordnance >= 0) {
+        int k = item->ordnance;
+        if (!ship_is_owned() || ship_get()->ordnance[k] >= ship_ordnance_capacity(k)) return 0;
+        if (!credits_spend(item->price)) return 0;
+        Ship* ship = ship_get();
+        ship->ordnance[k] += item->ammo_rounds;
+        if (ship->ordnance[k] > ship_ordnance_capacity(k)) ship->ordnance[k] = ship_ordnance_capacity(k);
+        return 1;
+    }
     if (item->kind == STORE_AMMO) {
         if (!ship_is_owned() || ship_get()->ammo >= SHIP_AMMO_CAPACITY) return 0;
         if (!credits_spend(item->price)) return 0;
@@ -489,97 +970,29 @@ int ship_store_buy(int index) {
         return 1;
     }
 
-    if (item->kind == STORE_AUX) {
-        if (world.ships.owned_aux_level[item->aux] >= item->aux_level) return 0;
-        if (!credits_spend(item->price)) return 0;
-
-        world.ships.owned_aux_level[item->aux] = item->aux_level;
-
-        // A unit already fitted anywhere is upgraded in place; a new one waits
-        // in storage until the outfitter asks whether to fit it.
-        for (int s = 0; s < FLEET_MAX; s++) {
-            if (!world.ships.fleet[s].owned) continue;
-            for (int i = 0; i < world.ships.fleet[s].aux_slot_count; i++)
-                if (world.ships.fleet[s].aux[i] == item->aux) world.ships.fleet[s].aux_level[i] = item->aux_level;
-        }
-        return 1;
-    }
-
+    if (world.ships.stored_count >= STORAGE_MAX) return 0;
     if (!credits_spend(item->price)) return 0;
-    world.ships.owned_modules[item->module]++;
-    return 1;
+    return store_part(item->part);
+}
+
+/* After buying: an empty slot it fits, or for a core part the core slot,
+   swapping out what is there. */
+static int install_slot(const Ship* ship, PartSpec part) {
+    if (part.cls == SLOT_POWER || part.cls == SLOT_THRUSTER) {
+        int s = part.cls == SLOT_POWER ? 0 : 1;
+        return ship_part_fits(ship, s, part) ? s : -1;
+    }
+    return empty_slot_for(ship, part);
 }
 
 int ship_can_install(const StoreItem* item) {
-    if (!item || !ship_is_owned()) return 0;
-    const Ship* ship = ship_get();
-
-    if (item->kind == STORE_MODULE) {
-        if (!module_available(item->module)) return 0;
-        for (int i = 0; i < ship->hardpoint_count; i++)
-            if (ship->hardpoint[i] == MODULE_NONE) return 1;
-        return 0;
-    }
-
-    if (item->kind == STORE_AUX) {
-        if (world.ships.owned_aux_level[item->aux] <= 0) return 0;
-        if (aux_fitted_elsewhere(item->aux, NULL, -1)) return 0;
-        for (int i = 0; i < ship->aux_slot_count; i++)
-            if (ship->aux[i] == AUX_NONE) return 1;
-        return 0;
-    }
-    return 0;
+    if (!item || item->kind != STORE_PART || !ship_is_owned()) return 0;
+    if (stored_index(item->part) < 0) return 0;
+    return install_slot(ship_get(), item->part) >= 0;
 }
 
 int ship_install(const StoreItem* item) {
     if (!ship_can_install(item)) return 0;
     Ship* ship = ship_get();
-
-    if (item->kind == STORE_MODULE) {
-        for (int i = 0; i < ship->hardpoint_count; i++) {
-            if (ship->hardpoint[i] == MODULE_NONE) { ship->hardpoint[i] = item->module; return 1; }
-        }
-        return 0;
-    }
-    return fit_aux_to(ship, item->aux, world.ships.owned_aux_level[item->aux]);
-}
-
-/* ---------- loadout cycling on the active hull ---------- */
-
-int ship_cycle_hardpoint(int index) {
-    if (!ship_is_owned()) return 0;
-    Ship* ship = ship_get();
-    if (index < 0 || index >= ship->hardpoint_count) return 0;
-
-    ModuleType current = ship->hardpoint[index];
-    ship->hardpoint[index] = MODULE_NONE;   // free it so the spare count is honest
-
-    for (int step = 1; step <= MODULE_COUNT; step++) {
-        ModuleType candidate = (ModuleType)((current + step) % MODULE_COUNT);
-        if (module_available(candidate)) { ship->hardpoint[index] = candidate; return 1; }
-    }
-
-    ship->hardpoint[index] = current;
-    return 0;
-}
-
-int ship_cycle_aux(int index) {
-    if (!ship_is_owned()) return 0;
-    Ship* ship = ship_get();
-    if (index < 0 || index >= ship->aux_slot_count) return 0;
-
-    AuxType current = ship->aux[index];
-    for (int step = 1; step <= AUX_COUNT; step++) {
-        AuxType candidate = (AuxType)((current + step) % AUX_COUNT);
-
-        if (candidate != AUX_NONE) {
-            if (world.ships.owned_aux_level[candidate] <= 0) continue;
-            if (aux_fitted_elsewhere(candidate, ship, index)) continue;
-        }
-
-        ship->aux[index] = candidate;
-        ship->aux_level[index] = (candidate == AUX_NONE) ? 0 : world.ships.owned_aux_level[candidate];
-        return 1;
-    }
-    return 0;
+    return ship_fit(ship, install_slot(ship, item->part), stored_index(item->part));
 }

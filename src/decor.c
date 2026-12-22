@@ -107,7 +107,20 @@ const PropDef* decor_prop(int id) {
     return &CATALOG[id];
 }
 
+/* Pieces the game knows by another name than their art's file: { name, file }.
+   A layout saved under the old name still finds the piece. */
+static const char* const RENAMED[][2] = {
+    { "refiner", "centrifuge" },
+};
+#define RENAMED_COUNT (int)(sizeof(RENAMED) / sizeof(RENAMED[0]))
+
+const char* decor_art_file(const PropDef* p) {
+    for (int i = 0; i < RENAMED_COUNT; i++) if (!strcmp(p->name, RENAMED[i][0])) return RENAMED[i][1];
+    return p->name;
+}
+
 int decor_find(const char* name) {
+    for (int i = 0; i < RENAMED_COUNT; i++) if (!strcmp(name, RENAMED[i][1])) name = RENAMED[i][0];
     for (int i = 1; i < CATALOG_COUNT; i++)
         if (!strcmp(CATALOG[i].name, name)) return i;
     return 0;
@@ -153,7 +166,7 @@ static const ThemeDef THEMES[THEME_COUNT] = {
         "datapad" }, 55 },
     [THEME_EXCHANGE] = { {
         "crate_blue crate_green crate_orange crate_large crate_stack crate_long container cargo_net pallet "
-        "hand_cart scanner_arch centrifuge centrifuge_spin lab_bench ration_crate barrel_grey",
+        "hand_cart scanner_arch centrifuge_spin centrifuge_spin lab_bench ration_crate barrel_grey",
         "",
         "whiteboard sign_deck_1 clock_wall gauge_panel",
         "floor_decal_arrow floor_number",
@@ -169,7 +182,7 @@ static const ThemeDef THEMES[THEME_COUNT] = {
         "datapad papers" }, 85 },
     [THEME_HELION] = { {
         "lab_bench computer_tower computer_on server_rack server_rack_off specimen_brain specimen_embryo "
-        "specimen_tentacle specimen_brain_live specimen_embryo_live containment_egg centrifuge desk_terminal "
+        "specimen_tentacle specimen_brain_live specimen_embryo_live containment_egg centrifuge_spin desk_terminal "
         "console_science console_science_on hologram_person desk_small chair_pilot chair_pilot_up grow_rack",
         "holo_table holo_planet star_map_table",
         "xray_wall whiteboard poster_planet",

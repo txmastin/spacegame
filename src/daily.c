@@ -1,4 +1,6 @@
 #include "daily.h"
+#include "broker.h"
+#include "story.h"
 #include "artifact.h"
 #include "rumor.h"
 #include "network.h"
@@ -32,7 +34,7 @@ void daily_start(unsigned seed) {
     rumor_init();
     artifact_init();
     job_init();
-    for (int i = 0; i < 6; i++) job_daily(world.daily.last_day);   // work on the boards from day one
+    job_start();   // a little work on the boards from day one
 }
 
 /* ---- everyday life ---- */
@@ -92,6 +94,8 @@ static void run_day(int today) {
     rumor_step(today);     // yesterday's news first, so today's starts fresh
     foes_daily(today);
     job_daily(today);
+    story_daily();
+    broker_daily(today);
     artifact_step(today);
 
     // Busy districts have more going on.

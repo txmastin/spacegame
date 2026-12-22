@@ -1,4 +1,5 @@
 #include "skin.h"
+#include <math.h>
 
 #include <SDL_image.h>
 #include <stdio.h>
@@ -123,14 +124,56 @@ void skin_panel(SDL_Renderer* r, SDL_Rect rect, SkinPanel kind, Uint8 alpha) {
     nine(r, art[ART_FRAME], glow, 40, 26);
 }
 
+/* How far in from the left a rounded rectangle's edge is on row `y` (0 at
+   its top), for a corner of radius `rad`. */
+static int round_inset(int y, int h, int rad) {
+    int d = y < rad ? rad - y : y >= h - rad ? y - (h - rad - 1) : 0;
+    if (d <= 0) return 0;
+    float dy = d - 0.5f, dx = sqrtf((float)rad * rad - dy * dy);
+    return rad - (int)(dx + 0.5f);
+}
+
+/* A firmer edge round whatever is chosen, so it reads at a glance: a band
+   of bright accent that follows the art's rounded corners, and a faint wash
+   of it inside. The art's corners are about this round on screen. */
+#define CHOSEN_RADIUS 9
+#define CHOSEN_EDGE   3
+
+void skin_chosen_edge(SDL_Renderer* r, SDL_Rect rect) {
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    int rad = CHOSEN_RADIUS, t = CHOSEN_EDGE;
+    if (rad > rect.h / 2) rad = rect.h / 2;
+    int in_rad = rad - t > 1 ? rad - t : 1;
+    for (int y = 0; y < rect.h; y++) {
+        int out = round_inset(y, rect.h, rad);
+        int x0 = rect.x + out, x1 = rect.x + rect.w - out;   // the outer edge, this row
+        int iy = y - t, ih = rect.h - 2 * t;
+        int band = iy < 0 || iy >= ih;                       // top or bottom band: all edge
+        SDL_SetRenderDrawColor(r, 150, 255, 235, 255);
+        if (band) {
+            SDL_RenderDrawLine(r, x0, rect.y + y, x1 - 1, rect.y + y);
+            continue;
+        }
+        int in = t + round_inset(iy, ih, in_rad);
+        int i0 = rect.x + in, i1 = rect.x + rect.w - in;     // the inner edge
+        if (i0 < x0) i0 = x0;
+        if (i1 > x1) i1 = x1;
+        SDL_RenderDrawLine(r, x0, rect.y + y, i0 - 1, rect.y + y);
+        SDL_RenderDrawLine(r, i1, rect.y + y, x1 - 1, rect.y + y);
+        SDL_SetRenderDrawColor(r, 120, 240, 220, 40);        // lit from within
+        if (i1 > i0) SDL_RenderDrawLine(r, i0, rect.y + y, i1 - 1, rect.y + y);
+    }
+}
+
 void skin_row(SDL_Renderer* r, SDL_Rect rect) {
     ensure(r);
     if (!art[ART_ROW]) {
         SDL_SetRenderDrawColor(r, 40, 70, 60, 200);
         SDL_RenderFillRect(r, &rect);
-        return;
+    } else {
+        nine(r, art[ART_ROW], rect, 14, 12);
     }
-    nine(r, art[ART_ROW], rect, 14, 12);
+    skin_chosen_edge(r, rect);
 }
 
 void skin_button(SDL_Renderer* r, SDL_Rect rect, SkinButton state) {
@@ -144,6 +187,7 @@ void skin_button(SDL_Renderer* r, SDL_Rect rect, SkinButton state) {
         return;
     }
     nine(r, art[which], rect, 14, 12);
+    if (state == SKIN_BUTTON_ON) skin_chosen_edge(r, rect);
 }
 
 void skin_bar(SDL_Renderer* r, SDL_Rect rect, float fill, SDL_Color color) {
