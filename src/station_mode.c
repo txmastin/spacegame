@@ -91,6 +91,7 @@ typedef enum {
     SCREEN_BOARD,     // the contract board: local work
     SCREEN_JOBS,      // the journal: your jobs to tick off, and the diary
     SCREEN_WAIT,      // letting time pass, from the pause menu
+    SCREEN_JOIN,      // split screen: which save player 2 brings in
     SCREEN_REFINER,   // an ore trader's refiner: load raw ore, collect refined
     SCREEN_HOSTEL,    // a hostel bed: rent it for the night
     SCREEN_FITTING,   // the hull laid out, parts going on and off (fitting.c)
@@ -246,7 +247,29 @@ static int  counter_building = -1;
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
 enum { PAUSE_RESUME, PAUSE_WAIT, PAUSE_INVENTORY, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CONTROLS,
-       PAUSE_EXIT, PAUSE_OPTION_COUNT };
+       PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+
+/* Split screen. Player 1, alone and docked, asks a second player in from a
+   save slot of theirs (SCREEN_JOIN); main does the joining. With two playing
+   the same place on the menu stops everything for both, and player 2's last
+   one is leaving, not quitting. */
+static int join_slots[SAVE_SLOTS], join_count = 0, join_selected = 0;
+static int join_requested = -1, leave_requested = 0;
+static int pause_both_by = -1;   // everyone's: the player who stopped the world, or -1
+
+int station_take_join_request(void) { int s = join_requested; join_requested = -1; return s; }
+int station_take_leave_request(void) { int l = leave_requested; leave_requested = 0; return l; }
+int station_mode_pause_both(void) { return pause_both_by; }
+void station_mode_clear_pause_both(void) { pause_both_by = -1; }
+
+static void open_join(void) {
+    SaveInfo info[SAVE_SLOTS];
+    save_list(info);
+    join_count = 0;
+    for (int s = 0; s < SAVE_SLOTS; s++)
+        if (info[s].used && info[s].compatible && s != save_current_slot()) join_slots[join_count++] = s;
+    join_selected = 0;
+}
 static int pause_selected = 0;
 static int pause_from = 0;   // the screen under the pause menu (a Screen)
 static int quit_requested = 0;
@@ -321,9 +344,13 @@ static void show_notice(const char* fmt, ...) {
     notice_until = SDL_GetTicks() + 2500;
 }
 
+// Split screen: whether this player is on foot somewhere (not flying).
+static int on_deck = 0;
+
 int station_take_launch_request(void) {
     int requested = launch_requested;
     launch_requested = 0;
+    if (requested) on_deck = 0;
     return requested;
 }
 
@@ -392,11 +419,12 @@ static void close_screens(void) {
 
 void station_mode_reset(void) {
     nap_cancel();
-    people_motion_reset();   // everyone on their spot
     // Back at a port, however you got here: any cave is behind you.
     if (cave_is_inside()) cave_leave();
     // Whether you docked or were towed in, you step off in the hangar.
     station_map_set_current(world.player.station);
+    on_deck = 1;
+    people_motion_arrive();   // everyone on their spot, unless the other is about here
     world.player.visited |= 1u << world.player.station;
     place_at_arrival(geo_port_district(world.player.station), DEST_HANGAR);
     // Better still: beside the ship you came in on.
@@ -428,6 +456,7 @@ void station_mode_enter_cave(void) {
     close_screens();
     launch_requested = 0;
     station_map_set_current(STATION_MAP_CAVE);
+    on_deck = 1;
     int ex, ey;
     if (!station_map_cave_exit(&ex, &ey)) { ex = 2; ey = 2; }
     walker_place(&player, ex, ey + 2, FACE_DOWN);   // below both rows of the front
@@ -1107,9 +1136,50 @@ static void update_pause(const InputState* input) {
         case PAUSE_JOBS:   screen = SCREEN_JOBS; journal_open();         break;
         case PAUSE_FLIGHT: flight_next_model();                          break;
         case PAUSE_CONTROLS: controls_menu_open();                       break;
-        case PAUSE_EXIT:   quit_requested = 1;                           break;
+        case PAUSE_COOP:
+            if (session_players() > 1) {   // stop the world for both, or start it again
+                pause_both_by = pause_both_by < 0 ? session_current() : -1;
+                break;
+            }
+            if (station_map_is_cave()) { show_notice("Back at a port first."); break; }
+            if (pause_from == SCREEN_FIGHT) { show_notice("Not in the middle of a fight."); break; }
+            open_join();
+            if (join_count == 0) { show_notice("No other saves to bring in."); break; }
+            screen = SCREEN_JOIN;
+            break;
+        case PAUSE_EXIT:
+            if (session_current() > 0) leave_requested = 1;   // home, to their own world
+            else quit_requested = 1;
+            break;
         default: break;
     }
+}
+
+static void update_join(const InputState* input) {
+    if (input->menu_cancel) { screen = SCREEN_PAUSE; return; }
+    if (join_count == 0) return;
+    if (input->menu_up)   join_selected = (join_selected - 1 + join_count) % join_count;
+    if (input->menu_down) join_selected = (join_selected + 1) % join_count;
+    if (!input->menu_confirm) return;
+    join_requested = join_slots[join_selected];
+    screen = SCREEN_NONE;
+}
+
+static void draw_join(SDL_Renderer* r, TTF_Font* font) {
+    SaveInfo info[SAVE_SLOTS];
+    save_list(info);
+    static char lines[SAVE_SLOTS][64];
+    const char* rows[SAVE_SLOTS];
+    Icon icons[SAVE_SLOTS];
+    for (int i = 0; i < join_count; i++) {
+        const SaveInfo* in = &info[join_slots[i]];
+        snprintf(lines[i], sizeof(lines[i]), "%-16.16s day %-3d %d cr", in->name, in->day, in->credits);
+        rows[i] = lines[i];
+        icons[i] = ICON_HELMET;
+    }
+    const char* intro[1] = { "Player 2 brings a character from a save of theirs." };
+    draw_list_screen_icons(r, font, "PLAYER 2", intro, 1, rows, icons, join_count, join_selected,
+                           "They come aboard here, their ship in this hangar.");
 }
 
 static void start_fade(const char* caption) {
@@ -1136,7 +1206,8 @@ static void arrive(void) {
         // on the way, and the day moves on without you.
         int lost = credits_get() / 4;
         credits_spend(lost);
-        clock_advance(6 * 60);
+        // Split screen: the other plays on, so the clock can't jump for you.
+        if (session_players() < 2) clock_advance(6 * 60);
         world.player.health = stat_health_max() / 2;
         station_mode_reset();
         regen_from = world.time.minutes;
@@ -1356,7 +1427,42 @@ static int minutes_to_morning(void) {
 
 /* Going to bed: you get into the one ahead, the lights go out, a few z's
    drift up, the night passes in the dark, and you wake in it and get up. */
-typedef enum { NAP_NONE, NAP_IN, NAP_DARK, NAP_DREAM, NAP_LIGHT, NAP_OUT } NapPhase;
+typedef enum { NAP_NONE, NAP_IN, NAP_ASKING, NAP_DARK, NAP_DREAM, NAP_LIGHT, NAP_OUT } NapPhase;
+
+/* Split screen: time skips need both. Whoever wants to sleep or wait asks,
+   the other gets the question in their own half (main.c), and the clock
+   jumps only on a yes. Till then the clock runs as ever: a sleeper lies in
+   bed, and can get up again with B. Everyone's, not one player's. */
+enum { SKIP_NONE, SKIP_WAIT, SKIP_SLEEP };
+static int  skip_by = -1, skip_kind = SKIP_NONE, skip_answer = 0;   // answer: 1 yes, -1 no
+static char skip_what[64];
+
+// Asks the other player; 1 if there is nobody to ask (go ahead now).
+static int ask_skip(int kind, const char* what) {
+    if (session_players() < 2) return 1;
+    skip_by = session_current();
+    skip_kind = kind;
+    skip_answer = 0;
+    snprintf(skip_what, sizeof(skip_what), "%s", what);
+    return 0;
+}
+// The answer to this player's question: 1 yes, -1 no, 0 none yet (or none asked).
+static int skip_answered(void) {
+    if (skip_by != session_current()) return 0;
+    int a = skip_answer;
+    if (a) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
+    return a;
+}
+static void skip_withdraw(void) {
+    if (skip_by == session_current()) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
+}
+
+int station_skip_asked_by(void) { return skip_answer ? -1 : skip_by; }
+const char* station_skip_question(void) { return skip_what; }
+void station_skip_answer(int yes) { if (skip_by >= 0 && !skip_answer) skip_answer = yes ? 1 : -1; }
+void station_skip_drop(void) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
+
+static const InputState* nap_input;   // this frame's, for getting up while asking
 #define NAP_IN_MS     450
 #define NAP_DARK_MS   1100
 #define NAP_DREAM_MS  2600
@@ -1408,9 +1514,22 @@ static int update_nap(void) {
             if (elapsed >= NAP_IN_MS) {
                 walker_place(&player, nap_bed_x, nap_bed_y, nap_face);
                 station_draw_player_in_bed(1);
-                nap_phase(NAP_DARK);
+                char what[64];
+                snprintf(what, sizeof(what), "Player %d wants to sleep till morning.", session_current() + 1);
+                nap_phase(ask_skip(SKIP_SLEEP, what) ? NAP_DARK : NAP_ASKING);
             }
             break;
+        case NAP_ASKING: {   // lying there, the clock running, till the other says
+            int answer = skip_answered();
+            if (answer > 0) { nap_phase(NAP_DARK); break; }
+            if (answer < 0 || (nap_input && nap_input->menu_cancel)) {
+                skip_withdraw();
+                if (answer < 0) show_notice("Player %d isn't ready to sleep.", 2 - session_current());
+                nap_phase(NAP_LIGHT);
+                nap_started = SDL_GetTicks() - NAP_LIGHT_MS;   // up at once: it never got dark
+            }
+            break;
+        }
         case NAP_DARK:
             if (elapsed >= NAP_DARK_MS) {
                 // The night itself, while it's dark.
@@ -1619,8 +1738,15 @@ static void update_wait(const InputState* input) {
     int minutes = wait_option_minutes(wait_selected);
     if (minutes <= 0) minutes = MINUTES_PER_DAY;   // already that hour: a whole day round
     wait_minutes = minutes;
-    arrival_kind = ARRIVE_WAIT;
     screen = SCREEN_NONE;
+    char what[64];
+    snprintf(what, sizeof(what), "Player %d wants to wait %dh %02dm.", session_current() + 1,
+             minutes / 60, minutes % 60);
+    if (!ask_skip(SKIP_WAIT, what)) {
+        show_notice("Asking player %d...", 2 - session_current());
+        return;
+    }
+    arrival_kind = ARRIVE_WAIT;
     start_fade("Time passes...");
 }
 
@@ -2725,6 +2851,11 @@ static void draw_give(SDL_Renderer* r, TTF_Font* font) {
                            "Free. Left/right pages. F4 or ESC closes.");
 }
 
+/* Split screen: whether this update is the frame's first on foot, which
+   moves the world's own things (main.c sets it). */
+static int world_turn = 1;
+void station_mode_set_world_turn(int first) { world_turn = first; }
+
 void update_station_mode(const InputState* input) {
     Uint32 now = SDL_GetTicks();
     float dt = (now - last_tick) / 1000.0f;
@@ -2732,8 +2863,21 @@ void update_station_mode(const InputState* input) {
     last_tick = now;
     gear_check();   // anything worn that was sold or lost is put down
 
+    // Back out of the pause menu: the world goes on for both again.
+    if (pause_both_by == session_current() && screen != SCREEN_PAUSE) pause_both_by = -1;
     if (update_fade()) return;
+    nap_input = input;
     if (update_nap()) return;
+    // A wait asked of the other player, answered.
+    {
+        int answer = skip_answered();
+        if (answer > 0) {
+            arrival_kind = ARRIVE_WAIT;
+            start_fade("Time passes...");
+        } else if (answer < 0) {
+            show_notice("Player %d would rather not wait.", 2 - session_current());
+        }
+    }
 
     // F2: decorate mode, which stops everything and takes the mouse.
     if (decorate_mode_take_toggle()) {
@@ -2765,15 +2909,12 @@ void update_station_mode(const InputState* input) {
         return;
     }
 
-    /* Split screen: the deck's people, its stories and the one character's
-       health move once a frame, in player 1's update. Until the world gets
-       an update of its own (docs/coop-plan.md, step 6). */
-    int world_ticks = session_current() == 0;
-
-    // People about their day; still while the game waits on you, and in a fight.
-    if (world_ticks && screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_cave())
+    /* People about their day; still while the game waits on you, and in a
+       fight. Split screen: each station's once a frame, whoever is on it
+       (people.c); the stories' extras once a frame, in the first update. */
+    if (screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_cave())
         people_motion_update(dt, player.x, player.y, talk_person());
-    if (world_ticks) story_tick(dt);   // a story's extras, off and gone
+    if (world_turn) story_tick(dt);   // a story's extras, off and gone
 
     // A passenger at your heels; trouble waiting where a job takes you.
     if (!station_map_is_cave() && screen != SCREEN_FIGHT) {
@@ -2798,7 +2939,7 @@ void update_station_mode(const InputState* input) {
     }
 
     // Time heals, outside a fight.
-    if (world_ticks && screen != SCREEN_FIGHT) {
+    if (screen != SCREEN_FIGHT) {
         if (regen_from == 0 || regen_from > world.time.minutes) regen_from = world.time.minutes;
         unsigned points = (world.time.minutes - regen_from) / REGEN_MINUTES;
         if (points > 0) {
@@ -2914,6 +3055,10 @@ void update_station_mode(const InputState* input) {
         case SCREEN_WAIT:
             if (input->menu_cancel) { screen = SCREEN_PAUSE; return; }
             update_wait(input);
+            return;
+
+        case SCREEN_JOIN:
+            update_join(input);
             return;
 
         case SCREEN_REFINER:
@@ -3262,6 +3407,21 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         talk_frames = 0;
     }
     station_draw_set_lift(lift);
+    {   // Split screen: the other player, if they are about on this map too.
+        int me = session_current(), map = station_map_current(), n = 0;
+        static Walker other_walk[SESSION_PLAYERS];
+        static Appearance other_look[SESSION_PLAYERS];
+        static int other_bed[SESSION_PLAYERS];
+        for (int who = 0; who < session_players(); who++) {
+            if (who == me || !*(int*)session_var_for(who, &on_deck)) continue;
+            if (station_map_current_for(who) != map) continue;
+            other_walk[n] = *(Walker*)session_var_for(who, &player);
+            other_look[n] = *(Appearance*)session_var_for(who, &world.player.look);
+            other_bed[n] = station_draw_player_in_bed_for(who);
+            n++;
+        }
+        station_draw_set_others(other_walk, other_look, other_bed, n);
+    }
     station_draw_world(renderer, font, &player);
     if (decorate_mode_is_open()) {
         decorate_mode_draw(renderer, font);
@@ -3283,10 +3443,13 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         station_draw_top_bar(renderer, font, location);
         char flight[40];
         snprintf(flight, sizeof(flight), "Flight computer: %s", flight_model_name());
+        const char* coop = session_players() < 2 ? "Player 2: join"
+                         : pause_both_by >= 0    ? "Pause both: on" : "Pause both: off";
         const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Wait", "Inventory", "Journal", "Character", flight,
-                                                    "Flight controls", "Exit Game" };
+                                                    "Flight controls", coop,
+                                                    session_current() > 0 ? "Leave" : "Exit Game" };
         static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_RELOAD, ICON_BAG, ICON_NOTEPAD, ICON_HELMET,
-                                                        ICON_ROCKET, ICON_SETTINGS, ICON_EXIT };
+                                                        ICON_ROCKET, ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, options, icons, PAUSE_OPTION_COUNT, pause_selected);
         controls_menu_draw(renderer, font);
     } else if (screen == SCREEN_NONE) {
@@ -3325,6 +3488,7 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_ACROSS: draw_across(renderer, font); break;
             case SCREEN_JOBS:   journal_draw(renderer, font); break;
             case SCREEN_WAIT:   draw_wait(renderer, font);   break;
+            case SCREEN_JOIN:   draw_join(renderer, font);   break;
             case SCREEN_REFINER: draw_refiner(renderer, font); break;
             case SCREEN_HOSTEL:  draw_hostel(renderer, font); break;
             case SCREEN_HOME:    home_view_draw(renderer, font); break;
@@ -3454,7 +3618,8 @@ SESSION_STATE(station_mode,
     SESSION_VAR(sprint_steps)
     SESSION_VAR(lift)
     SESSION_VAR(talk_frames)
-    SESSION_VAR(give_kind)
+    SESSION_VAR(on_deck) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
+    SESSION_VAR(join_requested) SESSION_VAR(leave_requested) SESSION_VAR(give_kind)
     SESSION_VAR(give_item)
     SESSION_VAR(give_count)
     SESSION_VAR(give_selected))

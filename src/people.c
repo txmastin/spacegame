@@ -391,7 +391,14 @@ typedef struct {
 } Motion;
 
 static Motion motion[PEOPLE_MAX];
-static int motion_station = -1;
+/* Split screen: the stations whose people are walking about, a bit each, and
+   when each was last moved (by whom, which frame), so two players on one
+   station move its people once a frame, and a station nobody is on any
+   more is let go. */
+static unsigned motion_live = 0;
+static unsigned motion_frame = 0, ticked_frame[32], ticked_by[32];
+#define MOTION_STALE_FRAMES 90u   // about a second and a half
+#define LIVE(st) ((st) >= 0 && (st) < 32 && ((motion_live >> (st)) & 1u))
 
 void people_set_editing(int on) {
     editing = on;
@@ -400,8 +407,23 @@ void people_set_editing(int on) {
 
 void people_motion_reset(void) {
     for (int i = 0; i < PEOPLE_MAX; i++) motion[i].live = 0;
-    motion_station = -1;
+    motion_live = 0;
 }
+
+static void reset_station(int station) {
+    for (int i = 0; i < world.people_count && i < PEOPLE_MAX; i++)
+        if (world.people[i].station == station) motion[i].live = 0;
+    if (station >= 0 && station < 32) motion_live &= ~(1u << station);
+}
+
+void people_motion_arrive(void) {
+    int station = station_map_current();
+    // Someone else is walking about here: everyone stays as they are.
+    if (LIVE(station) && motion_frame - ticked_frame[station] < 3u) return;
+    reset_station(station);
+}
+
+void people_motion_frame(void) { motion_frame++; }
 
 static float frand01(void) { return (float)rand() / (float)RAND_MAX; }
 
@@ -616,6 +638,14 @@ static void beside(int self, int x, int y, int* ox, int* oy) {
 
 /* At your heels: arriving beside you on a new station, and walking to where
    you just were whenever you get more than a step or two ahead. */
+// Split screen: at the other player's heels (their `follower`, session.h).
+static int is_followed_by_other(int i) {
+    int me = session_current();
+    for (int who = 0; who < SESSION_PLAYERS; who++)
+        if (who != me && *(int*)session_var_for(who, &follower) == i) return 1;
+    return 0;
+}
+
 static void follow(int i, float dt, int px, int py) {
     Motion* m = &motion[i];
     if (!m->live) {
@@ -728,17 +758,29 @@ void people_walk_from(int index, int x, int y) {
 void people_motion_update(float dt, int px, int py, int still) {
     if (editing) return;
     int station = station_map_current();
-    if (station != motion_station) {
-        people_motion_reset();
-        motion_station = station;
+    if (station < 0 || station >= 32) return;
+    // Moved already this frame, by the other player on this station.
+    unsigned me = (unsigned)session_current();
+    if (LIVE(station) && motion_frame && ticked_frame[station] == motion_frame && ticked_by[station] != me) {
+        if (follower >= 0) follow(follower, dt, px, py);   // yours keeps up with you all the same
+        return;
+    }
+    // Back after a while away: everyone where their hours have put them.
+    if (LIVE(station) && motion_frame - ticked_frame[station] >= MOTION_STALE_FRAMES) reset_station(station);
+    if (!LIVE(station)) {
+        reset_station(station);
+        motion_live |= 1u << station;
         trail_x = trail_y = last_px = last_py = -1;
     }
+    ticked_frame[station] = motion_frame;
+    ticked_by[station] = me;
 
     for (int i = 0; i < world.people_count; i++) {
         const Person* p = &world.people[i];
         if (p->station != station || !p->alive) continue;
         Motion* m = &motion[i];
         if (i == follower) { follow(i, dt, px, py); continue; }
+        if (is_followed_by_other(i)) continue;   // at the other player's heels: theirs moves them
         if (!m->live) set_up(i);
         if (i == still) {
             // Finish the step they're on, then turn to you.
@@ -806,7 +848,7 @@ void people_motion_update(float dt, int px, int py, int still) {
 void people_tile(int index, int* x, int* y) {
     const Person* p = people_get(index);
     if (!p || !p->alive) { *x = *y = -1; return; }
-    if (!editing && p->station == motion_station && motion[index].live) {
+    if (!editing && LIVE(p->station) && motion[index].live) {
         *x = motion[index].w.x; *y = motion[index].w.y;
         return;
     }
@@ -816,7 +858,7 @@ void people_tile(int index, int* x, int* y) {
 int people_draw_spot(int index, float* x, float* y, Facing* facing, int* moving) {
     const Person* p = people_get(index);
     if (!p || !p->alive) return 0;
-    if (!editing && p->station == motion_station && motion[index].live) {
+    if (!editing && LIVE(p->station) && motion[index].live) {
         walker_position(&motion[index].w, x, y);
         *facing = motion[index].w.facing;
         *moving = motion[index].w.moving;

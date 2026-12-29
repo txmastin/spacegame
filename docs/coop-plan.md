@@ -327,6 +327,61 @@ a narrow layout; at full width nothing changed (checked by pixel diff).
   half still shows player 1's view.
 - A 6 px black bar is drawn between split views, over the filter.
 
+**Step 5, characters (2026-12-28):**
+- `world.player`, `world.ships` and `world.cave.inside` swap per player,
+  like the step-4 state (`world.c`). Nothing else had to change to say
+  whose: every use is the current player's.
+- `save_write` always writes player 1's world (`session_gather`), then
+  player 2's character home to their own slot (`save_write_guest`): their
+  record and ships go back; their station and where they stood at home
+  stay as they were. `save_load_guest(slot, who)` reads one in.
+- Artifacts are the world's records, not the character's, so player 2's
+  stay at home without anything special. One left as it is: an artifact
+  either player holds in player 1's world shows as held by "you" to both.
+- The cave: either player can be in it; the second lands into the same
+  one, and it is only cleared when the last one leaves.
+
+**Step 6, independent modes (2026-12-28):**
+- `main.c` has a seat per player: their mode, ship and wreck. Each
+  player's update and drawing run in their own session.
+- Space: the field is built at the first launch and kept while anyone
+  flies (`field.c`). Each ship's own update, then the field once a frame:
+  a pass per ship, in its player's session. Enemies go after the nearest
+  ship; rocks, enemies and police spawn round each; a pass lands that
+  player's shots (`Projectile.by`), so kills and pay are theirs. Nothing
+  despawns while near either ship. Each player sees the other's hull.
+- A wreck with someone else still out leaves the field as it is, and the
+  shared contracts are not lost.
+- People move on every station a player is on, once a frame. Arriving
+  where the other player already is does not reset everyone.
+- Fights on foot: two at once (`combat.c` keeps a pool). Walking near the
+  other's fight joins it. Foes go after the nearest player; blows, skill
+  gains and kill pay are worked out as the player involved. Time stops
+  while either of you chooses. Running away, or walking off, leaves only
+  you out of it. Lost only with everyone down; a partner who wins gets you
+  up at a quarter health. Knocked out in co-op, the clock doesn't jump.
+- Each player sees the other on the same deck.
+- Music: a fight if either is in one, else the cave if either is in one.
+
+**Step 7, player 2 joins (2026-12-28):**
+- Player 1's station pause menu has "Player 2: join" (docked, not in a
+  fight or a cave): a list of the other saves. Player 2 comes aboard in
+  the hangar by their ship; the screen splits; their half says "press A
+  on a controller" until one is theirs. A controller player 1 is using
+  (more recently than the keyboard) is never taken.
+- Player 2's "Exit Game" (station and space) is "Leave": home to their
+  slot. Docked, their character is written back; in flight, as for anyone,
+  the run is not banked.
+- The F9 dev split test is gone.
+
+**Step 8, time together (2026-12-28):**
+- Waiting and sleeping (a hostel bed, your own) ask the other player in
+  their half; the clock jumps only on a yes. Asleep, you lie in bed till
+  they answer, and B gets you up.
+- Trams arrive at once in co-op (the fare stays).
+- With two playing, the pause menu doesn't stop the world. "Pause both"
+  on it does, for both, till whoever paused it resumes.
+
 ## Decided details
 
 Settled on 2026-12-28, after the first draft:

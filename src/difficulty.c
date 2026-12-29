@@ -1,3 +1,4 @@
+#include "session.h"
 #include "difficulty.h"
 #include <math.h>
 #include "spawn.h"
@@ -87,3 +88,6 @@ int difficulty_max_enemies(void) {
     if (cap > ENEMY_COUNT) cap = ENEMY_COUNT;
     return cap;
 }
+
+/* Split screen: how far out each player is: their threat (session.h). */
+SESSION_STATE(difficulty, SESSION_VAR(player_distance))

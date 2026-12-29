@@ -1,3 +1,4 @@
+#include "session.h"
 #include "loot.h"
 #include "foe.h"
 
@@ -58,3 +59,5 @@ void loot_from_foe(int index) {
     if (chance(20 + d->tier * 10)) put(BAG_SALVAGE, salvage_roll(d->tier), GRADE_STANDARD, 1);
 }
 
+/* Split screen: each player's spoils from their last fight (session.h). */
+SESSION_STATE(loot, SESSION_VAR(pile) SESSION_VAR(pile_count))

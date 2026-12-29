@@ -294,6 +294,23 @@ static void draw_thrusters(SDL_Renderer* r, int look, float cx, float cy, float 
     draw_thrusters_on(r, hull_shape(r, look), cx, cy, scale, angle, fwd, side, turn, size, now);
 }
 
+void draw_other_ship(SDL_Renderer* renderer, const PlayerShip* ship, int look) {
+    float cx = ship->x + ship->width / 2.0f - camera_x();
+    float cy = ship->y + ship->height / 2.0f - camera_y();
+    const SpriteSheet* art = look >= 0 ? ship_look_hull(look) : NULL;
+    SDL_Texture* hull = art ? sheet_texture(renderer, art) : NULL;
+    if (!hull) {   // a plain marker, so they are never lost
+        SDL_SetRenderDrawColor(renderer, 120, 220, 255, 255);
+        SDL_FRect box = { cx - ship->width / 2.0f, cy - ship->height / 2.0f, (float)ship->width, (float)ship->height };
+        SDL_RenderDrawRectF(renderer, &box);
+        return;
+    }
+    draw_thrusters(renderer, look, cx, cy, PIXEL_SCALE, ship->angle,
+                   ship->jet_fwd, ship->jet_side, ship->jet_turn, 1, SDL_GetTicks());
+    sprite_draw_frame(renderer, hull, art->frame_w, art->frame_h, 0, cx, cy, PIXEL_SCALE, ship->angle,
+                      (SDL_Color){ 255, 255, 255, 255 });
+}
+
 void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player) {
     float cx = player->x + player->width / 2.0f - camera_x();
     float cy = player->y + player->height / 2.0f - camera_y();

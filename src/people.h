@@ -63,6 +63,11 @@ int  people_is_night(int index);
 void people_motion_update(float dt, int px, int py, int still);
 // Everyone straight to their spot, for a station change or a reload.
 void people_motion_reset(void);
+/* Split screen: arriving on the current station. Its people are put on
+   their spots, unless the other player is walking about there now. */
+void people_motion_arrive(void);
+// Once a frame, before anyone's update: how people's motion counts frames.
+void people_motion_frame(void);
 // While set, everyone stands on the spot for the station's day or night as
 // a whole and nobody moves: decorate mode edits those spots.
 void people_set_editing(int editing);

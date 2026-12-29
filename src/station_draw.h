@@ -1,6 +1,7 @@
 #ifndef STATION_DRAW_H
 #define STATION_DRAW_H
 
+#include "appearance.h"
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include "walker.h"
@@ -20,6 +21,10 @@
 void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player);
 // The player lying in the bed whose tile they're on, as people sleep (1), or up (0).
 void station_draw_player_in_bed(int in_bed);
+/* Split screen: the other players about on this map, drawn with everyone
+   (as station_mode has them, before each station_draw_world). */
+void station_draw_set_others(const Walker* walk, const Appearance* look, const int* in_bed, int n);
+int  station_draw_player_in_bed_for(int who);
 
 // The strip across the top: wallet, warrant, where you are, and the time.
 void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location);

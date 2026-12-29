@@ -921,7 +921,7 @@ void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
     int line_height = TTF_FontHeight(font);
     int pitch = line_height + STATION_ROW_GAP + 4;
     const char* header = "PAUSED";
-    if (count > 8) count = 8;
+    if (count > 10) count = 10;
 
     int lead = icons ? icon_column(font) : 0;
     int max_width = text_width(font, header);

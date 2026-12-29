@@ -21,4 +21,8 @@ void handle_collisions(
 // When you last hurt a hostile ship or a prospector (SDL ticks); 0 never.
 Uint32 collision_enemy_hurt_at(void);
 
+// Split screen: which player's pass this is, whether it is the frame's first,
+// and whether theirs is the only ship out (collision.c).
+void collision_set_pass(int who, int first, int alone);
+
 #endif

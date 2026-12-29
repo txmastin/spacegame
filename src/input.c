@@ -1,3 +1,4 @@
+#include "session.h"
 #include "input.h"
 #include "tap.h"
 #include "binds.h"
@@ -23,6 +24,11 @@ static int pad_owner[PAD_MAX];
 static int player_count = 1;
 // Who last moved each axis, among each player's own controllers.
 static SDL_GameController* lever_pad[INPUT_PLAYERS][SDL_CONTROLLER_AXIS_MAX];
+/* What player 1 last pressed with: the keyboard and mouse, or which pad (by
+   when), so a second player claiming a pad never takes the one player 1 is
+   playing on. */
+static Uint32 keys_used_at = 0, pad_used_at[PAD_MAX];
+
 static int join_held[PAD_MAX], join_pressed[PAD_MAX];   // A or Start, for claiming
 /* An axis counts once it has moved from where it sat when its controller
    connected: some (a HOTAS in one of its modes) report a control they do not
@@ -109,6 +115,8 @@ static void close_controller(int p) {
     pad_owner[p] = pad_owner[pad_count];
     join_held[p] = join_held[pad_count];
     join_pressed[p] = join_pressed[pad_count];
+    pad_used_at[p] = pad_used_at[pad_count];
+    pad_used_at[pad_count] = 0;
     memcpy(axis_start[p], axis_start[pad_count], sizeof(axis_start[p]));
     memcpy(axis_live[p], axis_live[pad_count], sizeof(axis_live[p]));
 }
@@ -128,6 +136,11 @@ void input_shutdown(void) {
 }
 
 void input_handle_event(const SDL_Event* event) {
+    if (event->type == SDL_KEYDOWN || event->type == SDL_MOUSEBUTTONDOWN) keys_used_at = SDL_GetTicks() | 1;
+    if (event->type == SDL_CONTROLLERBUTTONDOWN) {
+        int p = holding(event->cbutton.which);
+        if (p >= 0) pad_used_at[p] = SDL_GetTicks() | 1;
+    }
     if (binds_capturing()) {   // the next press is being bound, not acted on
         binds_handle_event(event);
         return;
@@ -157,7 +170,8 @@ void input_handle_event(const SDL_Event* event) {
     }
 }
 
-int input_controller_connected(void) { return input_controller_connected_for(0); }
+// The current player's (session.h): whoever is being updated or drawn.
+int input_controller_connected(void) { return input_controller_connected_for(session_current()); }
 
 int input_controller_connected_for(int who) {
     for (int p = 0; p < pad_count; p++) if (pad_owner[p] == who) return 1;
@@ -478,7 +492,7 @@ void input_update(void) {
     update_pointing();   // the mouse and touch: player 1's
 }
 
-void input_consume_edges(void) { input_consume_edges_for(0); }
+void input_consume_edges(void) { input_consume_edges_for(session_current()); }
 
 void input_consume_edges_for(int who) {
     InputState* st = &players[who].state;
@@ -490,10 +504,10 @@ void input_consume_edges_for(int who) {
     st->toggle_contracts = st->toggle_hold = 0;
 }
 
-const InputState* input_get(void) { return input_get_for(0); }
+const InputState* input_get(void) { return input_get_for(session_current()); }
 const InputState* input_get_for(int who) { return &players[who].state; }
 
-int input_trigger_bank(void) { return players[0].state.trigger_bank; }
+int input_trigger_bank(void) { return players[session_current()].state.trigger_bank; }
 
 int input_pad_button(SDL_GameControllerButton button) { return button_down(0, button); }
 
@@ -520,8 +534,13 @@ int input_players(void) { return player_count; }
 
 int input_claim_pad(int who) {
     if (who <= 0 || who >= player_count || input_controller_connected_for(who)) return 0;
+    // Player 1's own pad, if a pad is what they are playing with.
+    int theirs = -1;
+    Uint32 latest = keys_used_at;
+    for (int p = 0; p < pad_count; p++)
+        if (pad_owner[p] == 0 && pad_used_at[p] > latest) { latest = pad_used_at[p]; theirs = p; }
     for (int p = 0; p < pad_count; p++) {
-        if (pad_owner[p] != 0 || !join_pressed[p]) continue;
+        if (pad_owner[p] != 0 || !join_pressed[p] || p == theirs) continue;
         pad_owner[p] = who;
         join_pressed[p] = 0;
         for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++)

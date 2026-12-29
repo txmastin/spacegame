@@ -1,3 +1,4 @@
+#include "session.h"
 #include "projectile.h"
 #include "anim.h"
 #include "vfx.h"
@@ -19,6 +20,7 @@ Projectile* spawn_projectile(Projectile projectiles[], float x, float y, float z
             projectiles[i].angle = angle;
             projectiles[i].alive = 1;
             projectiles[i].owner = owner;
+            projectiles[i].by = session_current();   // whose, in split screen
             projectiles[i].fleet = fleet;
             projectiles[i].spawn_time = SDL_GetTicks();
             projectiles[i].damage = CANNON_DAMAGE;

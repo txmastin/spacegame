@@ -134,6 +134,7 @@ typedef struct {
     int stun_ms;         // stalls what it hits
     int detonate;        // set to go off where it is, this frame
     int energy;          // 1: energy (DAMAGE_ENERGY), 0: ballistic
+    int by;              // yours (owner 0): which player fired it (session.h)
 } Projectile;
 
 

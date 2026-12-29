@@ -1,3 +1,4 @@
+#include "field.h"
 #include "fragment.h"
 #include "camera.h"
 #include "vfx.h"
@@ -124,7 +125,9 @@ void fragments_update(Fragment fragments[], int count, PlayerShip* player,
         Fragment* f = &fragments[i];
         if (!f->alive) continue;
 
-        if (now - f->spawn_time > FRAGMENT_LIFETIME_MS) {
+        // Split screen: the first pass ages and moves it; every ship's draws it in.
+        int first = field_pass_first();
+        if (first && now - f->spawn_time > FRAGMENT_LIFETIME_MS) {
             f->alive = 0;
             continue;
         }
@@ -134,9 +137,11 @@ void fragments_update(Fragment fragments[], int count, PlayerShip* player,
         float dz = pz - f->z;
         float dist = sqrtf(dx * dx + dy * dy + dz * dz);
 
-        f->vx *= DRIFT_DAMPING;
-        f->vy *= DRIFT_DAMPING;
-        f->vz *= DRIFT_DAMPING;
+        if (first) {
+            f->vx *= DRIFT_DAMPING;
+            f->vy *= DRIFT_DAMPING;
+            f->vz *= DRIFT_DAMPING;
+        }
         /* The scoop's magnet: what is near is drawn in, gently at the edge of
            its reach and firmly close by. It steers the piece toward a closing
            speed measured from the ship's own, so a piece still comes in while
@@ -152,9 +157,11 @@ void fragments_update(Fragment fragments[], int count, PlayerShip* player,
             f->vy += (want_y - f->vy) * grip;
             f->vz += (want_z - f->vz) * grip;
         }
-        f->x += f->vx;
-        f->y += f->vy;
-        f->z += f->vz;
+        if (field_pass() == field_ship_count() - 1 || field_ship_count() <= 1) {   // moved once, by the last
+            f->x += f->vx;
+            f->y += f->vy;
+            f->z += f->vz;
+        }
 
         if (dist < FRAGMENT_PICKUP_RADIUS) {
             cargo_add_raw(f->ore, f->amount);   // straight from the rock

@@ -1,3 +1,4 @@
+#include "session.h"
 #include "collision.h"
 #include "damage.h"
 #include "spawn.h"
@@ -162,6 +163,21 @@ static struct {
 
 // When you last hurt a hostile ship (or a prospector): you are in a fight.
 static Uint32 enemy_hurt_at = 0;
+
+// Each beam's own clock: the auto-miner's and the hand laser's cuts and
+// chips, its burns on a port, a prospector and a pirate, and the beam laser's.
+static Uint32 last_auto_mine_time, last_manual_mine_time, auto_chips, hand_chips;
+static Uint32 last_station_burn, last_civilian_burn, last_beam_damage_time, last_burn;
+
+/* Split screen: collisions run once a frame for each ship out there, each in
+   its player's session (session.h). A pass lands that player's own shots and
+   whatever hits their ship; the rest (enemy rounds on rock, rock on rock,
+   ships on rock) only in the first pass. A ship lost alone clears the field
+   as it always did; with someone else still flying, it stays. */
+static int pass_who = 0, pass_first = 1, pass_alone = 1;
+void collision_set_pass(int who, int first, int alone) {
+    pass_who = who; pass_first = first; pass_alone = alone;
+}
 Uint32 collision_enemy_hurt_at(void) { return enemy_hurt_at; }
 
 static void hurt_enemy(int j, int damage, int stun_ms, int energy) {
@@ -270,6 +286,7 @@ void handle_collisions(
     // Projectile logic
     for (int i = 0; i < pcount; i++) {
         if (!projectiles[i].alive) continue;
+        if (projectiles[i].owner == 0 && projectiles[i].by != pass_who) continue;   // the other's
         if (projectiles[i].detonate) { detonate(&projectiles[i], 0); continue; }
 
         // Player hit by projectile: shields first, then the hull.
@@ -301,12 +318,13 @@ void handle_collisions(
                 player->destroyed = 1;
                 player->vx = player->vy = player->vz = player->ax = player->ay = 0;
                 cargo_clear();
-                for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
-                for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
+                if (pass_alone) for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
+                if (pass_alone) for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
                 return;
             }
             continue;
         }
+        if (projectiles[i].owner == 1 && !pass_first) continue;   // on rock: once a frame
 
         // Projectiles hit asteroids (but don't damage them). A wave rolls on through.
         for (int j = 0; j < acount && projectiles[i].kind != SHOT_WAVE; j++) {
@@ -376,11 +394,9 @@ void handle_collisions(
     // Mining beam logic. Two independent beams may be cutting at once: the
     // auto-miner works rock on its own, while the hand-aimed laser still fires
     // whenever its trigger is held and is the only one that will hit a pirate.
-    for (int i = 0; i < acount; i++)
-        asteroids[i].being_mined = 0;
-
-    static Uint32 last_auto_mine_time = 0;
-    static Uint32 last_manual_mine_time = 0;
+    if (pass_first)
+        for (int i = 0; i < acount; i++)
+            asteroids[i].being_mined = 0;
 
     if (player->mining_range > 0.0f) {
         if (player->mining_auto) {
@@ -388,7 +404,6 @@ void handle_collisions(
             if (beam.hit) {
                 Asteroid* target = &asteroids[beam.index];
                 target->being_mined = 1;
-                static Uint32 auto_chips = 0;
                 beam_chips(&auto_chips, beam.end_x, beam.end_y, beam.end_z, VFX_MINING_CHIP, current_time);
 
                 if (current_time - last_auto_mine_time >=
@@ -410,8 +425,6 @@ void handle_collisions(
         if (player->mining_manual) {
             MiningBeam beam = mining_trace_aimed(player, asteroids, acount,
                                                  enemies, ecount, miners, ncount);
-
-            static Uint32 hand_chips = 0;
             if (beam.hit)
                 beam_chips(&hand_chips, beam.end_x, beam.end_y, beam.end_z,
                            beam.kind == BEAM_HIT_ASTEROID ? VFX_MINING_CHIP : VFX_HIT_SPARK,
@@ -434,14 +447,12 @@ void handle_collisions(
                     }
                 }
             } else if (beam.hit && beam.kind == BEAM_HIT_STATION) {
-                static Uint32 last_station_burn = 0;
                 if (current_time - last_station_burn >= MINING_BEAM_TICK_MS) {
                     last_station_burn = current_time;
                     if (station_take_damage(beam.index, MINING_BEAM_HURTS[player->mining_size & 3], fragments, fcount, current_time))
                         vfx_blast(VFX_SPACE, station_x(beam.index), station_y(beam.index), 0.0f, 0.0f, 2.0f);
                 }
             } else if (beam.hit && beam.kind == BEAM_HIT_NPC) {
-                static Uint32 last_civilian_burn = 0;
                 if (current_time - last_civilian_burn >= MINING_BEAM_TICK_MS) {
                     last_civilian_burn = current_time;
                     hit_civilian(&miners[beam.index], MINING_BEAM_HURTS[player->mining_size & 3], 1,
@@ -451,7 +462,6 @@ void handle_collisions(
             } else if (beam.hit && beam.kind == BEAM_HIT_ENEMY) {
                 // Its own cadence, so burning a pirate never starves the rock
                 // mining timer and vice versa.
-                static Uint32 last_beam_damage_time = 0;
                 if (current_time - last_beam_damage_time >= MINING_BEAM_TICK_MS) {
                     last_beam_damage_time = current_time;
 
@@ -464,7 +474,6 @@ void handle_collisions(
     /* A beam laser mid-burst burns whatever ship or port it reaches, a tick
        at a time. Rock only stops it: it is a weapon, not a mining tool. */
     if (player->beam_firing) {
-        static Uint32 last_burn = 0;
         PlayerShip probe = *player;
         probe.mining_range = BEAM_LASER_RANGE[player->beam_size & 3];
         MiningBeam beam = mining_trace_aimed(&probe, asteroids, acount, enemies, ecount, miners, ncount);
@@ -530,14 +539,14 @@ void handle_collisions(
             player->destroyed = 1;
             player->vx = player->vy = player->vz = player->ax = player->ay = 0;
             cargo_clear();
-            for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
-            for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
+            if (pass_alone) for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
+            if (pass_alone) for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
             return;
         }
     }
 
     // Asteroid logic
-    rock_grid_build(asteroids, acount);
+    if (pass_first) rock_grid_build(asteroids, acount);
     for (int i = 0; i < acount; i++) {
         if (!asteroids[i].alive) continue;
 
@@ -614,14 +623,16 @@ void handle_collisions(
                         player->destroyed = 1;
                         player->vx = player->vy = player->vz = player->ax = player->ay = 0;
                         cargo_clear();
-                        for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
-                        for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
+                        if (pass_alone) for (int j = 0; j < pcount; j++) projectiles[j].alive = 0;
+                        if (pass_alone) for (int j = 0; j < ecount; j++) enemies[j].alive = 0;
                         return;
                     }
                 }
             }
         }
          
+        if (!pass_first) continue;   // the rest is the field's own, once a frame
+
         // Enemy-asteroid elastic collision
         for(int j = 0; j < ecount; j++) {
             if (!enemies[j].alive) continue;
@@ -718,3 +729,10 @@ void handle_collisions(
     }
 }
 
+/* Split screen: one player's beams' clocks, and when they last hurt a ship
+   (session.h). */
+SESSION_STATE(collision,
+    SESSION_VAR(enemy_hurt_at)
+    SESSION_VAR(last_auto_mine_time) SESSION_VAR(last_manual_mine_time) SESSION_VAR(auto_chips)
+    SESSION_VAR(hand_chips) SESSION_VAR(last_station_burn) SESSION_VAR(last_civilian_burn)
+    SESSION_VAR(last_beam_damage_time) SESSION_VAR(last_burn))

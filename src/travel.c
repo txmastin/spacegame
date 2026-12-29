@@ -1,3 +1,4 @@
+#include "session.h"
 #include "travel.h"
 #include "credits.h"
 #include "clock.h"
@@ -27,7 +28,8 @@ int travel_options(StationDest via, int district, TravelOption out[], int max) {
 
 int travel_take(const TravelOption* o) {
     if (!credits_spend(o->fare)) return 0;
-    clock_advance(o->minutes);
+    // Split screen: the other plays on, so the ride is over at once.
+    if (session_players() < 2) clock_advance(o->minutes);
     world.player.station = o->station;
     world.player.visited |= 1u << o->station;   // you have been there now
     return 1;

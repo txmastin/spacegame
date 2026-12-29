@@ -43,6 +43,19 @@ void session_reset(int who);
 // joining where the other already is. Not the current player.
 void session_copy_current(int to);
 
+// How many are playing (1 or 2): set by main as players join and leave.
+void session_set_players(int n);
+int  session_players(void);
+
+// Player `who`'s copy of a listed static (or of a part of one): `var`
+// itself for the current player, or for anything shared.
+void* session_var_for(int who, void* var);
+
+// `size` bytes from `base` into `out`, as player `who` has them: every listed
+// static inside the range comes from their copy. For saving player 1's
+// world while player 2 is current, say.
+void session_gather(int who, const void* base, size_t size, void* out);
+
 // For SESSION_STATE: listed before main() runs, from each module.
 void session_register(void* var, size_t size, const char* name);
 

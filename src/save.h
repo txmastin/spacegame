@@ -41,6 +41,15 @@ int save_load(void);
 // Writes `world` to the chosen slot. Returns 1 on success.
 int save_write(void);
 
+/* Split screen: player 2 visits from a slot of their own. Their character
+   (the record and the ships) is read into session `who`, and written back
+   on every save_write, and save_write_guest; the rest of their world is
+   left alone. Not the chosen slot itself. 0 if it would not load. */
+int  save_load_guest(int slot, int who);
+int  save_write_guest(void);
+void save_end_guest(void);    // they have gone: no more writing back
+int  save_guest_slot(void);   // -1 with no one visiting
+
 // Where the chosen slot lives, for log messages.
 const char* save_path(void);
 

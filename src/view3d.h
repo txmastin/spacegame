@@ -23,6 +23,9 @@ typedef struct {
     const Projectile* projectiles; int projectile_count;
     int               mining_beam;   // the mining beam is to show this frame
     int               boosting;
+    // Split screen: the other players' ships out there, and each one's look
+    // (ship.h SHIP_LOOK, -1 for none).
+    const PlayerShip* const* others; const int* other_looks; int other_count;
 } View3dScene;
 
 void view3d_draw_world(SDL_Renderer* renderer, const View3dScene* scene);

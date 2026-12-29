@@ -79,6 +79,8 @@ void station_map_berth_front(int berth, int* x, int* y, int* toward_dy);
 
 void station_map_set_current(int station);
 int  station_map_current(void);
+// Split screen: player `who`'s (session.h).
+int station_map_current_for(int who);
 
 /* ---- the current station ---- */
 

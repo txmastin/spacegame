@@ -36,7 +36,7 @@ typedef enum {
 typedef enum { DOWN_NOT, DOWN_DEAD, DOWN_OUT } DownState;
 
 typedef struct {
-    int    foe;                 // index into the foes, -1 for you
+    int    foe;                 // index into the foes; -1 player 1, -2 player 2 (split screen)
     int    x, y;                // the tile they hold (or are stepping onto)
     int    from_x, from_y;
     float  step;                // 0..1 through a step, for drawing
@@ -62,6 +62,7 @@ typedef struct {
     int    psi, psi_max;        // yours: full at the start of every fight
     int    fatigue, fatigue_max;   // yours, for special attacks: the same
     int    afraid;              // turns left running from you (Fear)
+    int    gone;                // split screen: a player who left a fight the other is still in
 } Fighter;
 
 typedef enum {
@@ -109,6 +110,9 @@ int combat_try_start(int x, int y, Facing facing);
 
 int          combat_active(void);
 void         combat_update(float dt);
+// Split screen: once a frame, before anyone's update, so a fight two players
+// are in moves on once.
+void         combat_frame(void);
 CombatResult combat_result(void);         // ONGOING while a fight runs
 int          combat_credits_won(void);    // after COMBAT_WON
 // What each kill pays, in percent of the foe's own range: 100 unless somewhere

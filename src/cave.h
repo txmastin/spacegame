@@ -37,6 +37,8 @@ void cave_restore(void);
 // Out again, by the arch or otherwise: it is spent, its foes gone.
 void cave_leave(void);
 int  cave_is_inside(void);
+// Split screen: either player (cave_is_inside is the current one).
+int  cave_anyone_inside(void);
 
 /* After a fight in a hideout: if its boss is down now, the contract is done.
    Returns 1 then (once), with the boss's name in `name`. */

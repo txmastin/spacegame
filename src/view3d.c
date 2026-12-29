@@ -44,7 +44,7 @@
 
 enum {
     ITEM_STATION, ITEM_CAVE, ITEM_PLAYER, ITEM_ROCK, ITEM_MINER, ITEM_FRAGMENT, ITEM_ROVER,
-    ITEM_ENEMY, ITEM_WRECK, ITEM_SHOT, ITEM_VFX, ITEM_DECOY,
+    ITEM_ENEMY, ITEM_WRECK, ITEM_SHOT, ITEM_VFX, ITEM_DECOY, ITEM_OTHER,
     ITEM_DUST, ITEM_BEAMS          // drawn straight to the screen, no cell
 };
 
@@ -209,7 +209,7 @@ static void add_headed(int kind, int index, float x, float y, float z, float rea
        to go -- up the screen flying away -- or a rocket would fly tail first.
        So do your own drones: seen from your side, going out from you, they
        read the right way up only that way round. */
-    int ship = kind == ITEM_ENEMY || kind == ITEM_MINER;
+    int ship = kind == ITEM_ENEMY || kind == ITEM_MINER || kind == ITEM_OTHER;
     if (it) it->turn = turn_for(heading, d, ship ? FACING_TILT : -FACING_TILT);
 }
 
@@ -253,6 +253,13 @@ static void gather(const View3dScene* s) {
             add_headed(ITEM_MINER, i, m->x, m->y, m->z,
                        hull_reach(m->fleet, m->art), eye,
                        m->angle, heading_dir(m->angle, m->pitch));
+    }
+    // Split screen: the other player's ship, as its yard drew it.
+    for (int i = 0; i < s->other_count; i++) {
+        const PlayerShip* o = s->others[i];
+        if (!o || o->destroyed) continue;
+        add_headed(ITEM_OTHER, i, o->x + o->width / 2.0f, o->y + o->height / 2.0f, o->z,
+                   180.0f, eye, o->angle, o->fwd);
     }
     for (int i = 0; i < s->fragment_count; i++) {
         const Fragment* f = &s->fragments[i];
@@ -397,6 +404,7 @@ static void draw_item_cell(SDL_Renderer* r, const View3dScene* s, const Item* it
         case ITEM_SHOT:     draw_projectiles(r, &s->projectiles[it->index], 1); break;
         case ITEM_VFX:      vfx_draw_one(r, VFX_SPACE, it->index, camera_x(), camera_y(), 1.0f, world_pass_turn()); break;
         case ITEM_DECOY:    arms_draw_decoy(r); break;
+        case ITEM_OTHER:    draw_other_ship(r, s->others[it->index], s->other_looks[it->index]); break;
         default: break;
     }
 }

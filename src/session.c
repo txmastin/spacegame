@@ -57,3 +57,36 @@ void session_copy_current(int to) {
     for (int i = 0; i < entry_count; i++)
         memcpy(kept[to] + entries[i].at, entries[i].var, entries[i].size);
 }
+
+// The listed static that holds `p`, or NULL if it is no one's own.
+static const Entry* entry_of(const void* p) {
+    const unsigned char* q = p;
+    for (int i = 0; i < entry_count; i++) {
+        const unsigned char* v = entries[i].var;
+        if (q >= v && q < v + entries[i].size) return &entries[i];
+    }
+    return NULL;
+}
+
+void* session_var_for(int who, void* var) {
+    if (who < 0 || who >= SESSION_PLAYERS || who == current) return var;
+    const Entry* e = entry_of(var);
+    if (!e) return var;   // shared: the same for everyone
+    return kept[who] + e->at + ((unsigned char*)var - (unsigned char*)e->var);
+}
+
+void session_gather(int who, const void* base, size_t size, void* out) {
+    memcpy(out, base, size);
+    if (who < 0 || who >= SESSION_PLAYERS || who == current) return;
+    const unsigned char* b = base;
+    for (int i = 0; i < entry_count; i++) {
+        const Entry* e = &entries[i];
+        const unsigned char* v = e->var;
+        if (v < b || v + e->size > b + size) continue;
+        memcpy((unsigned char*)out + (v - b), kept[who] + e->at, e->size);
+    }
+}
+
+static int players = 1;
+void session_set_players(int n) { players = n < 1 ? 1 : n > SESSION_PLAYERS ? SESSION_PLAYERS : n; }
+int  session_players(void) { return players; }

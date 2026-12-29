@@ -1,3 +1,4 @@
+#include "field.h"
 #include "npc.h"
 #include "damage.h"
 #include "fleetart.h"
@@ -172,7 +173,7 @@ void npc_update(NpcMiner miners[], int count,
         NpcMiner* m = &miners[i];
         if (!m->alive) continue;
 
-        if (dist3(m->x, m->y, m->z, focus_x, focus_y, focus_z) > spawn_enemy_despawn()) {
+        if (field_far(m->x, m->y, m->z, focus_x, focus_y, focus_z, spawn_enemy_despawn())) {
             m->alive = 0;
             continue;
         }

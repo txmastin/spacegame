@@ -1,3 +1,4 @@
+#include "field.h"
 #include <math.h>
 #include "anim.h"
 #include "damage.h"
@@ -160,8 +161,9 @@ void player_move_newtonian(PlayerShip* player, float forward, float strafe, floa
     coast(player);
 }
 
+// Split screen: out of range of every ship out there (field.h).
 int out_of_range(float x, float y, float z, float fx, float fy, float fz, float radius) {
-    return dist2_3(x, y, z, fx, fy, fz) > radius * radius;
+    return field_far(x, y, z, fx, fy, fz, radius);
 }
 
 void update_asteroids(Asteroid asteroids[], int count, float focus_x, float focus_y, float focus_z) {
@@ -427,8 +429,11 @@ void update_enemies(Enemy enemies[], int ecount, const PlayerShip* player, Proje
             enemies[i].alive = 0;
     }
 
+    // Split screen: each goes after the ship nearest it, in that ship's pass.
     for (int i = 0; i < ecount; i++) {
         if (!enemies[i].alive) continue;
+        if (field_ship_count() > 1 &&
+            field_nearest(enemies[i].x, enemies[i].y, enemies[i].z) != field_pass()) continue;
         update_enemy(&enemies[i], player, projectiles, max_projectiles);
     }
 }

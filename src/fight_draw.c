@@ -301,6 +301,7 @@ static void play_new_effects(void) {
 static void draw_stunned(SDL_Renderer* r) {
     for (int i = 1; i < combat_fighter_count(); i++) {
         const Fighter* f = combat_fighter(i);
+        if (f->gone) continue;
         int sx, sy;
         station_draw_tile_to_screen((float)f->x, (float)f->y, &sx, &sy);
         if (f->down == DOWN_NOT && f->afraid > 0) {
@@ -435,7 +436,7 @@ void fight_draw_overlay(SDL_Renderer* r, TTF_Font* font, FightView view,
 
     for (int i = 0; i < combat_fighter_count(); i++) {
         const Fighter* f = combat_fighter(i);
-        if (f->down == DOWN_NOT) draw_fighter_bars(r, f, i == 0);
+        if (f->down == DOWN_NOT && !f->gone) draw_fighter_bars(r, f, i == 0);
     }
     draw_effects(r, font);
 }

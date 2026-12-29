@@ -26,3 +26,11 @@ void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF
 // Shows "Recovered: <name>" for a few seconds. -1 does nothing.
 void space_mode_artifact_recovered(int artifact);
 
+
+/* Split screen (field.h): everything out there besides each ship, updated
+   once a frame after every ship's update_space_mode, for every ship still
+   flying; `who` is each one's player. The field stays while anyone flies:
+   drop it once the last ship is in, and the next launch makes a new one. */
+void space_mode_update_field(PlayerShip* const ships[], const int who[], int n);
+void space_mode_drop_field(void);
+int  space_mode_field_live(void);

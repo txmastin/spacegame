@@ -1,3 +1,4 @@
+#include "session.h"
 #include "cave.h"
 #include "station_map.h"
 #include "station.h"
@@ -27,9 +28,11 @@ static float chance(void) {   // 0..1
     return (float)(dice % 100000u) / 100000.0f;
 }
 
+int cave_anyone_inside(void);
 int cave_space_update(float ship_x, float ship_y, float ship_vx, float ship_vy, unsigned now) {
     CaveRecord* c = &world.cave;
     if (c->active) {
+        if (cave_anyone_inside()) return 0;   // someone in it: not forgotten
         float dx = c->x - ship_x, dy = c->y - ship_y;
         if (dx * dx + dy * dy > CAVE_FORGET_RANGE * CAVE_FORGET_RANGE) c->active = 0;
         return 0;
@@ -92,13 +95,21 @@ static int hideout_near(float ship_x, float ship_y) {
     return -1;
 }
 
+static int other_inside(void);
 int cave_landing_here(float ship_x, float ship_y) {
+    // Split screen: the other is in one: down only into theirs, nowhere else.
+    if (other_inside()) {
+        float dx = world.cave.x - ship_x, dy = world.cave.y - ship_y;
+        if (dx * dx + dy * dy > CAVE_LAND_RANGE * CAVE_LAND_RANGE) return 0;
+        return world.cave.bounty_id ? CAVE_LANDING_HIDEOUT : CAVE_LANDING_FOUND;
+    }
     if (hideout_near(ship_x, ship_y) >= 0) return CAVE_LANDING_HIDEOUT;
     if (cave_can_land(ship_x, ship_y))     return CAVE_LANDING_FOUND;
     return 0;
 }
 
 void cave_land(float ship_x, float ship_y) {
+    if (other_inside()) { cave_enter(); return; }   // in after them
     int k = hideout_near(ship_x, ship_y);
     if (k < 0) {
         world.cave.bounty_id = 0;
@@ -231,7 +242,22 @@ static void clear_foes(void) {
 // Deeper out, every kill pays more: a fifth again per threat level.
 static void set_pay(void) { combat_set_pay_percent(100 + world.cave.threat * 20); }
 
+/* Split screen: whether the other player is in the cave now. Each player's
+   `inside` is their own (world.c); the cave and its foes are everyone's. */
+static int other_inside(void) {
+    int me = session_current();
+    for (int who = 0; who < SESSION_PLAYERS; who++)
+        if (who != me && *(int*)session_var_for(who, &world.cave.inside)) return 1;
+    return 0;
+}
+
+int cave_anyone_inside(void) { return world.cave.inside || other_inside(); }
+
 void cave_enter(void) {
+    if (other_inside()) {   // in after them: the cave as they have it
+        world.cave.inside = 1;
+        return;
+    }
     clear_foes();
     set_pay();
     station_map_generate_cave(world.cave.seed, world.cave.cursed);
@@ -247,6 +273,10 @@ void cave_restore(void) {
 }
 
 void cave_leave(void) {
+    if (other_inside()) {   // the other is still in there: it stays as it is
+        world.cave.inside = 0;
+        return;
+    }
     clear_foes();
     combat_set_pay_percent(100);
     world.cave.inside = 0;

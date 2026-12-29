@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "clock.h"
 #include "cave.h"
+#include "session.h"
 
 #include <SDL2/SDL.h>
 #include <stdio.h>
@@ -82,12 +83,11 @@ int save_delete(int s) {
     return remove(slot_path(s)) == 0;
 }
 
-int save_write(void) {
+/* Writes a whole world to slot `s`, beside the real file and swapped in, so
+   a crash mid-write cannot leave a half-written save behind. */
+static int write_slot(int s, const SaveHeader* header, const World* w) {
     char path[1024], tmp[1100];
-    snprintf(path, sizeof(path), "%s", save_path());
-
-    // Write beside the real file and swap it in, so a crash mid-write cannot
-    // leave a half-written save behind.
+    snprintf(path, sizeof(path), "%s", slot_path(s));
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 
     FILE* f = fopen(tmp, "wb");
@@ -95,21 +95,8 @@ int save_write(void) {
         SDL_Log("save: cannot open %s for writing", tmp);
         return 0;
     }
-
-    SaveHeader header;
-    memset(&header, 0, sizeof(header));
-    memcpy(header.magic, SAVE_MAGIC, sizeof(SAVE_MAGIC));
-    header.version = WORLD_VERSION;
-    header.size = (unsigned)sizeof(World);
-    snprintf(header.name, sizeof(header.name), "%s", world.player.name);
-    header.day = clock_day();
-    // Off the stations, say so: an asteroid, or the hideout you landed at.
-    header.station = !cave_is_inside()       ? world.player.station
-                   : world.cave.bounty_id    ? SAVE_AT_HIDEOUT : SAVE_AT_ASTEROID;
-    header.credits = world.player.credits;
-
-    int ok = fwrite(&header, sizeof(header), 1, f) == 1 &&
-             fwrite(&world, sizeof(world), 1, f) == 1;
+    int ok = fwrite(header, sizeof(*header), 1, f) == 1 &&
+             fwrite(w, sizeof(*w), 1, f) == 1;
     ok = (fclose(f) == 0) && ok;
 
     if (!ok || rename(tmp, path) != 0) {
@@ -118,6 +105,31 @@ int save_write(void) {
         return 0;
     }
     return 1;
+}
+
+static int guest_slot = -1;   // player 2's own slot, while they visit
+
+int save_write(void) {
+    /* Player 1's world, whoever is playing this moment: their character and
+       their cave, out of the sessions (session.h). */
+    static World out;
+    session_gather(0, &world, sizeof(world), &out);
+
+    SaveHeader header;
+    memset(&header, 0, sizeof(header));
+    memcpy(header.magic, SAVE_MAGIC, sizeof(SAVE_MAGIC));
+    header.version = WORLD_VERSION;
+    header.size = (unsigned)sizeof(World);
+    snprintf(header.name, sizeof(header.name), "%s", out.player.name);
+    header.day = clock_day();
+    // Off the stations, say so: an asteroid, or the hideout you landed at.
+    header.station = !out.cave.inside     ? out.player.station
+                   : out.cave.bounty_id   ? SAVE_AT_HIDEOUT : SAVE_AT_ASTEROID;
+    header.credits = out.player.credits;
+
+    int ok = write_slot(slot, &header, &out);
+    if (guest_slot >= 0) ok = save_write_guest() && ok;
+    return ok;
 }
 
 /* Version 35 ended the player record at its food; 36 added the bag block
@@ -173,8 +185,10 @@ static int read_v35(FILE* f, size_t old_size, World* out) {
     return ok;
 }
 
-int save_load(void) {
-    const char* path = save_path();
+/* Reads slot `s`'s whole world into `out`, carried forward from an older
+   version where it can be; `from` says which it was. 0 if it would not read. */
+static int read_slot(int s, World* out, int* from_out, SaveHeader* header_out) {
+    const char* path = slot_path(s);
     FILE* f = fopen(path, "rb");
     if (!f) return 0;
 
@@ -192,22 +206,27 @@ int save_load(void) {
         ok = 0;
     }
 
-    // Read into a scratch copy so a short file cannot leave `world` half-loaded.
-    static World loaded;
-    if (ok && from == WORLD_VERSION) ok = fread(&loaded, sizeof(loaded), 1, f) == 1;
-    else if (ok && (from == 37 || from == 36)) ok = fread(&loaded, header.size, 1, f) == 1;
-    else if (ok) ok = read_v35(f, header.size, &loaded);
+    if (ok && from == WORLD_VERSION) ok = fread(out, sizeof(*out), 1, f) == 1;
+    else if (ok && (from == 37 || from == 36)) ok = fread(out, header.size, 1, f) == 1;
+    else if (ok) ok = read_v35(f, header.size, out);
     fclose(f);
     // Older than the scrap piles: none yet (laid out below).
-    if (ok && from < 37) memset(&loaded.scrap, 0, sizeof(loaded.scrap));
+    if (ok && from < 37) memset(&out->scrap, 0, sizeof(out->scrap));
     // Older than the homes: everything after the scrap piles starts empty
     // (home_sync, below, hands over the starter quarters).
     if (ok && from < 38) {
-        size_t end = offsetof(World, scrap) + sizeof(loaded.scrap);
-        memset((unsigned char*)&loaded + end, 0, sizeof(loaded) - end);
+        size_t end = offsetof(World, scrap) + sizeof(out->scrap);
+        memset((unsigned char*)out + end, 0, sizeof(*out) - end);
     }
+    if (ok) { *from_out = from; if (header_out) *header_out = header; }
+    return ok;
+}
 
-    if (!ok) return 0;
+int save_load(void) {
+    // Read into a scratch copy so a short file cannot leave `world` half-loaded.
+    static World loaded;
+    int from = WORLD_VERSION;
+    if (!read_slot(slot, &loaded, &from, NULL)) return 0;
     world = loaded;
     ship_after_load();   // ships from before the flight computer get theirs
     gear_after_load(from);   // and gear from before the bag, its bag
@@ -215,3 +234,51 @@ int save_load(void) {
     home_sync();        // your homes' furniture, over the maps
     return 1;
 }
+
+/* Player 2, visiting: their character comes out of their own slot into their
+   session, and only it goes back. Where they were in their own world (their
+   station, where they stood) is left as it was there, so going home puts
+   them back where they left. */
+int save_load_guest(int s, int who) {
+    static World theirs;
+    int from = WORLD_VERSION;
+    if (s < 0 || s >= SAVE_SLOTS || s == slot || !read_slot(s, &theirs, &from, NULL)) return 0;
+    int was = session_current();
+    session_use(who);
+    world.player = theirs.player;
+    world.ships = theirs.ships;
+    world.cave.inside = 0;
+    ship_after_load();
+    gear_after_load(from);
+    session_use(was);
+    guest_slot = s;
+    return 1;
+}
+
+int save_write_guest(void) {
+    if (guest_slot < 0) return 1;
+    static World theirs;
+    SaveHeader header;
+    int from = WORLD_VERSION;
+    if (!read_slot(guest_slot, &theirs, &from, &header)) return 0;
+    const PlayerRecord* p = session_var_for(1, &world.player);
+    const FleetRecord* fleet = session_var_for(1, &world.ships);
+    PlayerRecord home = theirs.player;
+    theirs.player = *p;
+    // Where they are at home stays as it was.
+    theirs.player.station = home.station;
+    theirs.player.visited = home.visited;
+    theirs.player.foot_x = home.foot_x;
+    theirs.player.foot_y = home.foot_y;
+    theirs.player.foot_facing = home.foot_facing;
+    theirs.player.foot_valid = home.foot_valid;
+    theirs.ships = *fleet;
+    header.version = WORLD_VERSION;
+    header.size = (unsigned)sizeof(World);
+    snprintf(header.name, sizeof(header.name), "%s", theirs.player.name);
+    header.credits = theirs.player.credits;
+    return write_slot(guest_slot, &header, &theirs);
+}
+
+void save_end_guest(void) { guest_slot = -1; }
+int  save_guest_slot(void) { return guest_slot; }

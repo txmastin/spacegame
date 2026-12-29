@@ -512,6 +512,34 @@ static void draw_popups(SDL_Renderer* r, TTF_Font* font, float px, float py) {
 
 static int player_in_bed = 0;
 void station_draw_player_in_bed(int in_bed) { player_in_bed = in_bed; }
+int  station_draw_player_in_bed_for(int who) { return *(int*)session_var_for(who, &player_in_bed); }
+
+static const Walker* others_walk;
+static const Appearance* others_look;
+static const int* others_bed;
+static int others_count = 0;
+void station_draw_set_others(const Walker* walk, const Appearance* look, const int* in_bed, int n) {
+    others_walk = walk; others_look = look; others_bed = in_bed; others_count = n;
+}
+
+// The other player, standing on row y or in bed there.
+static void draw_others_on_row(SDL_Renderer* r, int y) {
+    static const SDL_Color PLAIN = { 255, 255, 255, 255 };
+    for (int k = 0; k < others_count; k++) {
+        const Walker* w = &others_walk[k];
+        float ox, oy;
+        walker_position(w, &ox, &oy);
+        if ((int)(oy + 0.999f) != y) continue;
+        if (others_bed[k]) {
+            int n = station_map_decor_nudge(w->x, w->y, DECOR_PROP);
+            deck_art_sleeper(r, w->x * TILE_SCREEN - cam_x + NUDGE_X(n) * TILE_SCREEN / 4,
+                             w->y * TILE_SCREEN - cam_y + NUDGE_Y(n) * TILE_SCREEN / 4, &others_look[k]);
+        } else {
+            deck_art_character_posed(r, (int)(ox * TILE_SCREEN) - cam_x, (int)(oy * TILE_SCREEN) - cam_y,
+                                     &others_look[k], w->facing, w->moving, 977u, PLAIN, 0, 0, 0);
+        }
+    }
+}
 
 void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     update_camera(player);
@@ -526,6 +554,11 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     int station = station_map_current();
     deck_art_doors_begin();
     if (player) deck_art_doors_near(px, py);
+    for (int k = 0; k < others_count; k++) {   // the other player opens them too
+        float ox, oy;
+        walker_position(&others_walk[k], &ox, &oy);
+        deck_art_doors_near(ox, oy);
+    }
     for (int i = 0; i < people_count(); i++) {
         if (people_get(i)->station != station) continue;
         int tx, ty;
@@ -582,6 +615,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
             }
         }
         draw_foes_on_row(r, y);
+        draw_others_on_row(r, y);
         if (player && !player_drawn && py <= (float)y) {
             if (player_in_bed) {
                 // In the bed, wherever it's nudged to, as anyone sleeps.

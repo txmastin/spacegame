@@ -32,6 +32,8 @@
 #include "controls_menu.h"
 #include "lock.h"
 #include "heat.h"
+#include "field.h"
+#include "anim.h"
 
 static TTF_Font* cockpit_font = NULL;   // the HUD's, for the dashboard readouts
 
@@ -70,7 +72,7 @@ static void build_pause_options(const char* labels[PAUSE_OPTION_COUNT]) {
     labels[PAUSE_JOURNAL] = "Journal";
     labels[PAUSE_FLIGHT] = pause_flight_label;
     labels[PAUSE_CONTROLS] = "Flight controls";
-    labels[PAUSE_EXIT]   = "Exit Game";
+    labels[PAUSE_EXIT]   = session_current() > 0 ? "Leave" : "Exit Game";   // player 2 goes home
 }
 
 void start_space_mode() {
@@ -110,9 +112,20 @@ static void set_paused(int value) {
 }
 
 
+/* Split screen: the field is built when the first ship launches and kept
+   while anyone is out there (field.h); space_mode_drop_field when the last
+   one is in. */
+static int field_live = 0;
+// Every ship out there, as the last field update had them: for drawing.
+static PlayerShip* flying[FIELD_SHIPS];
+static int flying_look[FIELD_SHIPS], flying_count = 0;
+void space_mode_drop_field(void) { field_live = 0; }
+int  space_mode_field_live(void) { return field_live; }
+
 void init_space_mode(PlayerShip* player) {
     arms_reset();      // cooldowns and anything still running end with the last flight
-    shipfx_clear();
+    int fresh = !field_live;   // the first out: a new field round them
+    if (fresh) shipfx_clear();
     // A Dreadnought is a bigger target than a Scout, so the box comes from the
     // hull being flown rather than being the same 25x15 for everyone.
     int hit = ship_hit_size();
@@ -148,16 +161,21 @@ void init_space_mode(PlayerShip* player) {
 
     camera_reset(port_x, port_y + STATION_LAUNCH_OFFSET);
 
+    fabricator_reset();
+    rovers_reset(rovers, ROVER_MAX_DRONES);
+    last_enemy_spawn_time = SDL_GetTicks();
+    last_police_spawn_time = SDL_GetTicks();
+    spawn_stars(stars, STAR_COUNT);
+    spawn_streak_stars(streak_stars, STREAK_STAR_COUNT);
+    if (!fresh) return;   // out into the field the other is flying in
+    field_live = 1;
+
     // Clear the field: enemies and shots from the last trip must not survive it.
     SDL_memset(enemies, 0, sizeof(enemies));
     SDL_memset(projectiles, 0, sizeof(projectiles));
     fragments_reset(fragments, FRAGMENT_MAX_COUNT);
-    fabricator_reset();
-    rovers_reset(rovers, ROVER_MAX_DRONES);
     npc_reset(npc_miners, CIVILIANS);
     lock_set_prospectors(npc_miners, CIVILIANS);
-    last_enemy_spawn_time = SDL_GetTicks();
-    last_police_spawn_time = SDL_GetTicks();
 
     // Scatter the field around where the ship actually appears, not around
     // the station it launches from, or the opening view is off-centre.
@@ -170,8 +188,6 @@ void init_space_mode(PlayerShip* player) {
                             difficulty_level_at(STATION_LAUNCH_OFFSET)) + 0.5f);
     if (opening > ASTEROID_COUNT) opening = ASTEROID_COUNT;
     spawn_asteroids(asteroids, opening, port_x, port_y + STATION_LAUNCH_OFFSET, 0.0f);
-    spawn_stars(stars, STAR_COUNT);
-    spawn_streak_stars(streak_stars, STREAK_STAR_COUNT);
 }
 
 /* The world from the cockpit, and the cockpit round it. */
@@ -222,8 +238,15 @@ static void draw_world(SDL_Renderer* renderer, const PlayerShip* player, int bea
     View3dScene scene = {
         player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT, npc_miners, CIVILIANS,
         fragments, FRAGMENT_MAX_COUNT, rovers, ROVER_MAX_DRONES, ship_rover_drones(),
-        projectiles, MAX_PROJECTILES, beam, input_get()->boost
+        projectiles, MAX_PROJECTILES, beam, input_get_for(session_current())->boost,
+        NULL, NULL, 0
     };
+    // Split screen: everyone else out there (as space_mode_update_field last had them).
+    const PlayerShip* others[FIELD_SHIPS];
+    int looks[FIELD_SHIPS], n = 0;
+    for (int i = 0; i < flying_count; i++)
+        if (flying[i] != player) { others[n] = flying[i]; looks[n] = flying_look[i]; n++; }
+    scene.others = others; scene.other_looks = looks; scene.other_count = n;
     view3d_draw_world(renderer, &scene);
     docking_draw(renderer);   // the approach's gates, over the world and under the dash
     cockpit_draw(renderer, cockpit_font, &scene);
@@ -231,7 +254,10 @@ static void draw_world(SDL_Renderer* renderer, const PlayerShip* player, int bea
 
 void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font) {
     cockpit_font = font;
-    update_asteroids(asteroids, ASTEROID_COUNT, player->x, player->y, player->z);
+    // The field going on without you; with someone else flying it already is.
+    int others = 0;
+    for (int i = 0; i < flying_count; i++) if (flying[i] != player && !flying[i]->destroyed) others = 1;
+    if (!others) update_asteroids(asteroids, ASTEROID_COUNT, player->x, player->y, player->z);
     draw_world(renderer, player, 0);
 }
 
@@ -338,7 +364,7 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
         if (cave_space_update(player->x + player->width / 2.0f, player->y + player->height / 2.0f,
                               player->vx, player->vy, SDL_GetTicks()))
             cave_found_until = SDL_GetTicks() + 4500;
-    } else if (world.cave.active && !cave_is_inside()) {
+    } else if (world.cave.active && !cave_anyone_inside()) {
         world.cave.active = 0;
     }
 
@@ -418,10 +444,61 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     arms_fire(player, input, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT,
               npc_miners, CIVILIANS, input->interact);
 
+    // Thrust along the hull's own axes (binds.h has what drives each).
+    float forward = input->fly_forward, strafe = input->fly_strafe, lift = input->lift;
+    /* A throttle lever: Newtonian, it is how hard the main engine burns, on
+       top of the stick. Assisted, it asks the flight computer for a speed. */
+    if (flight_is_newtonian()) {
+        forward += input->throttle;
+        if (forward > 1.0f) forward = 1.0f;
+        if (forward < -1.0f) forward = -1.0f;
+    }
+
+    // The thrusters fitted, against the hull's mass.
+    player->thrust = ship_acceleration();
+
+    if (flight_is_newtonian())
+        player_move_newtonian(player, forward, strafe, lift, input->boost, input->brake);
+    else
+        player_move_assisted(player, forward, strafe, lift, input->throttle, input->boost, input->brake);
+
+    /* What the thrusters did, in the hull's own axes, so the right jets show:
+       the push this frame, the turn, and on the brake whatever opposes the drift. */
+    {
+        Vec3 right = player_right(player);
+        float k = player->thrust > 0.0001f ? player->thrust : 1.0f;
+        Vec3 push = v3(player->ax, player->ay, 0.0f);
+        float fwd  = v3dot(push, player->fwd) / k;
+        float side = v3dot(push, right) / k;
+        float turn = flight_is_newtonian() ? input->yaw : input->yaw + input->look_dx * 0.05f;
+        if (input->brake && flight_is_newtonian()) {
+            Vec3 vel = v3(player->vx, player->vy, player->vz);
+            float speed = v3len(vel);
+            if (speed > 0.05f) { fwd -= v3dot(vel, player->fwd) / speed; side -= v3dot(vel, right) / speed; }
+        }
+        #define JET_CLAMP(v) ((v) > 1.0f ? 1.0f : (v) < -1.0f ? -1.0f : (v))
+        player->jet_fwd = JET_CLAMP(fwd);
+        player->jet_side = JET_CLAMP(side);
+        player->jet_turn = JET_CLAMP(turn);
+        #undef JET_CLAMP
+    }
+    camera_center_on(player->x + player->width / 2.0f,
+                     player->y + player->height / 2.0f);
+
+    return action;
+}
+
+/* The field, once a frame, after every ship's own update: a pass for each
+   ship out there, in its player's session (field.h), so what they shoot and
+   what they earn is theirs. Not for a ship that is gone. */
+static void field_pass_for(PlayerShip* player, int pass, int alone, int first) {
+    Uint32 now = SDL_GetTicks();
     // Enemy spawn logic
+    // Split screen: each ship is owed its own, counted as the ones nearest it.
     int enemies_alive = 0;
     for (int i = 0; i < ENEMY_COUNT; i++)
-        if (enemies[i].alive) enemies_alive++;
+        if (enemies[i].alive && (alone || field_nearest(enemies[i].x, enemies[i].y, enemies[i].z) == pass))
+            enemies_alive++;
 
     if (now - last_enemy_spawn_time > difficulty_spawn_interval_ms() &&
         enemies_alive < difficulty_max_enemies()) {
@@ -490,47 +567,6 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
         }
     }
 
-    // Thrust along the hull's own axes (binds.h has what drives each).
-    float forward = input->fly_forward, strafe = input->fly_strafe, lift = input->lift;
-    /* A throttle lever: Newtonian, it is how hard the main engine burns, on
-       top of the stick. Assisted, it asks the flight computer for a speed. */
-    if (flight_is_newtonian()) {
-        forward += input->throttle;
-        if (forward > 1.0f) forward = 1.0f;
-        if (forward < -1.0f) forward = -1.0f;
-    }
-
-    // The thrusters fitted, against the hull's mass.
-    player->thrust = ship_acceleration();
-
-    if (flight_is_newtonian())
-        player_move_newtonian(player, forward, strafe, lift, input->boost, input->brake);
-    else
-        player_move_assisted(player, forward, strafe, lift, input->throttle, input->boost, input->brake);
-
-    /* What the thrusters did, in the hull's own axes, so the right jets show:
-       the push this frame, the turn, and on the brake whatever opposes the drift. */
-    {
-        Vec3 right = player_right(player);
-        float k = player->thrust > 0.0001f ? player->thrust : 1.0f;
-        Vec3 push = v3(player->ax, player->ay, 0.0f);
-        float fwd  = v3dot(push, player->fwd) / k;
-        float side = v3dot(push, right) / k;
-        float turn = flight_is_newtonian() ? input->yaw : input->yaw + input->look_dx * 0.05f;
-        if (input->brake && flight_is_newtonian()) {
-            Vec3 vel = v3(player->vx, player->vy, player->vz);
-            float speed = v3len(vel);
-            if (speed > 0.05f) { fwd -= v3dot(vel, player->fwd) / speed; side -= v3dot(vel, right) / speed; }
-        }
-        #define JET_CLAMP(v) ((v) > 1.0f ? 1.0f : (v) < -1.0f ? -1.0f : (v))
-        player->jet_fwd = JET_CLAMP(fwd);
-        player->jet_side = JET_CLAMP(side);
-        player->jet_turn = JET_CLAMP(turn);
-        #undef JET_CLAMP
-    }
-    camera_center_on(player->x + player->width / 2.0f,
-                     player->y + player->height / 2.0f);
-
     float focus_x = player->x + player->width / 2.0f;
     float focus_y = player->y + player->height / 2.0f;
     float focus_z = player->z;
@@ -540,9 +576,14 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     // target itself is what thins out as you leave the belt.
     int target_rocks = (int)(spawn_rock_target() * difficulty_asteroid_density() + 0.5f);
     if (target_rocks > ASTEROID_COUNT) target_rocks = ASTEROID_COUNT;
+    // Split screen: rocks round each ship, the room shared out between them.
+    if (!alone && target_rocks > ASTEROID_COUNT / field_ship_count()) target_rocks = ASTEROID_COUNT / field_ship_count();
     int alive_rocks = 0;
     for (int i = 0; i < ASTEROID_COUNT; i++)
-        if (asteroids[i].alive) alive_rocks++;
+        if (asteroids[i].alive &&
+            (alone || dist2_3(asteroids[i].x, asteroids[i].y, asteroids[i].z, focus_x, focus_y, focus_z) <
+                      spawn_rock_despawn() * spawn_rock_despawn()))
+            alive_rocks++;
 
     for (int i = 0; i < ASTEROID_COUNT && alive_rocks < target_rocks; i++) {
         if (asteroids[i].alive) continue;
@@ -550,7 +591,7 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
         alive_rocks++;
     }
     update_enemies(enemies, ENEMY_COUNT, player, projectiles, MAX_PROJECTILES);
-    update_projectiles(projectiles, MAX_PROJECTILES, focus_x, focus_y, focus_z);
+    if (first) update_projectiles(projectiles, MAX_PROJECTILES, focus_x, focus_y, focus_z);
     arms_update(player, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT);
     docking_shield(player);   // the ports' shields turn you away unless you have a lane in
     handle_collisions(player, projectiles, MAX_PROJECTILES, asteroids, ASTEROID_COUNT,
@@ -560,6 +601,11 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     fragments_update(fragments, FRAGMENT_MAX_COUNT, player, now);
     fabricator_update(now);
     ship_update_shield(now);
+    if (!first) {   // the rest moves once a frame, in the first pass
+        rovers_update(rovers, ROVER_MAX_DRONES, ship_rover_drones(), player,
+                      fragments, FRAGMENT_MAX_COUNT, ship_rover_range());
+        return;
+    }
     npc_update(npc_miners, NPC_MAX_MINERS, asteroids, ASTEROID_COUNT,
                focus_x, focus_y, focus_z, difficulty_level(), now);
     {   // Freighters and shuttles on the lanes, by the clock.
@@ -580,7 +626,31 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
                    fragments, FRAGMENT_MAX_COUNT, ship_rover_range());
     update_asteroids(asteroids, ASTEROID_COUNT, focus_x, focus_y, focus_z);
 
-    return action;
+}
+
+void space_mode_update_field(PlayerShip* const ships[], const int who[], int n) {
+    float pos[FIELD_SHIPS][3];
+    if (n > FIELD_SHIPS) n = FIELD_SHIPS;
+    flying_count = n < 0 ? 0 : n;
+    if (n <= 0) return;
+    for (int i = 0; i < n; i++) {
+        pos[i][0] = ships[i]->x + ships[i]->width / 2.0f;
+        pos[i][1] = ships[i]->y + ships[i]->height / 2.0f;
+        pos[i][2] = ships[i]->z;
+    }
+    field_set_ships(pos, who, n);
+    int was = session_current();
+    for (int i = 0; i < n; i++) {
+        session_use(who[i]);
+        flying[i] = ships[i];
+        flying_look[i] = ship_is_owned() ? ship_look_of(ship_get()) : -1;
+        field_set_pass(i);
+        collision_set_pass(who[i], i == 0, n == 1);
+        field_pass_for(ships[i], i, n == 1, i == 0);
+    }
+    session_use(was);
+    field_set_pass(0);
+    collision_set_pass(was, 1, 1);
 }
 
 /* The frame as it stands after update_space_mode: drawn on its own, so it can
@@ -648,4 +718,5 @@ SESSION_STATE(space_mode,
     SESSION_VAR(pause_started_at) SESSION_VAR(pause_selected) SESSION_VAR(reading_journal)
     SESSION_VAR(pause_flight_label) SESSION_VAR(cave_found_until) SESSION_VAR(recovered)
     SESSION_VAR(recovered_until) SESSION_VAR(in_combat) SESSION_VAR(combat_seen_at)
-    SESSION_VAR(burst_end) SESSION_VAR(ready_at))
+    SESSION_VAR(burst_end) SESSION_VAR(ready_at)
+    SESSION_VAR(rovers) SESSION_VAR(last_enemy_spawn_time) SESSION_VAR(last_police_spawn_time))

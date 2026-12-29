@@ -1,3 +1,4 @@
+#include "session.h"
 #include "combat.h"
 #include "loot.h"
 #include "foe.h"
@@ -31,18 +32,46 @@
 #define GRID_W STATION_MAP_MAX_W
 #define GRID_H STATION_MAP_MAX_H
 
-static Fighter fighters[COMBATANT_MAX];
-static int     fighter_count = 0;
-static int     active = 0;
-static CombatResult result = COMBAT_NONE;
-static CombatResult pending = COMBAT_NONE;
-static float   end_delay = 0.0f;
-static int     credits_won = 0;
-static int     pay_percent = 100;   // what a kill pays here, against a foe's own range
+/* A fight: who is in it and how it stands. Split screen: two can run at once,
+   one for each player, and both players can be in one (session.h). Each
+   player's `my_fight` says which is theirs; F is the current player's. */
+typedef struct {
+    Fighter fighters[COMBATANT_MAX];
+    int     fighter_count;
+    int     active;
+    int     map;                 // the station map it is on
+    CombatResult result, pending;
+    float   end_delay;
+    Effect  effects[EFFECT_MAX];
+    int     effect_count;
+    unsigned board_version;
+    unsigned updated_frame, updated_by;   // moved on once a frame (combat_frame)
+} Fight;
 
-static Effect effects[EFFECT_MAX];
-static int    effect_count = 0;
-static int    effect_serial = 0;
+#define FIGHTS 2
+static Fight fights[FIGHTS];
+static Fight no_fight;          // what F is with none: nothing active in it
+static int   my_fight = -1;     // the current player's, or -1
+static CombatResult my_result = COMBAT_NONE;   // theirs alone: got away from a fight the other is still in
+static int   credits_won = 0;   // theirs: what their kills paid, this fight
+static int   pay_percent = 100;   // what a kill pays here, against a foe's own range
+static int   effect_serial = 0;
+static unsigned board_serial = 1;   // board versions, across fights, so a reach never matches another fight's
+static unsigned combat_frame_count = 0;
+
+#define F (my_fight >= 0 ? &fights[my_fight] : &no_fight)
+
+/* The current player's own fighter in F: theirs is the one with their foe
+   number, -1 for player 1 and -2 for player 2 (combat.h). */
+static int me_index(void) {
+    int want = -1 - session_current();
+    for (int i = 0; i < F->fighter_count; i++) if (F->fighters[i].foe == want) return i;
+    return 0;
+}
+#define ME (me_index())
+/* Outside, fighter 0 is always "you": the public numbers swap 0 and the
+   current player's own (the same swap both ways). */
+static int pub(int i) { int me = ME; return i == 0 ? me : i == me ? 0 : i; }
 
 /* ---- small helpers ---- */
 
@@ -51,11 +80,11 @@ static int   irand(int lo, int hi) { return hi <= lo ? lo : lo + rand() % (hi - 
 
 static void effect(EffectKind kind, float x0, float y0, float x1, float y1,
                    const char* text, unsigned char r, unsigned char g, unsigned char b) {
-    if (effect_count >= EFFECT_MAX) {
-        memmove(&effects[0], &effects[1], sizeof(Effect) * (EFFECT_MAX - 1));
-        effect_count--;
+    if (F->effect_count >= EFFECT_MAX) {
+        memmove(&F->effects[0], &F->effects[1], sizeof(Effect) * (EFFECT_MAX - 1));
+        F->effect_count--;
     }
-    Effect* e = &effects[effect_count++];
+    Effect* e = &F->effects[F->effect_count++];
     e->kind = kind;
     e->x0 = x0; e->y0 = y0; e->x1 = x1; e->y1 = y1;
     snprintf(e->text, sizeof(e->text), "%s", text ? text : "");
@@ -77,7 +106,7 @@ static int is_robot(const Fighter* f) {
 static void event(EffectKind kind, const Fighter* t, const Fighter* a, int weapon) {
     effect(kind, (float)t->x, (float)t->y, a ? (float)a->x : (float)t->x,
            a ? (float)a->y : (float)t->y, NULL, 0, 0, 0);
-    Effect* e = &effects[effect_count - 1];
+    Effect* e = &F->effects[F->effect_count - 1];
     e->weapon = weapon;
     e->robot = (unsigned char)is_robot(t);
     e->ko = (unsigned char)(t->down == DOWN_OUT);
@@ -87,7 +116,7 @@ static void say(const Fighter* f, const char* text, unsigned char r, unsigned ch
     effect(FX_TEXT, (float)f->x, (float)f->y, 0, 0, text, r, g, b);
 }
 
-static int up(const Fighter* f) { return f->down == DOWN_NOT; }
+static int up(const Fighter* f) { return f->down == DOWN_NOT && !f->gone; }
 
 static int manhattan(int x0, int y0, int x1, int y1) {
     return abs(x1 - x0) + abs(y1 - y0);
@@ -131,7 +160,7 @@ static int can_hit_from(Weapon w, int x, int y, int tx, int ty) {
 }
 
 static int opposed(int a, int b) {
-    return (fighters[a].foe < 0) != (fighters[b].foe < 0);
+    return (F->fighters[a].foe < 0) != (F->fighters[b].foe < 0);
 }
 
 /* ---- where people can stand ---- */
@@ -140,7 +169,8 @@ static int free_tile(int x, int y) {
     int station = station_map_current();
     if (!station_map_passable(x, y)) return 0;
     if (people_at(station, x, y) >= 0 || foe_at(station, x, y) >= 0) return 0;
-    if (fighter_count > 0 && fighters[0].x == x && fighters[0].y == y && up(&fighters[0])) return 0;
+    for (int i = 0; i < F->fighter_count; i++)   // the players stand their ground
+        if (F->fighters[i].foe < 0 && F->fighters[i].x == x && F->fighters[i].y == y && up(&F->fighters[i])) return 0;
     return 1;
 }
 
@@ -151,12 +181,12 @@ typedef struct {
 
 static Flood ai_flood;       // scratch for the foes' thinking
 static Flood your_reach;     // where you can go this turn, kept until something moves
-static unsigned board_version = 1, reach_version = 0;
+static unsigned reach_version = 0;
 
 static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
 
 
-static void moved(void) { board_version++; }
+static void moved(void) { F->board_version = ++board_serial; }
 
 // Distances from (sx, sy) over free tiles, out to `limit` steps.
 static void flood_into(Flood* fl, int sx, int sy, int limit) {
@@ -202,9 +232,9 @@ static int trace(int x, int y, int out_x[], int out_y[], int max) {
 }
 
 static void refresh_reach(void) {
-    if (reach_version == board_version) return;
-    flood_into(&your_reach, fighters[0].x, fighters[0].y, fighters[0].moved ? 0 : fighters[0].move);
-    reach_version = board_version;
+    if (reach_version == F->board_version) return;
+    flood_into(&your_reach, F->fighters[ME].x, F->fighters[ME].y, F->fighters[ME].moved ? 0 : F->fighters[ME].move);
+    reach_version = F->board_version;
 }
 
 /* ---- turns ---- */
@@ -215,15 +245,15 @@ static void end_turn(Fighter* f) {
     f->moved = f->attacked = 0;
     f->queued = -1;
     f->path_len = f->path_at = 0;
-    if (f == &fighters[0]) moved();   // your reach is a new turn's
+    if (f->foe < 0) moved();   // a player's reach is a new turn's
 }
 
 /* ---- starting and ending ---- */
 
 static void add_player(int x, int y, Facing facing) {
-    Fighter* f = &fighters[fighter_count++];
+    Fighter* f = &F->fighters[F->fighter_count++];
     memset(f, 0, sizeof(*f));
-    f->foe = -1;
+    f->foe = -1 - session_current();   // which player
     f->x = f->from_x = x;
     f->y = f->from_y = y;
     f->step = 1.0f;
@@ -246,16 +276,16 @@ static void add_player(int x, int y, Facing facing) {
 }
 
 static void add_foe(int index) {
-    if (fighter_count >= COMBATANT_MAX) return;
+    if (F->fighter_count >= COMBATANT_MAX) return;
     const Foe* foe = foe_get(index);
     const FoeDef* d = foe_def((FoeKind)foe->kind);
-    Fighter* f = &fighters[fighter_count++];
+    Fighter* f = &F->fighters[F->fighter_count++];
     memset(f, 0, sizeof(*f));
     f->foe = index;
     f->x = f->from_x = foe->x;
     f->y = f->from_y = foe->y;
     f->step = 1.0f;
-    f->facing = facing_toward(foe->x, foe->y, fighters[0].x, fighters[0].y);
+    f->facing = facing_toward(foe->x, foe->y, F->fighters[ME].x, F->fighters[ME].y);
     f->health = f->health_max = d->health;
     // What it carries (foe.h): a person's own pick of their kind's gear.
     Weapon w; Grade wg; Armor ar; Grade ag;
@@ -272,14 +302,51 @@ static void add_foe(int index) {
     f->queued = -1;
 }
 
+// Split screen: whether foe `i` is in a fight already (either one).
+static int foe_fighting(int i) {
+    for (int k = 0; k < FIGHTS; k++) {
+        if (!fights[k].active) continue;
+        for (int j = 0; j < fights[k].fighter_count; j++)
+            if (fights[k].fighters[j].foe == i && !fights[k].fighters[j].gone) return 1;
+    }
+    return 0;
+}
+
+/* Split screen: into the other player's fight, if it is on this map and you
+   are within JOIN_RADIUS of anyone in it. Returns 1 if you joined. */
+static int join_nearby(int x, int y, Facing facing) {
+    int map = station_map_current();
+    for (int k = 0; k < FIGHTS; k++) {
+        Fight* g = &fights[k];
+        if (!g->active || g->map != map || g->pending != COMBAT_NONE || g->fighter_count >= COMBATANT_MAX) continue;
+        int near = 0;
+        for (int j = 0; j < g->fighter_count && !near; j++) {
+            const Fighter* f = &g->fighters[j];
+            if (f->gone || f->down != DOWN_NOT) continue;
+            int dx = f->x - x, dy = f->y - y;
+            near = dx * dx + dy * dy <= JOIN_RADIUS * JOIN_RADIUS;
+        }
+        if (!near) continue;
+        my_fight = k;
+        my_result = COMBAT_NONE;
+        credits_won = 0;
+        loot_clear();
+        add_player(x, y, facing);
+        moved();
+        return 1;
+    }
+    return 0;
+}
+
 int combat_try_start(int x, int y, Facing facing) {
-    if (active) return 0;
+    if (F->active) return 0;
     int station = station_map_current();
+    if (join_nearby(x, y, facing)) return 1;
 
     int noticed = -1;
     for (int i = 0; i < foe_count() && noticed < 0; i++) {
         const Foe* foe = foe_get(i);
-        if (!foe->alive || foe->station != station) continue;
+        if (!foe->alive || foe->station != station || foe_fighting(i)) continue;
         int sight = foe_def((FoeKind)foe->kind)->sight - (clock_is_night() ? 2 : 0);
         int dx = foe->x - x, dy = foe->y - y;
         if (dx * dx + dy * dy > sight * sight) continue;
@@ -288,8 +355,16 @@ int combat_try_start(int x, int y, Facing facing) {
     }
     if (noticed < 0) return 0;
 
-    fighter_count = 0;
-    effect_count = 0;
+    // A fight of your own, in the first free place.
+    int slot = -1;
+    for (int k = 0; k < FIGHTS && slot < 0; k++) if (!fights[k].active) slot = k;
+    if (slot < 0) return 0;
+    my_fight = slot;
+    my_result = COMBAT_NONE;
+    memset(F, 0, sizeof(*F));
+    F->map = station;
+    F->fighter_count = 0;
+    F->effect_count = 0;
     credits_won = 0;
     loot_clear();
     add_player(x, y, facing);
@@ -300,44 +375,82 @@ int combat_try_start(int x, int y, Facing facing) {
     int sx = seer->x, sy = seer->y;
     for (int i = 0; i < foe_count(); i++) {
         const Foe* foe = foe_get(i);
-        if (!foe->alive || foe->station != station) continue;
+        if (!foe->alive || foe->station != station || foe_fighting(i)) continue;
         int dxp = foe->x - x, dyp = foe->y - y, dxs = foe->x - sx, dys = foe->y - sy;
         int near = dxp * dxp + dyp * dyp <= JOIN_RADIUS * JOIN_RADIUS ||
                    dxs * dxs + dys * dys <= JOIN_RADIUS * JOIN_RADIUS;
         if (i != noticed && !near) continue;
         add_foe(i);
-        event(FX_NOTICE, &fighters[fighter_count - 1], NULL, -1);
+        event(FX_NOTICE, &F->fighters[F->fighter_count - 1], NULL, -1);
     }
 
-    active = 1;
+    F->active = 1;
     moved();
-    result = COMBAT_ONGOING;
-    pending = COMBAT_NONE;
+    F->result = COMBAT_ONGOING;
+    F->pending = COMBAT_NONE;
     return 1;
 }
 
-int combat_active(void) { return active; }
-CombatResult combat_result(void) { return active ? result : COMBAT_NONE; }
+int combat_active(void) { return F->active; }
+CombatResult combat_result(void) {
+    if (!F->active) return COMBAT_NONE;
+    return my_result != COMBAT_NONE ? my_result : F->result;
+}
+
+/* A player gets away (fighter p): the fight is over, unless the other
+   player is still in it; then only for them, and it goes on. */
+static void player_got_away(int p, float delay) {
+    int others = 0;
+    for (int i = 0; i < F->fighter_count; i++)
+        if (i != p && F->fighters[i].foe < 0 && up(&F->fighters[i])) others++;
+    if (!others) {
+        F->pending = COMBAT_FLED;
+        F->end_delay = delay;
+        return;
+    }
+    int who = -1 - F->fighters[p].foe;
+    F->fighters[p].gone = 1;   // off the board for the rest
+    moved();
+    *(CombatResult*)session_var_for(who, &my_result) = COMBAT_FLED;
+}
 int combat_credits_won(void) { return credits_won; }
 void combat_set_pay_percent(int percent) { pay_percent = percent > 0 ? percent : 100; }
 
 void combat_end(void) {
-    if (!active) return;
-    world.player.health = fighters[0].health > 0 ? fighters[0].health : 0;
-    active = 0;
-    fighter_count = 0;
-    effect_count = 0;
-    result = COMBAT_NONE;
+    if (!F->active) { my_fight = -1; my_result = COMBAT_NONE; return; }
+    Fighter* me = &F->fighters[ME];
+    int health = me->health > 0 ? me->health : 0;
+    // Down, but the other player won it: they get you on your feet.
+    if (health == 0 && my_result == COMBAT_NONE && F->result == COMBAT_WON) {
+        health = stat_health_max() / 4;
+        if (health < 1) health = 1;
+    }
+    world.player.health = health;
+    // The other player still in it: only you leave.
+    int others = 0;
+    for (int i = 0; i < F->fighter_count; i++)
+        if (&F->fighters[i] != me && F->fighters[i].foe < 0 && !F->fighters[i].gone) others++;
+    if (others) {
+        me->gone = 1;
+        moved();
+    } else {
+        F->active = 0;
+        F->fighter_count = 0;
+        F->effect_count = 0;
+        F->result = COMBAT_NONE;
+    }
+    my_fight = -1;
+    my_result = COMBAT_NONE;
 }
 
-int combat_fighter_count(void) { return active ? fighter_count : 0; }
-const Fighter* combat_fighter(int i) {
-    return (active && i >= 0 && i < fighter_count) ? &fighters[i] : NULL;
+int combat_fighter_count(void) { return F->active ? F->fighter_count : 0; }
+static const Fighter* fighter_in(int i) {
+    return (F->active && i >= 0 && i < F->fighter_count) ? &F->fighters[i] : NULL;
 }
 
-int combat_fighter_of_foe(int foe) {
-    if (!active) return -1;
-    for (int i = 1; i < fighter_count; i++) if (fighters[i].foe == foe) return i;
+static int fighter_of_foe_in(int foe) {
+    if (!F->active) return -1;
+    for (int i = 0; i < F->fighter_count; i++) if (F->fighters[i].foe == foe) return i;
     return -1;
 }
 
@@ -420,8 +533,20 @@ typedef struct {
 } Blow;
 static const Blow PLAIN = { 0.0f, 1.0f, 0, 0 };
 
-// Returns 1 if it landed.
+static int strike_with_in(Fighter* a, Fighter* t, Blow b);
+/* Returns 1 if it landed. Split screen: worked out as the player it
+   involves (the one striking, or else the one struck), so their skills,
+   their gear, what they learn and what a kill pays are theirs. */
 static int strike_with(Fighter* a, Fighter* t, Blow b) {
+    const Fighter* p = a->foe < 0 ? a : t->foe < 0 ? t : NULL;
+    int was = session_current();
+    if (p) session_use(-1 - p->foe);
+    int landed = strike_with_in(a, t, b);
+    session_use(was);
+    return landed;
+}
+
+static int strike_with_in(Fighter* a, Fighter* t, Blow b) {
     const WeaponDef* w = weapon_def(a->weapon);
     float chance = (a->foe < 0 ? HIT_BASE_YOU : HIT_BASE_FOE) + a->skill * HIT_PER_SKILL - evasion(t) + b.hit;
     if (chance < 0.10f) chance = 0.10f;
@@ -457,8 +582,8 @@ static int strike_with(Fighter* a, Fighter* t, Blow b) {
 static void strike(Fighter* a, Fighter* t) { strike_with(a, t, PLAIN); }
 
 static void attack(int ai, int ti) {
-    Fighter* a = &fighters[ai];
-    Fighter* t = &fighters[ti];
+    Fighter* a = &F->fighters[ai];
+    Fighter* t = &F->fighters[ti];
     const WeaponDef* w = weapon_def(a->weapon);
 
     a->facing = facing_toward(a->x, a->y, t->x, t->y);
@@ -468,10 +593,10 @@ static void attack(int ai, int ti) {
     if (w->shape == ATTACK_SWEEP) {
         // Everything in reach, all at once.
         effect(FX_SLASH, (float)a->x, (float)a->y, (float)w->range, 0, NULL, 230, 230, 255);
-        for (int i = 0; i < fighter_count; i++)
-            if (up(&fighters[i]) && opposed(ai, i) &&
-                can_hit_from(a->weapon, a->x, a->y, fighters[i].x, fighters[i].y))
-                strike(a, &fighters[i]);
+        for (int i = 0; i < F->fighter_count; i++)
+            if (up(&F->fighters[i]) && opposed(ai, i) &&
+                can_hit_from(a->weapon, a->x, a->y, F->fighters[i].x, F->fighters[i].y))
+                strike(a, &F->fighters[i]);
         return;
     }
 
@@ -497,7 +622,7 @@ static int cast_reaches(Ability ab, const Fighter* a, const Fighter* t) {
 
 static void cast_event(Ability ab, const Fighter* t, const Fighter* a, int landed) {
     event(FX_CAST, t, a, -1);
-    Effect* e = &effects[effect_count - 1];
+    Effect* e = &F->effects[F->effect_count - 1];
     e->ability = ab;
     e->landed = (unsigned char)landed;
 }
@@ -527,15 +652,15 @@ static int shove(const Fighter* a, Fighter* t, int tiles) {
 }
 
 static void cast(int ti, Ability ab) {
-    Fighter* a = &fighters[0];
-    Fighter* t = &fighters[ti];
+    Fighter* a = &F->fighters[ME];
+    Fighter* t = &F->fighters[ti];
     const AbilityDef* d = ability_def(ab);
     int cost = ability_cost(ab);
     // Only something that can still hurt you teaches you anything.
     int teaches = 0;
     if (d->aim == AIM_SELF) {
-        for (int i = 1; i < fighter_count; i++)
-            if (up(&fighters[i]) && threatening_for(&fighters[i], d->skill)) teaches = 1;
+        for (int i = 0; i < F->fighter_count; i++)
+            if (up(&F->fighters[i]) && threatening_for(&F->fighters[i], d->skill)) teaches = 1;
     } else {
         teaches = threatening_for(t, d->skill);
         a->facing = facing_toward(a->x, a->y, t->x, t->y);
@@ -617,31 +742,31 @@ static int tech_reaches(Technique tech, const Fighter* a, const Fighter* t) {
     return 0;
 }
 
-int combat_tech_targets(Technique tech, int out[], int max) {
-    if (!active) return 0;
+static int tech_targets_in(Technique tech, int out[], int max) {
+    if (!F->active) return 0;
     int n = 0;
-    for (int i = 1; i < fighter_count && n < max; i++)
-        if (tech_reaches(tech, &fighters[0], &fighters[i])) out[n++] = i;
+    for (int i = 0; i < F->fighter_count && n < max; i++)
+        if (tech_reaches(tech, &F->fighters[ME], &F->fighters[i])) out[n++] = i;
     return n;
 }
 
 int combat_in_tech_reach(Technique tech, int x, int y) {
-    if (!active) return 0;
-    Fighter probe = fighters[0];
+    if (!F->active) return 0;
+    Fighter probe = F->fighters[ME];
     probe.foe = 0;   // anyone standing there would be a foe
     probe.x = x; probe.y = y;
     probe.down = DOWN_NOT;
-    if (x == fighters[0].x && y == fighters[0].y) return 0;
-    return tech_reaches(tech, &fighters[0], &probe);
+    if (x == F->fighters[ME].x && y == F->fighters[ME].y) return 0;
+    return tech_reaches(tech, &F->fighters[ME], &probe);
 }
 
 TechCheck combat_can_use(Technique tech) {
     if (!technique_known(tech)) return TECH_UNKNOWN;
     if (!combat_player_ready()) return TECH_NOT_NOW;
     if (technique_def(tech)->needs_synergy && !technique_synergy(tech)) return TECH_NO_GUN;
-    if (fighters[0].fatigue < technique_def(tech)->cost) return TECH_TIRED;
+    if (F->fighters[ME].fatigue < technique_def(tech)->cost) return TECH_TIRED;
     int t[COMBATANT_MAX];
-    if (combat_tech_targets(tech, t, COMBATANT_MAX) == 0) return TECH_NO_TARGET;
+    if (tech_targets_in(tech, t, COMBATANT_MAX) == 0) return TECH_NO_TARGET;
     return TECH_OK;
 }
 
@@ -696,24 +821,24 @@ static void technique_on(Technique tech, Fighter* a, Fighter* t) {
     }
 }
 
-void combat_player_technique(Technique tech, int ti) {
+static void player_technique_in(Technique tech, int ti) {
     if (combat_can_use(tech) != TECH_OK) return;
-    Fighter* a = &fighters[0];
+    Fighter* a = &F->fighters[ME];
     const TechniqueDef* d = technique_def(tech);
     int hit[COMBATANT_MAX], n = 0;
     if (d->aim == TECH_AIM_AROUND) {
-        n = combat_tech_targets(tech, hit, COMBATANT_MAX);
+        n = tech_targets_in(tech, hit, COMBATANT_MAX);
         effect(FX_SLASH, (float)a->x, (float)a->y, technique_synergy(tech) ? 2.0f : 1.0f, 0, NULL, 255, 230, 160);
     } else {
-        if (ti <= 0 || ti >= fighter_count || !tech_reaches(tech, a, &fighters[ti])) return;
+        if (ti < 0 || ti >= F->fighter_count || !tech_reaches(tech, a, &F->fighters[ti])) return;
         hit[n++] = ti;
-        a->facing = facing_toward(a->x, a->y, fighters[ti].x, fighters[ti].y);
+        a->facing = facing_toward(a->x, a->y, F->fighters[ti].x, F->fighters[ti].y);
         // The spray takes in whoever's beside them too.
         if (tech == TECH_SCATTER_SHOT)
-            for (int i = 1; i < fighter_count && n < COMBATANT_MAX; i++)
-                if (i != ti && up(&fighters[i]) && fighters[i].foe >= 0 &&
-                    abs(fighters[i].x - fighters[ti].x) <= 1 && abs(fighters[i].y - fighters[ti].y) <= 1 &&
-                    combat_line_of_sight(a->x, a->y, fighters[i].x, fighters[i].y))
+            for (int i = 0; i < F->fighter_count && n < COMBATANT_MAX; i++)
+                if (i != ti && up(&F->fighters[i]) && F->fighters[i].foe >= 0 &&
+                    abs(F->fighters[i].x - F->fighters[ti].x) <= 1 && abs(F->fighters[i].y - F->fighters[ti].y) <= 1 &&
+                    combat_line_of_sight(a->x, a->y, F->fighters[i].x, F->fighters[i].y))
                     hit[n++] = i;
     }
     a->fatigue -= d->cost;
@@ -721,13 +846,13 @@ void combat_player_technique(Technique tech, int ti) {
     a->state = FIGHTER_ATTACKING;
     a->busy = ATTACK_SECONDS;
     say(a, d->name, 255, 220, 120);
-    aimed_at = &fighters[hit[0]];
-    for (int i = 0; i < n; i++) technique_on(tech, a, &fighters[hit[i]]);
+    aimed_at = &F->fighters[hit[0]];
+    for (int i = 0; i < n; i++) technique_on(tech, a, &F->fighters[hit[i]]);
 }
 
 int combat_food_helps(Food f) {
-    if (!active) return 0;
-    const Fighter* y = &fighters[0];
+    if (!F->active) return 0;
+    const Fighter* y = &F->fighters[ME];
     const FoodDef* d = food_def(f);
     return (d->health  && y->health  < y->health_max) ||
            (d->fatigue && y->fatigue < y->fatigue_max) ||
@@ -743,7 +868,7 @@ static int top_up(int* value, int max, int by) {
 
 void combat_player_eat(Food f) {
     if (!combat_player_ready() || !combat_food_helps(f) || !food_take(f)) return;
-    Fighter* y = &fighters[0];
+    Fighter* y = &F->fighters[ME];
     const FoodDef* d = food_def(f);
     int hp  = top_up(&y->health,  y->health_max,  d->health);
     int fat = top_up(&y->fatigue, y->fatigue_max, d->fatigue);
@@ -757,8 +882,8 @@ void combat_player_eat(Food f) {
     y->busy = ATTACK_SECONDS;
 }
 
-int combat_player_fatigue(void)     { return active ? fighters[0].fatigue : stat_fatigue_max(); }
-int combat_player_fatigue_max(void) { return active ? fighters[0].fatigue_max : stat_fatigue_max(); }
+int combat_player_fatigue(void)     { return F->active ? F->fighters[ME].fatigue : stat_fatigue_max(); }
+int combat_player_fatigue_max(void) { return F->active ? F->fighters[ME].fatigue_max : stat_fatigue_max(); }
 
 /* ---- moving ---- */
 
@@ -791,19 +916,35 @@ static int next_step(Fighter* f) {
     return 1;
 }
 
-static int far_from_everyone(void) {
-    for (int i = 1; i < fighter_count; i++)
-        if (up(&fighters[i]) && manhattan(fighters[i].x, fighters[i].y, fighters[0].x, fighters[0].y) <= FLEE_DISTANCE)
+// Player fighter p, far from every foe still up.
+static int far_from_everyone(int p) {
+    for (int i = 0; i < F->fighter_count; i++)
+        if (F->fighters[i].foe >= 0 && up(&F->fighters[i]) &&
+            manhattan(F->fighters[i].x, F->fighters[i].y, F->fighters[p].x, F->fighters[p].y) <= FLEE_DISTANCE)
             return 0;
     return 1;
+}
+
+// The player fighter nearest fighter i, still up: who a foe goes after.
+static int nearest_player(int i) {
+    int best = -1, best_d = 1 << 30;
+    for (int k = 0; k < F->fighter_count; k++) {
+        const Fighter* p = &F->fighters[k];
+        if (p->foe >= 0 || !up(p)) continue;
+        int d = manhattan(p->x, p->y, F->fighters[i].x, F->fighters[i].y);
+        if (d < best_d) { best_d = d; best = k; }
+    }
+    return best;
 }
 
 /* ---- the foes' turn ---- */
 
 // Afraid: as far from you as this turn's move will go, and no attack.
+static void player_got_away(int p, float delay);
 static void run_away(int i) {
-    Fighter* f = &fighters[i];
-    const Fighter* you = &fighters[0];
+    Fighter* f = &F->fighters[i];
+    int yi = nearest_player(i);
+    const Fighter* you = &F->fighters[yi >= 0 ? yi : 0];
     f->afraid--;
     f->queued = -1;
     flood(f->x, f->y, f->move);
@@ -823,13 +964,15 @@ static void run_away(int i) {
 }
 
 static void think(int i) {
-    Fighter* f = &fighters[i];
-    Fighter* you = &fighters[0];
+    Fighter* f = &F->fighters[i];
+    int yi = nearest_player(i);
+    if (yi < 0) { end_turn(f); return; }
+    Fighter* you = &F->fighters[yi];
 
     if (f->afraid > 0) { run_away(i); return; }
 
     if (can_hit_from(f->weapon, f->x, f->y, you->x, you->y)) {
-        attack(i, 0);
+        attack(i, yi);
         return;
     }
     f->queued = -1;
@@ -863,39 +1006,47 @@ static void think(int i) {
 
 // A walk or an attack is the whole turn.
 static void after_walk(int i) {
-    Fighter* f = &fighters[i];
+    Fighter* f = &F->fighters[i];
     f->moved = 1;
     f->path_len = f->path_at = 0;
     end_turn(f);
 }
 
 static void after_attack(int i) {
-    fighters[i].attacked = 1;
-    end_turn(&fighters[i]);
+    F->fighters[i].attacked = 1;
+    end_turn(&F->fighters[i]);
 }
 
-void combat_update(float dt) {
-    if (!active) return;
+void combat_frame(void) { combat_frame_count++; }
 
-    for (int i = 0; i < effect_count; ) {
-        effects[i].age += dt;
-        if (effects[i].age >= effects[i].life) {
-            memmove(&effects[i], &effects[i + 1], sizeof(Effect) * (size_t)(effect_count - i - 1));
-            effect_count--;
+void combat_update(float dt) {
+    if (!F->active) return;
+    // Split screen: a fight the two of you are in moves on once a frame.
+    unsigned me = (unsigned)session_current();
+    if (combat_frame_count && F->updated_frame == combat_frame_count && F->updated_by != me) return;
+    F->updated_frame = combat_frame_count;
+    F->updated_by = me;
+
+    for (int i = 0; i < F->effect_count; ) {
+        F->effects[i].age += dt;
+        if (F->effects[i].age >= F->effects[i].life) {
+            memmove(&F->effects[i], &F->effects[i + 1], sizeof(Effect) * (size_t)(F->effect_count - i - 1));
+            F->effect_count--;
         } else i++;
     }
 
-    if (pending != COMBAT_NONE) {
-        end_delay -= dt;
-        if (end_delay <= 0.0f) result = pending;
+    if (F->pending != COMBAT_NONE) {
+        F->end_delay -= dt;
+        if (F->end_delay <= 0.0f) F->result = F->pending;
         return;
     }
 
-    // Time stands still while you choose.
-    if (fighters[0].state == FIGHTER_READY && up(&fighters[0])) return;
+    // Time stands still while you choose (either of you, in a fight together).
+    for (int i = 0; i < F->fighter_count; i++)
+        if (F->fighters[i].foe < 0 && F->fighters[i].state == FIGHTER_READY && up(&F->fighters[i])) return;
 
-    for (int i = 0; i < fighter_count; i++) {
-        Fighter* f = &fighters[i];
+    for (int i = 0; i < F->fighter_count; i++) {
+        Fighter* f = &F->fighters[i];
         // A shove slides someone along without them walking.
         if (f->state != FIGHTER_MOVING && f->step < 1.0f) {
             f->step += dt / STEP_SECONDS;
@@ -918,10 +1069,9 @@ void combat_update(float dt) {
                 if (f->step >= 1.0f) {
                     f->step = 1.0f;
                     if (!next_step(f)) {
-                        if (i == 0 && far_from_everyone()) {
+                        if (f->foe < 0 && far_from_everyone(i)) {
                             end_turn(f);
-                            pending = COMBAT_FLED;
-                            end_delay = 0.2f;
+                            player_got_away(i, 0.2f);
                         } else {
                             after_walk(i);
                         }
@@ -935,24 +1085,28 @@ void combat_update(float dt) {
         }
     }
 
-    if (!up(&fighters[0])) {
-        pending = COMBAT_LOST;
-        end_delay = END_DELAY;
+    // Lost with every player down; won with every foe.
+    int players_up = 0;
+    for (int i = 0; i < F->fighter_count; i++)
+        if (F->fighters[i].foe < 0 && up(&F->fighters[i])) players_up++;
+    if (players_up == 0) {
+        F->pending = COMBAT_LOST;
+        F->end_delay = END_DELAY;
         return;
     }
-    for (int i = 1; i < fighter_count; i++) if (up(&fighters[i])) return;
-    pending = COMBAT_WON;
-    end_delay = END_DELAY;
+    for (int i = 0; i < F->fighter_count; i++) if (F->fighters[i].foe >= 0 && up(&F->fighters[i])) return;
+    F->pending = COMBAT_WON;
+    F->end_delay = END_DELAY;
 }
 
 /* ---- your orders ---- */
 
 int combat_player_ready(void) {
-    return active && pending == COMBAT_NONE && fighters[0].state == FIGHTER_READY;
+    return F->active && F->pending == COMBAT_NONE && F->fighters[ME].state == FIGHTER_READY;
 }
 
 int combat_can_reach(int x, int y) {
-    if (!active) return 0;
+    if (!F->active) return 0;
     refresh_reach();
     if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return 0;
     return your_reach.dist[y][x] > 0;
@@ -964,21 +1118,22 @@ int combat_path_to(int x, int y, int out_x[], int out_y[], int max) {
 }
 
 int combat_in_reach(int x, int y) {
-    if (!active) return 0;
-    return can_hit_from(fighters[0].weapon, fighters[0].x, fighters[0].y, x, y);
+    if (!F->active) return 0;
+    return can_hit_from(F->fighters[ME].weapon, F->fighters[ME].x, F->fighters[ME].y, x, y);
 }
 
-int combat_player_moved(void)    { return active && fighters[0].moved; }
-int combat_player_attacked(void) { return active && fighters[0].attacked; }
+int combat_player_moved(void)    { return F->active && F->fighters[ME].moved; }
+int combat_player_attacked(void) { return F->active && F->fighters[ME].attacked; }
 
 /* Whether you can hit this fighter from where you stand: 0 if so, and
    where (your own tile), -1 if not. A turn is one thing, so no walking into
    reach and striking; the rest is kept for if that comes back. */
 static int approach(int target, int* ax, int* ay) {
-    if (!active || target <= 0 || target >= fighter_count || !up(&fighters[target])) return -1;
-    if (fighters[0].attacked) return -1;
-    const Fighter* you = &fighters[0];
-    const Fighter* t = &fighters[target];
+    if (!F->active || target < 0 || target >= F->fighter_count || !up(&F->fighters[target]) ||
+        F->fighters[target].foe < 0) return -1;
+    if (F->fighters[ME].attacked) return -1;
+    const Fighter* you = &F->fighters[ME];
+    const Fighter* t = &F->fighters[target];
     if (can_hit_from(you->weapon, you->x, you->y, t->x, t->y)) { *ax = you->x; *ay = you->y; return 0; }
     if (1) return -1;
     refresh_reach();
@@ -994,14 +1149,14 @@ static int approach(int target, int* ax, int* ay) {
     return best;
 }
 
-int combat_targets(int out[], int max) {
+static int targets_in(int out[], int max) {
     int n = 0, ax, ay;
-    for (int i = 1; i < fighter_count && n < max; i++)
+    for (int i = 0; i < F->fighter_count && n < max; i++)
         if (approach(i, &ax, &ay) >= 0) out[n++] = i;
     return n;
 }
 
-int combat_attack_path(int target, int out_x[], int out_y[], int max) {
+static int attack_path_in(int target, int out_x[], int out_y[], int max) {
     int ax, ay;
     int d = approach(target, &ax, &ay);
     if (d <= 0) return d;
@@ -1011,39 +1166,39 @@ int combat_attack_path(int target, int out_x[], int out_y[], int max) {
 // Running about under fire is how athletics grows.
 static void walked_under_fire(int steps) {
     if (steps < 2) return;
-    for (int i = 1; i < fighter_count; i++)
-        if (up(&fighters[i]) && threatening(&fighters[i])) {
+    for (int i = 0; i < F->fighter_count; i++)
+        if (up(&F->fighters[i]) && threatening(&F->fighters[i])) {
             if (skill_use(SKILL_ATHLETICS))
-                fighters[0].turn_seconds = PLAYER_TURN_SECONDS - skill_level(SKILL_ATHLETICS) * 0.005f;
+                F->fighters[ME].turn_seconds = PLAYER_TURN_SECONDS - skill_level(SKILL_ATHLETICS) * 0.005f;
             return;
         }
 }
 
 void combat_player_move(int x, int y) {
-    if (!combat_player_ready() || fighters[0].moved) return;
+    if (!combat_player_ready() || F->fighters[ME].moved) return;
     int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
     int n = combat_path_to(x, y, px, py, COMBAT_PATH_MAX);
     if (n <= 0) return;
     walked_under_fire(n);
-    fighters[0].queued = -1;
-    begin_path(&fighters[0], px, py, n);
+    F->fighters[ME].queued = -1;
+    begin_path(&F->fighters[ME], px, py, n);
 }
 
-void combat_player_attack(int target) {
+static void player_attack_in(int target) {
     if (!combat_player_ready()) return;
     int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
-    int n = combat_attack_path(target, px, py, COMBAT_PATH_MAX);
+    int n = attack_path_in(target, px, py, COMBAT_PATH_MAX);
     if (n < 0) return;
-    if (n == 0) { attack(0, target); return; }
+    if (n == 0) { attack(ME, target); return; }
     walked_under_fire(n);
-    fighters[0].queued = target;
-    begin_path(&fighters[0], px, py, n);
+    F->fighters[ME].queued = target;
+    begin_path(&F->fighters[ME], px, py, n);
 }
 
 /* Who stops you running: anyone close, or anyone with a gun who has you in
    their sights where they stand. */
 static int pins_you(const Fighter* f) {
-    const Fighter* you = &fighters[0];
+    const Fighter* you = &F->fighters[ME];
     if (!up(f) || f->foe < 0) return 0;
     if (manhattan(f->x, f->y, you->x, you->y) < RUN_DISTANCE) return 1;
     return weapon_def(f->weapon)->shape == ATTACK_SHOT && can_hit_from(f->weapon, f->x, f->y, you->x, you->y);
@@ -1051,62 +1206,61 @@ static int pins_you(const Fighter* f) {
 
 int combat_player_can_run(void) {
     if (!combat_player_ready()) return 0;
-    for (int i = 1; i < fighter_count; i++)
-        if (pins_you(&fighters[i])) return 0;
+    for (int i = 0; i < F->fighter_count; i++)
+        if (pins_you(&F->fighters[i])) return 0;
     return 1;
 }
 
 int combat_player_run_blocker(void) {
-    for (int i = 1; i < fighter_count; i++) {
-        if (!pins_you(&fighters[i])) continue;
-        return manhattan(fighters[i].x, fighters[i].y, fighters[0].x, fighters[0].y) < RUN_DISTANCE ? 1 : 2;
+    for (int i = 0; i < F->fighter_count; i++) {
+        if (!pins_you(&F->fighters[i])) continue;
+        return manhattan(F->fighters[i].x, F->fighters[i].y, F->fighters[ME].x, F->fighters[ME].y) < RUN_DISTANCE ? 1 : 2;
     }
     return 0;
 }
 
 void combat_player_run(void) {
     if (!combat_player_can_run()) return;
-    end_turn(&fighters[0]);
-    pending = COMBAT_FLED;
-    end_delay = 0.2f;
+    end_turn(&F->fighters[ME]);
+    player_got_away(ME, 0.2f);
 }
 
 void combat_player_wait(void) {
     if (!combat_player_ready()) return;
-    end_turn(&fighters[0]);
+    end_turn(&F->fighters[ME]);
 }
 
 void combat_player_switch_weapon(void) {
-    if (!active) return;
+    if (!F->active) return;
     gear_equip_weapon(gear_next_weapon());
-    fighters[0].weapon = gear_weapon();
-    fighters[0].grade = gear_weapon_grade();
-    fighters[0].skill = skill_level(weapon_def(fighters[0].weapon)->skill);
-    fighters[0].move = gear_move_range();
+    F->fighters[ME].weapon = gear_weapon();
+    F->fighters[ME].grade = gear_weapon_grade();
+    F->fighters[ME].skill = skill_level(weapon_def(F->fighters[ME].weapon)->skill);
+    F->fighters[ME].move = gear_move_range();
     moved();
 }
 
-int combat_effect_count(void) { return active ? effect_count : 0; }
+int combat_effect_count(void) { return F->active ? F->effect_count : 0; }
 const Effect* combat_effect(int i) {
-    return (i >= 0 && i < effect_count) ? &effects[i] : NULL;
+    return (i >= 0 && i < F->effect_count) ? &F->effects[i] : NULL;
 }
 
 /* ---- casting ---- */
 
-int combat_player_psi(void)     { return active ? fighters[0].psi : stat_psi_max(); }
-int combat_player_psi_max(void) { return active ? fighters[0].psi_max : stat_psi_max(); }
+int combat_player_psi(void)     { return F->active ? F->fighters[ME].psi : stat_psi_max(); }
+int combat_player_psi_max(void) { return F->active ? F->fighters[ME].psi_max : stat_psi_max(); }
 
-int combat_cast_targets(Ability a, int out[], int max) {
-    if (!active) return 0;
+static int cast_targets_in(Ability a, int out[], int max) {
+    if (!F->active) return 0;
     int n = 0;
-    for (int i = 0; i < fighter_count && n < max; i++)
-        if ((i == 0 || opposed(0, i)) && cast_reaches(a, &fighters[0], &fighters[i])) out[n++] = i;
+    for (int i = 0; i < F->fighter_count && n < max; i++)
+        if ((i == ME || opposed(ME, i)) && cast_reaches(a, &F->fighters[ME], &F->fighters[i])) out[n++] = i;
     return n;
 }
 
 int combat_in_cast_range(Ability a, int x, int y) {
-    if (!active || ability_def(a)->aim == AIM_SELF) return 0;
-    const Fighter* you = &fighters[0];
+    if (!F->active || ability_def(a)->aim == AIM_SELF) return 0;
+    const Fighter* you = &F->fighters[ME];
     int dx = x - you->x, dy = y - you->y, r = ability_def(a)->range;
     if (dx == 0 && dy == 0) return 0;
     return dx * dx + dy * dy <= r * r && combat_line_of_sight(you->x, you->y, x, y);
@@ -1114,17 +1268,44 @@ int combat_in_cast_range(Ability a, int x, int y) {
 
 CastCheck combat_can_cast(Ability a) {
     if (!ability_known(a)) return CAST_UNKNOWN;
-    if (!combat_player_ready() || fighters[0].attacked) return CAST_USED;
-    if (fighters[0].psi < ability_cost(a)) return CAST_NO_PSI;
-    if (a == ABILITY_MEND && fighters[0].health >= fighters[0].health_max) return CAST_UNHURT;
+    if (!combat_player_ready() || F->fighters[ME].attacked) return CAST_USED;
+    if (F->fighters[ME].psi < ability_cost(a)) return CAST_NO_PSI;
+    if (a == ABILITY_MEND && F->fighters[ME].health >= F->fighters[ME].health_max) return CAST_UNHURT;
     int t[COMBATANT_MAX];
-    if (combat_cast_targets(a, t, COMBATANT_MAX) == 0) return CAST_NO_TARGET;
+    if (cast_targets_in(a, t, COMBATANT_MAX) == 0) return CAST_NO_TARGET;
     return CAST_OK;
 }
 
-void combat_player_cast(Ability a, int target) {
+static void player_cast_in(Ability a, int target) {
     if (combat_can_cast(a) != CAST_OK) return;
-    if (target < 0 || target >= fighter_count || !cast_reaches(a, &fighters[0], &fighters[target])) return;
-    fighters[0].queued = -1;
+    if (target < 0 || target >= F->fighter_count || !cast_reaches(a, &F->fighters[ME], &F->fighters[target])) return;
+    F->fighters[ME].queued = -1;
     cast(target, a);
 }
+
+/* ---- the outside's numbering: fighter 0 is you (pub, above) ---- */
+
+static void pub_all(int out[], int n) { for (int k = 0; k < n; k++) out[k] = pub(out[k]); }
+
+const Fighter* combat_fighter(int i) { return fighter_in(i < 0 ? i : pub(i)); }
+int combat_fighter_of_foe(int foe) { int i = fighter_of_foe_in(foe); return i < 0 ? i : pub(i); }
+int combat_tech_targets(Technique tech, int out[], int max) {
+    int n = tech_targets_in(tech, out, max); pub_all(out, n); return n;
+}
+void combat_player_technique(Technique tech, int ti) { player_technique_in(tech, ti < 0 ? ti : pub(ti)); }
+int combat_targets(int out[], int max) { int n = targets_in(out, max); pub_all(out, n); return n; }
+int combat_attack_path(int target, int out_x[], int out_y[], int max) {
+    return attack_path_in(target < 0 ? target : pub(target), out_x, out_y, max);
+}
+void combat_player_attack(int target) { player_attack_in(target < 0 ? target : pub(target)); }
+int combat_cast_targets(Ability a, int out[], int max) {
+    int n = cast_targets_in(a, out, max); pub_all(out, n); return n;
+}
+void combat_player_cast(Ability a, int target) { player_cast_in(a, target < 0 ? target : pub(target)); }
+
+/* Split screen: each player's fight -- which, their own outcome, their
+   pay -- and where they can walk this turn (session.h). The fights are
+   everyone's. */
+SESSION_STATE(combat,
+    SESSION_VAR(my_fight) SESSION_VAR(my_result) SESSION_VAR(credits_won) SESSION_VAR(pay_percent)
+    SESSION_VAR(your_reach) SESSION_VAR(reach_version))

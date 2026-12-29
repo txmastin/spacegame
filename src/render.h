@@ -63,6 +63,9 @@ void draw_ship_preview(SDL_Renderer* renderer, SDL_Rect box, int look,
 #define BEAM_SCALE       ((float)PIXEL_SCALE)
 
 void draw_player_ship(SDL_Renderer* renderer, const PlayerShip* player);
+// Split screen: another player's ship, seen from yours: its hull (`look`, a
+// SHIP_LOOK; -1 the wireframe) and its engines.
+void draw_other_ship(SDL_Renderer* renderer, const PlayerShip* ship, int look);
 void draw_player_status(SDL_Renderer* renderer, const PlayerShip* player, Uint32 now);
 void draw_asteroids(SDL_Renderer* renderer, Asteroid asteroids[], int count);
 void draw_fragments(SDL_Renderer* renderer, const Fragment fragments[], int count, Uint32 now);
