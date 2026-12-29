@@ -1,3 +1,4 @@
+#include "session.h"
 #include "controls_menu.h"
 #include "binds.h"
 #include "camera.h"
@@ -130,3 +131,8 @@ void controls_menu_draw(SDL_Renderer* r, TTF_Font* font) {
                                : "Enter / A: rebind     Backspace / X: clear     Esc / B: back";
     draw_text(r, font, help, x, y, FAINT, 0);
 }
+
+/* Split screen: one player's controls menu: open, its cursor, a key being bound (session.h). */
+SESSION_STATE(controls_menu,
+    SESSION_VAR(open_now) SESSION_VAR(row) SESSION_VAR(col) SESSION_VAR(waiting) SESSION_VAR(settle)
+    SESSION_VAR(prev_clear))

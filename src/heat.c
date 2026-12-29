@@ -1,3 +1,4 @@
+#include "session.h"
 #include "heat.h"
 
 #include <SDL.h>
@@ -37,3 +38,7 @@ void heat_update(void) {
         if (heat < 0.0f) heat = 0.0f;
     }
 }
+
+/* Split screen: one player's energy weapons' heat (session.h). */
+SESSION_STATE(heat,
+    SESSION_VAR(heat) SESSION_VAR(locked_until) SESSION_VAR(last_heat) SESSION_VAR(last_update))

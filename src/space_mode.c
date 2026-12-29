@@ -1,3 +1,4 @@
+#include "session.h"
 #include "space_mode.h"
 #include "journal_view.h"
 #include "anim.h"
@@ -242,6 +243,8 @@ void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF
 #define COMBAT_LINGER_MS 6000u
 static int in_combat = 0;
 static Uint32 combat_seen_at = 0;
+// Each beam laser's burst and recharge, by hardpoint (update_combat).
+static Uint32 burst_end[HARDPOINT_MAX], ready_at[HARDPOINT_MAX];
 
 static void update_combat(const PlayerShip* player) {
     float px = player->x + player->width / 2.0f, py = player->y + player->height / 2.0f, pz = player->z;
@@ -364,7 +367,6 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     // A beam laser fires a burst on the trigger, then has to recharge.
     static const Uint32 BURST_MS[4]    = { 0, 300, 320, 340 };
     static const Uint32 RECHARGE_MS[4] = { 0, 700, 730, 760 };
-    static Uint32 burst_end[HARDPOINT_MAX], ready_at[HARDPOINT_MAX];
     Uint32 now = SDL_GetTicks();
     player->beam_firing = 0;
     player->beam_size = 0;
@@ -640,3 +642,10 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
     }
 }
 
+/* Split screen: one player's flight -- their pause menu, notes on screen, combat nearby, gun timers, the stars round them. The field itself (rocks, ships, shots, fragments, drones) is everyone's (session.h). */
+SESSION_STATE(space_mode,
+    SESSION_VAR(stars) SESSION_VAR(streak_stars) SESSION_VAR(paused)
+    SESSION_VAR(pause_started_at) SESSION_VAR(pause_selected) SESSION_VAR(reading_journal)
+    SESSION_VAR(pause_flight_label) SESSION_VAR(cave_found_until) SESSION_VAR(recovered)
+    SESSION_VAR(recovered_until) SESSION_VAR(in_combat) SESSION_VAR(combat_seen_at)
+    SESSION_VAR(burst_end) SESSION_VAR(ready_at))

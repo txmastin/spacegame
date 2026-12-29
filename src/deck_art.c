@@ -1,3 +1,4 @@
+#include "session.h"
 #include "deck_art.h"
 #include "story.h"
 #include "refine.h"
@@ -1689,3 +1690,8 @@ void deck_art_sleeper(SDL_Renderer* r, int sx, int sy, const Appearance* look) {
     SDL_Rect dst = { sx, sy + TILE_SCREEN - 36 * TILE_SCALE, 16 * TILE_SCALE, 12 * TILE_SCALE };
     SDL_RenderCopy(r, t, &src, &dst);
 }
+
+/* Split screen: the doors round one player, opening and shutting, at their
+   station (session.h). */
+SESSION_STATE(deck_art,
+    SESSION_VAR(doors) SESSION_VAR(door_count) SESSION_VAR(doors_station) SESSION_VAR(doors_last))

@@ -1,3 +1,4 @@
+#include "session.h"
 #include "inventory.h"
 #include "story.h"
 #include "gear.h"
@@ -756,3 +757,9 @@ void inventory_draw(SDL_Renderer* r, TTF_Font* font) {
                      : "Enter  use / take up / put on      Up  tabs      Left  what you have on      Esc  back";
     draw_text(r, font_sized(18), hint, 40, VIEW_HEIGHT - 56, DIM, 0);
 }
+
+/* Split screen: one player's inventory screen: its list, tab, cursor and message (session.h). */
+SESSION_STATE(inventory,
+    SESSION_VAR(entries) SESSION_VAR(entry_count) SESSION_VAR(tab) SESSION_VAR(focus)
+    SESSION_VAR(slot) SESSION_VAR(cell) SESSION_VAR(scroll_row) SESSION_VAR(message)
+    SESSION_VAR(has_message))

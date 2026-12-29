@@ -15,6 +15,7 @@
 #include "cargo.h"
 #include "bounty.h"
 #include "ui.h"
+#include "session.h"
 #include "foe.h"
 #include "combat.h"
 #include "skills.h"
@@ -278,10 +279,10 @@ static void draw_placards(SDL_Renderer* r) {
     }
 }
 
-// The nearest sign in reach pops up over itself, fading in.
+// The nearest sign in reach pops up over itself, fading in: which, and since when.
+static int sign_shown = -1;
+static Uint32 sign_since = 0;
 static void draw_sign_reading(SDL_Renderer* r, TTF_Font* font, float px, float py) {
-    static int shown = -1;
-    static Uint32 since = 0;
     int best = -1;
     float best_d = SIGN_READ_REACH * SIGN_READ_REACH;
     for (int i = 0; i < sign_count; i++) {
@@ -290,11 +291,11 @@ static void draw_sign_reading(SDL_Renderer* r, TTF_Font* font, float px, float p
         if (d <= best_d) { best_d = d; best = i; }
     }
     Uint32 now = SDL_GetTicks();
-    if (best != shown) { shown = best; since = now; }
+    if (best != sign_shown) { sign_shown = best; sign_since = now; }
     if (best < 0) return;
 
     const Sign* sg = &signs[best];
-    float t = (float)(now - since) / SIGN_FADE_MS;
+    float t = (float)(now - sign_since) / SIGN_FADE_MS;
     if (t > 1.0f) t = 1.0f;
     int lift = (int)((1.0f - t) * 10.0f);   // rises a little as it appears
 
@@ -715,3 +716,14 @@ void station_draw_dim(SDL_Renderer* r) {
     SDL_RenderFillRect(r, &all);
     retro_veil(r);   // the words behind a menu go dim with it
 }
+
+/* Split screen: one player's view of the deck -- the camera, the lift for a
+   conversation, the signs made for their station, their popups, the sign
+   they are reading, whether they are in bed (session.h). */
+SESSION_STATE(station_draw,
+    SESSION_VAR(cam_x) SESSION_VAR(cam_y) SESSION_VAR(cam_held)
+    SESSION_VAR(lift_target) SESSION_VAR(lift_now)
+    SESSION_VAR(signs) SESSION_VAR(sign_count) SESSION_VAR(signs_station) SESSION_VAR(signs_owned)
+    SESSION_VAR(popups) SESSION_VAR(popup_count)
+    SESSION_VAR(player_in_bed)
+    SESSION_VAR(sign_shown) SESSION_VAR(sign_since))

@@ -1,3 +1,4 @@
+#include "session.h"
 #include "lock.h"
 #include "vec3.h"
 #include "station.h"
@@ -159,3 +160,7 @@ Vec3 lock_velocity(const Asteroid rocks[], const Enemy enemies[]) {
     }
     return v3(0.0f, 0.0f, 0.0f);
 }
+
+/* Split screen: one player's target lock (session.h). */
+SESSION_STATE(lock,
+    SESSION_VAR(kind) SESSION_VAR(locked) SESSION_VAR(last))

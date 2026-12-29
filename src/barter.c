@@ -1,3 +1,4 @@
+#include "session.h"
 #include "barter.h"
 #include "artifact.h"
 #include "camera.h"
@@ -590,13 +591,14 @@ static void draw_side(SDL_Renderer* r, TTF_Font* font, int s, const Row rows[], 
         draw_text(r, font, s == 0 ? "Nothing they'd buy." : "Nothing left on the shelves.", area.x + 12, area.y, DIM, 0);
 }
 
+static int shown_side = 0;   // a narrow view, on the buttons: the side you came from
+
 void barter_draw(SDL_Renderer* r, TTF_Font* font, const char* title) {
     int fh = TTF_FontHeight(font), pitch = fh + 12;
     /* A narrow view (split screen) has no room for the two lists side by
        side: it shows the side you are on, the whole width, and the other is
        a Left/Right away as ever. It starts under the top bar's two lines. */
     int narrow = ui_narrow();
-    static int shown_side = 0;   // on the buttons: the side you came from
     if (side != 2) shown_side = side;
     SDL_Rect panel = narrow ? (SDL_Rect){ STATION_PAD, 130, VIEW_WIDTH - STATION_PAD * 2, VIEW_HEIGHT - 180 }
                             : (SDL_Rect){ 60, 70, VIEW_WIDTH - 120, VIEW_HEIGHT - 120 };
@@ -685,3 +687,10 @@ void barter_draw(SDL_Renderer* r, TTF_Font* font, const char* title) {
 
     if (fit_count > 0) draw_install_prompt(r, font, ship_store_get(fit_queue[0])->name, fit_yes);
 }
+
+/* Split screen: one player's deal at a counter: the goods on the table, the cursor, the fitting queue (session.h). */
+SESSION_STATE(barter,
+    SESSION_VAR(goods) SESSION_VAR(good_count) SESSION_VAR(dest) SESSION_VAR(building)
+    SESSION_VAR(side) SESSION_VAR(row_at) SESSION_VAR(button) SESSION_VAR(last_side)
+    SESSION_VAR(fit_queue) SESSION_VAR(fit_count) SESSION_VAR(fit_yes) SESSION_VAR(message)
+    SESSION_VAR(has_message) SESSION_VAR(shown_side))

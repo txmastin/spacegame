@@ -1,3 +1,4 @@
+#include "session.h"
 #include "outfit.h"
 #include "gear.h"
 #include "artifact.h"
@@ -395,3 +396,9 @@ void outfit_draw(SDL_Renderer* r, TTF_Font* font) {
         }
     }
 }
+
+/* Split screen: one player's outfit screen and its chooser (session.h). */
+SESSION_STATE(outfit,
+    SESSION_VAR(selected) SESSION_VAR(message) SESSION_VAR(has_message) SESSION_VAR(chooser_open)
+    SESSION_VAR(chooser_sel) SESSION_VAR(opt_count) SESSION_VAR(opt_kind) SESSION_VAR(opt_item)
+    SESSION_VAR(opt_label) SESSION_VAR(opt_icon))

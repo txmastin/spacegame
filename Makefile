@@ -20,7 +20,7 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 # The world with no window: `make sim`, then ./sim [days] [seed] [-v]. Only the
 # graphics-free modules are linked, so the build fails if SDL creeps into them.
 WORLD_MODULES = geo faction decor station_map people walker clock world daily rumor journal story mail broker \
-                artifact network influence credits foe skills gear combat job psionics technique food loot
+                artifact network influence credits foe skills gear combat job psionics technique food loot session
 WORLD_OBJECTS = $(patsubst %, $(OBJ_DIR)/%.o, $(WORLD_MODULES))
 
 sim: tools/sim.c $(WORLD_OBJECTS)

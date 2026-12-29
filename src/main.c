@@ -1,3 +1,4 @@
+#include "session.h"
 #include <SDL2/SDL.h>
 #include <SDL_ttf.h>
 #include <stdio.h>
@@ -149,6 +150,7 @@ int main(int argc, char** argv) {
     int bounty_at_launch = 0;
     // init_space_mode(&player);  // initializes asteroids, enemies, player, etc.
 
+    #define SPLIT_BAR 6   // px: the black bar between split views
     int split_test = 0;   // DEV (F9): see the drawing below
 
     Uint32 last_time = SDL_GetTicks();
@@ -177,6 +179,12 @@ int main(int argc, char** argv) {
         // DEV (F9): with the split test on, a second controller can join as
         // player 2 by pressing A or Start (docs/coop-plan.md, step 3).
         if (input_players() > 1 && !input_controller_connected_for(1)) input_claim_pad(1);
+        /* DEV (F9): player 2, joined, plays on foot in a session of their own
+           (session.h), starting as a copy of player 1 where they stand. In
+           space their half still shows player 1's: flying apart is step 6. */
+        static int p2_live = 0;
+        if (!input_controller_connected_for(1) || current_mode != MODE_STATION) p2_live = 0;
+        else if (!p2_live) { session_copy_current(1); p2_live = 1; }
         const InputState* input = input_get();
 
         // One clock for both modes. A long stall (a dragged window) is not
@@ -234,6 +242,11 @@ int main(int argc, char** argv) {
             choice = start_menu_update(input);
         } else if (current_mode == MODE_STATION) {
             update_station_mode(input);
+            if (p2_live) {   // DEV: player 2's own update, on their own controller
+                session_use(1);
+                update_station_mode(input_get_for(1));
+                session_use(0);
+            }
         } else if (current_mode == MODE_SPACE) {
             if (player.destroyed && station_any_alive() && wrecked_at == 0) {
                 wrecked_at = SDL_GetTicks() | 1;
@@ -268,6 +281,8 @@ int main(int argc, char** argv) {
             SDL_Rect area = view_count == 1 ? (SDL_Rect){ 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT }
                                             : (SDL_Rect){ v * SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2, SCREEN_HEIGHT };
             view_begin(renderer, v, area, v == 0);
+            int own = v == 1 && p2_live && drawn == MODE_STATION;   // DEV: player 2's own view
+            if (own) session_use(1);
             if (drawn == MODE_MENU) {
                 start_menu_draw(renderer, font);
             } else if (drawn == MODE_STATION) {
@@ -278,20 +293,10 @@ int main(int argc, char** argv) {
                 else if (!wreck_towed) draw_space_mode(&player, renderer, font);
                 if (!retro) pixelgrid_end(renderer, font);
             }
-            if (v == 1) {   // DEV: the split test's second player, joining or joined
-                // Joined: what their controller says, live, to show it is theirs alone.
-                static const char* last = "-";
-                const InputState* p2 = input_get_for(1);
-                if (p2->menu_confirm) last = "A";
-                if (p2->menu_cancel)  last = "B";
-                if (p2->pause)        last = "Start";
-                if (p2->menu_up)      last = "up";
-                if (p2->menu_down)    last = "down";
-                if (p2->menu_left)    last = "left";
-                if (p2->menu_right)   last = "right";
-                char live[96];
-                snprintf(live, sizeof(live), "Player 2   stick %+.1f %+.1f   last: %s", p2->move_x, p2->move_y, last);
-                const char* says = input_controller_connected_for(1) ? live : "Player 2: press A on a controller";
+            if (own) session_use(0);
+            if (v == 1 && !p2_live) {   // DEV: the split test's second player, joining or joined
+                const char* says = input_controller_connected_for(1) ? "Player 2: on foot only, for now"
+                                                                     : "Player 2: press A on a controller";
                 int tw = 0, th = 0;
                 TTF_SizeText(font, says, &tw, &th);
                 SDL_Rect back = { VIEW_WIDTH / 2 - tw / 2 - 24, VIEW_HEIGHT / 2 - th / 2 - 14, tw + 48, th + 28 };
@@ -301,6 +306,16 @@ int main(int argc, char** argv) {
             view_end(renderer);
         }
         retro_end(renderer, font);
+        /* Split: a thin black bar down the middle, so the two halves read
+           as two screens. Drawn last, over the filtered frame, so it stays
+           sharp and black. */
+        if (view_count > 1) {
+            SDL_Rect bar = { SCREEN_WIDTH / 2 - SPLIT_BAR / 2, 0, SPLIT_BAR, SCREEN_HEIGHT };
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderFillRect(renderer, &bar);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        }
         if (split_test) {   // DEV: what drawing the frame costs, every 2 s
             static double spent = 0.0;
             static int frames = 0;

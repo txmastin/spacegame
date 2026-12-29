@@ -1,3 +1,4 @@
+#include "session.h"
 #include "people.h"
 #include "world.h"
 #include "station_map.h"
@@ -924,3 +925,8 @@ int people_travel_to(int index, int station) {
     p->night_x = (short)nx; p->night_y = (short)ny;
     return 1;
 }
+
+/* Split screen: whoever is following one player, and the trail they follow
+   (session.h). Everyone's places and walks are the world's. */
+SESSION_STATE(people,
+    SESSION_VAR(follower) SESSION_VAR(trail_x) SESSION_VAR(trail_y) SESSION_VAR(last_px) SESSION_VAR(last_py))

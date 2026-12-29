@@ -1,3 +1,4 @@
+#include "session.h"
 #include "tap.h"
 #include "cave.h"
 #include "lock.h"
@@ -1613,3 +1614,10 @@ void draw_notepad_screen(SDL_Renderer* renderer, TTF_Font* font, const char* hea
         draw_text(renderer, font, footer, (VIEW_WIDTH - fw) / 2, pad.y + PAD_H + 28, COLOR_DIM, 0);
     }
 }
+
+/* Split screen: one player's -- the flight HUD boxes they have open or shut,
+   and where their last panels fell, read again the next frame (session.h). */
+SESSION_STATE(ui,
+    SESSION_VAR(panel_bottom)
+    SESSION_VAR(contracts_expanded) SESSION_VAR(hold_expanded)
+    SESSION_VAR(list_at_bottom) SESSION_VAR(dialog_top))

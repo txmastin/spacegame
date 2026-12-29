@@ -1,3 +1,4 @@
+#include "session.h"
 #include "fitting.h"
 #include "ship.h"
 #include "hangar.h"
@@ -370,3 +371,9 @@ void fitting_draw(SDL_Renderer* r, TTF_Font* font) {
         }
     }
 }
+
+/* Split screen: one player's fitting screen and its chooser (session.h). */
+SESSION_STATE(fitting,
+    SESSION_VAR(selected) SESSION_VAR(message) SESSION_VAR(has_message) SESSION_VAR(chooser_open)
+    SESSION_VAR(chooser_sel) SESSION_VAR(opt_count) SESSION_VAR(opt_kind) SESSION_VAR(opt_stored)
+    SESSION_VAR(opt_label) SESSION_VAR(opt_icon))

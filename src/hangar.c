@@ -1,3 +1,4 @@
+#include "session.h"
 #include "stock.h"
 #include "hangar.h"
 #include "world.h"
@@ -397,3 +398,10 @@ int hangar_default_row(void) {
         if (row_is_launch[i] && rows[i].selectable) return i;
     return hangar_first_selectable();
 }
+
+/* Split screen: one player's hangar rows, as last built (session.h). */
+SESSION_STATE(hangar,
+    SESSION_VAR(rows) SESSION_VAR(row_count) SESSION_VAR(row_slot_index) SESSION_VAR(row_is_repair)
+    SESSION_VAR(row_is_launch) SESSION_VAR(row_course) SESSION_VAR(last_course)
+    SESSION_VAR(row_hull_index) SESSION_VAR(last_purchase) SESSION_VAR(row_aux_index)
+    SESSION_VAR(row_store_index) SESSION_VAR(row_is_fit))

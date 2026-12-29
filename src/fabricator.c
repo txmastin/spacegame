@@ -1,3 +1,4 @@
+#include "session.h"
 #include "fabricator.h"
 #include "ship.h"
 #include "cargo.h"
@@ -28,3 +29,7 @@ void fabricator_update(Uint32 now) {
 
     ship_add_ammo(FAB_ROUNDS[level]);
 }
+
+/* Split screen: one player's ship's fabricator clock (session.h). */
+SESSION_STATE(fabricator,
+    SESSION_VAR(last_smelt))

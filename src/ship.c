@@ -1,3 +1,4 @@
+#include "session.h"
 #include "ship.h"
 #include "pixel.h"
 #include "world.h"
@@ -1069,3 +1070,9 @@ int ship_install(const StoreItem* item) {
     Ship* ship = ship_get();
     return ship_fit(ship, install_slot(ship, item->part), stored_index(item->part));
 }
+
+/* Split screen: one player's ship's clocks -- when it was last hit, its
+   shield's regeneration (session.h). */
+SESSION_STATE(ship,
+    SESSION_VAR(last_damage_time) SESSION_VAR(last_regen_tick)
+    SESSION_VAR(last_hull_hit) SESSION_VAR(last_shield_hit))

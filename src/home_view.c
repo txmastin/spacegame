@@ -1,3 +1,4 @@
+#include "session.h"
 #include "home_view.h"
 #include "home.h"
 #include "geo.h"
@@ -188,3 +189,8 @@ void home_view_draw(SDL_Renderer* r, TTF_Font* font) {
     if (kind == HOME_VIEW_CHEST) draw_chest(r, font);
     else                         draw_choice(r, font);
 }
+
+/* Split screen: one player's view of a home: bed, chest or sale (session.h). */
+SESSION_STATE(home_view,
+    SESSION_VAR(kind) SESSION_VAR(home) SESSION_VAR(selected) SESSION_VAR(tab) SESSION_VAR(message)
+    SESSION_VAR(has_message))

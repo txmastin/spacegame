@@ -1,3 +1,4 @@
+#include "session.h"
 #include "docking.h"
 #include "station.h"
 #include "camera.h"
@@ -399,3 +400,9 @@ void docking_draw(SDL_Renderer* r) {
     }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
 }
+
+/* Split screen: one player's approach to a port, and its shield's flash (session.h). */
+SESSION_STATE(docking,
+    SESSION_VAR(port) SESSION_VAR(done_at) SESSION_VAR(last_along) SESSION_VAR(last_across)
+    SESSION_VAR(last_up) SESSION_VAR(message) SESSION_VAR(message_color) SESSION_VAR(message_until)
+    SESSION_VAR(shield_hit) SESSION_VAR(shield_hit_at) SESSION_VAR(shield_hit_when))

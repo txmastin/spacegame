@@ -1,3 +1,4 @@
+#include "session.h"
 #include "loot.h"
 #include "icons.h"
 #include "ui.h"
@@ -116,3 +117,7 @@ void loot_draw(SDL_Renderer* r, TTF_Font* font) {
     draw_list_screen_icons(r, font, "SPOILS", intro, 1, lines, icons, n, selected,
                            "Enter  take      Esc  leave the rest");
 }
+
+/* Split screen: one player's spoils screen (session.h). */
+SESSION_STATE(loot_view,
+    SESSION_VAR(selected) SESSION_VAR(message) SESSION_VAR(has_message))

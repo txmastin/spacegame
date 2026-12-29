@@ -1,3 +1,4 @@
+#include "session.h"
 #include "view3d.h"
 #include "view.h"
 #include "retro.h"
@@ -104,8 +105,8 @@ static float wrap_near(float v, float centre, float span) {
     return v;
 }
 
+static int placed = 0;   // the dust is round you yet
 static void tend_dust(float px, float py, float pz) {
-    static int placed = 0;
     for (int i = 0; i < DUST_COUNT; i++) {
         Mote* m = &dust[i];
         if (!placed) {
@@ -693,3 +694,7 @@ void view3d_shutdown(void) {
         pages[i] = NULL;
     }
 }
+
+/* Split screen: the dust round one player's ship (session.h). */
+SESSION_STATE(view3d,
+    SESSION_VAR(dust) SESSION_VAR(placed))

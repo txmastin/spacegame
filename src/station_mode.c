@@ -1,3 +1,4 @@
+#include "session.h"
 #include "station_mode.h"
 #include "music.h"
 #include "decor.h"
@@ -1749,6 +1750,11 @@ static int facing_cave_exit(int fx, int fy) {
     return station_map_cave_exit(&ex, &ey) && (fx == ex || fx == ex + 1) && (fy == ey || fy == ey + 1);
 }
 
+// Steps run while sprinting, toward a little athletics (update_station_mode).
+static int sprint_steps = 0;
+// Talking, the view lifted to keep you and them clear of the box (draw_station_mode).
+static int lift = 0, talk_frames = 0;
+
 // Uses whatever is in front of the player, if anything.
 static void interact_ahead(void) {
     int fx, fy;
@@ -1873,7 +1879,6 @@ static void update_walking(const InputState* input, float dt) {
     if (!player.moving) remember_position();
 
     // Running trains athletics, a little.
-    static int sprint_steps = 0;
     if (input->sprint && (player.x != was_x || player.y != was_y) && ++sprint_steps >= 25) {
         sprint_steps = 0;
         skill_use(SKILL_ATHLETICS);
@@ -2760,10 +2765,15 @@ void update_station_mode(const InputState* input) {
         return;
     }
 
+    /* Split screen: the deck's people, its stories and the one character's
+       health move once a frame, in player 1's update. Until the world gets
+       an update of its own (docs/coop-plan.md, step 6). */
+    int world_ticks = session_current() == 0;
+
     // People about their day; still while the game waits on you, and in a fight.
-    if (screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_cave())
+    if (world_ticks && screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_cave())
         people_motion_update(dt, player.x, player.y, talk_person());
-    story_tick(dt);   // a story's extras, off and gone
+    if (world_ticks) story_tick(dt);   // a story's extras, off and gone
 
     // A passenger at your heels; trouble waiting where a job takes you.
     if (!station_map_is_cave() && screen != SCREEN_FIGHT) {
@@ -2788,7 +2798,7 @@ void update_station_mode(const InputState* input) {
     }
 
     // Time heals, outside a fight.
-    if (screen != SCREEN_FIGHT) {
+    if (world_ticks && screen != SCREEN_FIGHT) {
         if (regen_from == 0 || regen_from > world.time.minutes) regen_from = world.time.minutes;
         unsigned points = (world.time.minutes - regen_from) / REGEN_MINUTES;
         if (points > 0) {
@@ -3236,7 +3246,6 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
     // Talking: the view moves up only as far as it takes to keep you and
     // them clear of the dialogue box, and only ever further up while it
     // lasts, so it doesn't bob from line to line.
-    static int lift = 0, talk_frames = 0;
     if (screen == SCREEN_TALK && talk_frames++ > 0) {   // the box is this talk's from the second frame
         int cx, cy, ty = player.y;
         station_draw_camera(&cx, &cy);
@@ -3351,6 +3360,104 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
 
     debug_view_draw(renderer, font);
 }
+
+/* Split screen: all of the above is one player's -- the screen they have
+   open, its cursors and lists, where they stand, their fades, naps and
+   notices (session.h). */
+SESSION_STATE(station_mode,
+    SESSION_VAR(across_cursor)
+    SESSION_VAR(across_person)
+    SESSION_VAR(across_dest)
+    SESSION_VAR(across_building)
+    SESSION_VAR(across_district)
+    SESSION_VAR(board_rows)
+    SESSION_VAR(board_row_count)
+    SESSION_VAR(board_cursor)
+    SESSION_VAR(board_district)
+    SESSION_VAR(fight_view)
+    SESSION_VAR(wait_queued)
+    SESSION_VAR(fight_selected)
+    SESSION_VAR(fight_cursor_x)
+    SESSION_VAR(fight_cursor_y)
+    SESSION_VAR(fight_target)
+    SESSION_VAR(fight_ability)
+    SESSION_VAR(fight_tech)
+    SESSION_VAR(fight_food)
+    SESSION_VAR(fight_action)
+    SESSION_VAR(regen_from)
+    SESSION_VAR(order_selected)
+    SESSION_VAR(training_selected)
+    SESSION_VAR(fitting_return)
+    SESSION_VAR(counter_kind)
+    SESSION_VAR(counter_artifact)
+    SESSION_VAR(counter_label)
+    SESSION_VAR(counter_count)
+    SESSION_VAR(counter_selected)
+    SESSION_VAR(counter_dest)
+    SESSION_VAR(counter_building)
+    SESSION_VAR(pause_selected)
+    SESSION_VAR(pause_from)
+    SESSION_VAR(quit_requested)
+    SESSION_VAR(player)
+    SESSION_VAR(last_tick)
+    SESSION_VAR(screen)
+    SESSION_VAR(open_dest)
+    SESSION_VAR(open_building)
+    SESSION_VAR(board_selected)
+    SESSION_VAR(board_tab)
+    SESSION_VAR(dev_desk)
+    SESSION_VAR(dev_desk_person)
+    SESSION_VAR(hangar_selected)
+    SESSION_VAR(shipyard_selected)
+    SESSION_VAR(bar_selected)
+    SESSION_VAR(launch_requested)
+    SESSION_VAR(talk_selected)
+    SESSION_VAR(typed_text)
+    SESSION_VAR(late_who)
+    SESSION_VAR(late_mood)
+    SESSION_VAR(travel)
+    SESSION_VAR(travel_count)
+    SESSION_VAR(travel_selected)
+    SESSION_VAR(travel_via)
+    SESSION_VAR(wait_minutes)
+    SESSION_VAR(wait_selected)
+    SESSION_VAR(fade)
+    SESSION_VAR(fade_started)
+    SESSION_VAR(arrival_kind)
+    SESSION_VAR(arrival_travel)
+    SESSION_VAR(arrival_station)
+    SESSION_VAR(arrival_minutes)
+    SESSION_VAR(fade_caption)
+    SESSION_VAR(notice)
+    SESSION_VAR(notice_until)
+    SESSION_VAR(nap_back_x)
+    SESSION_VAR(nap_back_y)
+    SESSION_VAR(nap_face)
+    SESSION_VAR(post_selected)
+    SESSION_VAR(post_reading)
+    SESSION_VAR(broker_selected)
+    SESSION_VAR(preview_top)
+    SESSION_VAR(preview_x)
+    SESSION_VAR(typed_shown)
+    SESSION_VAR(typed_clicks)
+    SESSION_VAR(refiner_building)
+    SESSION_VAR(refiner_selected)
+    SESSION_VAR(refiner_kind)
+    SESSION_VAR(refiner_ore)
+    SESSION_VAR(refiner_count)
+    SESSION_VAR(refiner_label)
+    SESSION_VAR(hostel_selected)
+    SESSION_VAR(nap)
+    SESSION_VAR(nap_started)
+    SESSION_VAR(nap_bed_x)
+    SESSION_VAR(nap_bed_y)
+    SESSION_VAR(sprint_steps)
+    SESSION_VAR(lift)
+    SESSION_VAR(talk_frames)
+    SESSION_VAR(give_kind)
+    SESSION_VAR(give_item)
+    SESSION_VAR(give_count)
+    SESSION_VAR(give_selected))
 
 /* DEV: a tour of the screens, for checking how each lays out (split screen's
    narrow views, docs/coop-plan.md step 2). Step `i` closes whatever is open

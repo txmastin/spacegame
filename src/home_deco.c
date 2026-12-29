@@ -1,3 +1,4 @@
+#include "session.h"
 #include "home_view.h"
 #include "home.h"
 #include "station_map.h"
@@ -608,3 +609,16 @@ void home_deco_draw(SDL_Renderer* r, TTF_Font* font) {
         draw_text(r, font, message, box.x + 20, box.y + 8, white, 0);
     }
 }
+
+/* Split screen: one player decorating their home: the editor, its camera, what is held (session.h). */
+SESSION_STATE(home_deco,
+    SESSION_VAR(is_open) SESSION_VAR(closing) SESSION_VAR(home) SESSION_VAR(building)
+    SESSION_VAR(player_x) SESSION_VAR(player_y) SESSION_VAR(cam_x) SESSION_VAR(cam_y)
+    SESSION_VAR(mouse_x) SESSION_VAR(mouse_y) SESSION_VAR(sel) SESSION_VAR(sel_layer)
+    SESSION_VAR(sel_x) SESSION_VAR(sel_y) SESSION_VAR(hold) SESSION_VAR(held_slot)
+    SESSION_VAR(held_layer) SESSION_VAR(held_id) SESSION_VAR(held_orient) SESSION_VAR(held_nudge)
+    SESSION_VAR(held_kind) SESSION_VAR(held_from_x) SESSION_VAR(held_from_y)
+    SESSION_VAR(held_from_nudge) SESSION_VAR(held_top) SESSION_VAR(held_top_orient)
+    SESSION_VAR(held_top_nudge) SESSION_VAR(grab_qx) SESSION_VAR(grab_qy) SESSION_VAR(pressing)
+    SESSION_VAR(press_x) SESSION_VAR(press_y) SESSION_VAR(press_again) SESSION_VAR(message)
+    SESSION_VAR(message_until))

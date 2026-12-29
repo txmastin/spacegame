@@ -1,3 +1,4 @@
+#include "session.h"
 #include "arms.h"
 #include "heat.h"
 #include "cockpit.h"
@@ -969,3 +970,11 @@ int arms_lead_gun(float* speed, float* range) {
     }
     return 0;
 }
+
+/* Split screen: one player's guns and modules: when each last fired, what is running (cloak, decoy, chaff...), their strikes on the way (session.h). */
+SESSION_STATE(arms,
+    SESSION_VAR(last_shot) SESSION_VAR(ready_at) SESSION_VAR(last_fire) SESSION_VAR(cloak_until)
+    SESSION_VAR(decoy_until) SESSION_VAR(chaff_until) SESSION_VAR(overdrive_until)
+    SESSION_VAR(barrier_until) SESSION_VAR(decoy_x) SESSION_VAR(decoy_y) SESSION_VAR(decoy_z)
+    SESSION_VAR(decoy_angle) SESSION_VAR(pd_next) SESSION_VAR(smoke_next) SESSION_VAR(strikes)
+    SESSION_VAR(strike_count))

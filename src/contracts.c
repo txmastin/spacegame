@@ -1,3 +1,4 @@
+#include "session.h"
 #include "stock.h"
 #include "contracts.h"
 #include "cargo.h"
@@ -210,3 +211,9 @@ int contracts_first_selectable(void) {
         if (rows[i].selectable) return i;
     return 0;
 }
+
+/* Split screen: one player's contract rows, as last built for the board they have open (session.h). */
+SESSION_STATE(contracts,
+    SESSION_VAR(rows) SESSION_VAR(row_count) SESSION_VAR(row_active_index)
+    SESSION_VAR(row_offer_index) SESSION_VAR(row_is_bounty) SESSION_VAR(row_is_sale)
+    SESSION_VAR(row_is_turn_in) SESSION_VAR(built_sells_ore) SESSION_VAR(built_exchange))

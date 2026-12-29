@@ -1,3 +1,4 @@
+#include "session.h"
 #include "journal.h"
 #include "journal_view.h"
 #include "story.h"
@@ -222,3 +223,8 @@ void journal_draw(SDL_Renderer* r, TTF_Font* font) {
     else
         draw_notepad_screen(r, font, "To do", TABS, PAGES, page, rows[c], count[c], spread[c], footer);
 }
+
+/* Split screen: one player's journal: the page open, and the pages as last laid out (session.h). */
+SESSION_STATE(journal_view,
+    SESSION_VAR(page) SESSION_VAR(spread) SESSION_VAR(lines_of) SESSION_VAR(rows) SESSION_VAR(text)
+    SESSION_VAR(count))

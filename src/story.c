@@ -1,3 +1,4 @@
+#include "session.h"
 #include "story.h"
 
 #include <stdio.h>
@@ -805,3 +806,8 @@ int story_foe_look(int foe, Appearance* look) {
     look->outfit_hue = 12;
     return 1;
 }
+
+/* Split screen: one player's scene -- someone squaring up to them, a scene
+   waiting to play out round them (session.h). The stories are the world's. */
+SESSION_STATE(story,
+    SESSION_VAR(fight_wanted) SESSION_VAR(scene_ready) SESSION_VAR(scene_waited))

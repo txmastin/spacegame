@@ -1,3 +1,4 @@
+#include "session.h"
 #include "camera.h"
 
 #include <math.h>
@@ -126,3 +127,9 @@ void camera_gunsight(float* sx, float* sy) {
 float camera_roll(void) {
     return atan2f(-eye_right.z, eye_up.z);
 }
+
+/* Split screen: one player's camera: where it looks from and how (session.h). */
+SESSION_STATE(camera,
+    SESSION_VAR(cam_x) SESSION_VAR(cam_y) SESSION_VAR(last_dx) SESSION_VAR(last_dy)
+    SESSION_VAR(origin_pushed) SESSION_VAR(origin_x) SESSION_VAR(origin_y) SESSION_VAR(eye_pos)
+    SESSION_VAR(eye_fwd) SESSION_VAR(eye_up) SESSION_VAR(eye_right))

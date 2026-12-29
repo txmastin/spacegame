@@ -1,3 +1,4 @@
+#include "session.h"
 #include "station_map.h"
 #include "people.h"
 #include "foe.h"
@@ -3518,3 +3519,8 @@ int station_map_arrival(int district, StationDest via, int* x, int* y) {
     }
     return 0;
 }
+
+/* Split screen: which station each player is on (session.h). The maps
+   themselves are everyone's. */
+SESSION_STATE(station_map,
+    SESSION_VAR(current))

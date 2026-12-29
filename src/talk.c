@@ -1,3 +1,4 @@
+#include "session.h"
 #include "talk.h"
 #include "story.h"
 #include "emote.h"
@@ -655,3 +656,12 @@ int talk_choose(int index) {
     capitalize();
     return more;
 }
+
+/* Split screen: one player's conversation: who, what was said and asked, what is on offer (session.h). */
+SESSION_STATE(talk,
+    SESSION_VAR(person) SESSION_VAR(reply) SESSION_VAR(shown) SESSION_VAR(shown_count)
+    SESSION_VAR(told) SESSION_VAR(told_count) SESSION_VAR(work_pitched) SESSION_VAR(asking_where)
+    SESSION_VAR(where) SESSION_VAR(where_count) SESSION_VAR(training) SESSION_VAR(contracts)
+    SESSION_VAR(story_ids) SESSION_VAR(story_count) SESSION_VAR(speaker) SESSION_VAR(narration)
+    SESSION_VAR(parting) SESSION_VAR(mood_them) SESSION_VAR(mood_you) SESSION_VAR(other_who)
+    SESSION_VAR(other_mood) SESSION_VAR(mood_late) SESSION_VAR(notice))

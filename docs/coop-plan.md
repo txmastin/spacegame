@@ -306,6 +306,27 @@ a narrow layout; at full width nothing changed (checked by pixel diff).
   on a controller", then shows player 2's stick and last button live.
 - The real join screen (pick a slot, load the character) is step 7.
 
+**Step 4, sessions (2026-12-28, first pass):**
+- `session.c`: each module lists its one-player statics at its end with
+  `SESSION_STATE(module, SESSION_VAR(x) ...)`. These are registered before
+  main runs. `session_use(who)` swaps them all in and out. With one player
+  nothing swaps. `session_copy_current(to)` starts a player as a copy.
+- Listed: station_mode (93), station_draw, ui, talk, inventory, outfit,
+  barter, hangar, fitting, home_view, loot_view, journal_view,
+  controls_menu, contracts, space_mode (not the field), camera, docking,
+  lock, heat, view3d (dust), station_map (`current`), people (follower),
+  story (scenes), ship (hit clocks), deck_art (doors), arms, home_deco,
+  fabricator. Textures, fonts, caches and the world stay shared.
+- Function-local per-player statics were moved to file scope: the talk
+  lift, sprint steps, the sign being read, barter's narrow side, beam
+  timers and the dust's first placing.
+- Shared deck ticks (people walking, story_tick, health regen) run only
+  in player 1's update, until step 6 gives the world its own update.
+- DEV (F9): once player 2 has a controller, on a station, they walk and
+  use menus in their own session (one character, shared). In space their
+  half still shows player 1's view.
+- A 6 px black bar is drawn between split views, over the filter.
+
 ## Decided details
 
 Settled on 2026-12-28, after the first draft:
