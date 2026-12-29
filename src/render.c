@@ -93,15 +93,20 @@ void draw_streak_stars(SDL_Renderer* renderer, const StreakStar stars[], int cou
 static SDL_Texture* pass_target = NULL;
 
 // How finely the composite quad is diced; see world_pass_end.
-#define PASS_GRID 8
 
 /* How far the composite will turn the world. Kept here so anything drawn in
    the pass that has to stay square to the screen -- a status bar, say -- can
    pre-turn itself by the same amount the other way. */
-static float pass_turn = 0.0f;
+static int   view_turning = 0;     // the 3D view's cells, which turn too
+static float view_turn = 0.0f;
 
 float world_pass_turn(void) {
-    return camera_pass_open() ? pass_turn : 0.0f;
+    return view_turning ? view_turn : 0.0f;
+}
+
+void render_set_view_turn(int on, float turn) {
+    view_turning = on;
+    view_turn = turn;
 }
 
 /* A bar that reads level and sits `lift` above (cx, cy) on screen, however
@@ -141,67 +146,10 @@ static void draw_level_bar(SDL_Renderer* renderer, float cx, float cy, float lif
     #undef PLACE
 }
 
-void world_pass_begin(SDL_Renderer* renderer, float ship_angle) {
-    if (!camera_is_pinned()) return;
-
-    // Turn the world until the nose points up the screen. Headings are measured
-    // clockwise from +x in a y-down space, so this is the same sense.
-    pass_turn = -1.5707963f - ship_angle;
-
-    if (!pass_target) {
-        pass_target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                        SDL_TEXTUREACCESS_TARGET,
-                                        CAMERA_PASS_SIZE, CAMERA_PASS_SIZE);
-        if (!pass_target) return;            // fall back to drawing unrotated
-        SDL_SetTextureBlendMode(pass_target, SDL_BLENDMODE_BLEND);
-    }
-
-    if (SDL_SetRenderTarget(renderer, pass_target) != 0) return;
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    SDL_RenderClear(renderer);
-    camera_begin_pass();
-}
-
-void world_pass_end(SDL_Renderer* renderer) {
-    if (!camera_pass_open()) return;
-
-    camera_end_pass();
-    SDL_SetRenderTarget(renderer, NULL);
-
-    float ca = cosf(pass_turn), sa = sinf(pass_turn);
-
-    /* Drawn as textured triangles rather than with SDL_RenderCopyEx, which the
-       GL backend silently renders as nothing once an angle is involved. The
-       quad is diced into a grid because the software rasteriser overflows on
-       triangles this large -- small ones go through both backends cleanly. */
-    const float cx = VIEW_WIDTH / 2.0f, cy = VIEW_HEIGHT / 2.0f;
-    const float half = CAMERA_PASS_SIZE / 2.0f;
-    const int order[6] = { 0, 1, 2, 0, 2, 3 };
-
-    for (int gx = 0; gx < PASS_GRID; gx++) {
-        for (int gy = 0; gy < PASS_GRID; gy++) {
-            float u0 = (float)gx / PASS_GRID, u1 = (float)(gx + 1) / PASS_GRID;
-            float v0 = (float)gy / PASS_GRID, v1 = (float)(gy + 1) / PASS_GRID;
-
-            float lx[4] = { -half + 2*half*u0, -half + 2*half*u1,
-                            -half + 2*half*u1, -half + 2*half*u0 };
-            float ly[4] = { -half + 2*half*v0, -half + 2*half*v0,
-                            -half + 2*half*v1, -half + 2*half*v1 };
-            float u[4]  = { u0, u1, u1, u0 };
-            float v[4]  = { v0, v0, v1, v1 };
-
-            SDL_Vertex quad[4];
-            for (int i = 0; i < 4; i++) {
-                quad[i].position.x  = cx + lx[i] * ca - ly[i] * sa;
-                quad[i].position.y  = cy + lx[i] * sa + ly[i] * ca;
-                quad[i].tex_coord.x = u[i];
-                quad[i].tex_coord.y = v[i];
-                quad[i].color = (SDL_Color){ 255, 255, 255, 255 };
-            }
-            SDL_RenderGeometry(renderer, pass_target, quad, 4, order, 6);
-        }
-    }
-}
+/* The flat views turned the whole world with the ship; space is seen from
+   the cockpit now (view3d.c), so there is no pass to open. Kept for callers. */
+void world_pass_begin(SDL_Renderer* renderer, float ship_angle) { (void)renderer; (void)ship_angle; }
+void world_pass_end(SDL_Renderer* renderer) { (void)renderer; }
 
 void render_shutdown(void) {
     if (pass_target) {
@@ -494,8 +442,8 @@ void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], in
         // Skip drawing if way offscreen. The bound is the pass extent, not the
         // screen: under a pinned camera the world is drawn into a larger target
         // and screen bounds would clip a band right beside the ship.
-        if (x < -20 || x > camera_pass_width() + 20 ||
-            y < -20 || y > camera_pass_height() + 20) {
+        if (!camera_origin_pushed() &&
+            (x < -20 || x > camera_pass_width() + 20 || y < -20 || y > camera_pass_height() + 20)) {
             continue;
         }
 
@@ -665,6 +613,68 @@ void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy) {
    found. Each tile is a frame further along the loop, so the pattern crawls
    outward and the beam reads as pouring rather than sitting there. Falls back
    to the plain line when the art is missing. */
+/* A beam that narrows from `w0` at its start to `w1` at its end, as one
+   reaching away from you does. Its tiles shrink with it, so it keeps the
+   art's grain all the way out. */
+static void draw_beam_tapered(SDL_Renderer* renderer, float x0, float y0, float x1, float y1,
+                              SDL_Color tint, const SpriteSheet* beam, float w0, float w1) {
+    SDL_Texture* ray = sheet_texture(renderer, beam);
+    float dx = x1 - x0, dy = y1 - y0;
+    float length = sqrtf(dx * dx + dy * dy);
+    if (!ray || length < 1.0f) {
+        SDL_SetRenderDrawColor(renderer, tint.r, tint.g, tint.b, tint.a);
+        SDL_RenderDrawLineF(renderer, x0, y0, x1, y1);
+        return;
+    }
+    /* One strip of quads, each one repeat of the art, its two ends as wide as
+       the beam is there: so the edges run straight in to the far end rather
+       than stepping. The art points up its frame, so its foot is at the guns. */
+    float ux = dx / length, uy = dy / length, nx = -uy, ny = ux;
+    int frames = beam->frames > 0 ? beam->frames : 1;
+    int base = sprite_frame_at(SDL_GetTicks(), 0, frames, beam->frame_ms);
+    /* Short pieces, each a slice of the art: `phase` is how far through the
+       current repeat of it the beam has got, so the art keeps its own grain
+       whatever the width, and the edges stay straight. */
+    const float piece = 18.0f;   // screen pixels a slice, at most
+    float start = 0.0f, phase = 0.0f;
+    int repeat = 0;
+    for (int i = 0; i < 400 && start < length; i++) {
+        float wa = w0 + (w1 - w0) * (start / length);
+        float span = beam->frame_h * wa;             // one repeat of the art, here
+        if (span < 2.0f) span = 2.0f;
+        float step = (1.0f - phase) * span;          // to the end of this repeat
+        if (step > piece) step = piece;
+        if (start + step > length) step = length - start;
+        float end = start + step, dp = step / span;
+        float wb = w0 + (w1 - w0) * (end / length);
+        float ha = beam->frame_w * wa / 2.0f, hb = beam->frame_w * wb / 2.0f;
+        int frame = (base + repeat) % frames;
+        float u0 = (float)frame / frames, u1 = (float)(frame + 1) / frames;
+        float v0 = 1.0f - phase, v1 = 1.0f - (phase + dp);
+        float ax = x0 + ux * start, ay = y0 + uy * start, bx = x0 + ux * end, by = y0 + uy * end;
+        SDL_Vertex q[4] = {
+            { { ax - nx * ha, ay - ny * ha }, tint, { u0, v0 } },
+            { { ax + nx * ha, ay + ny * ha }, tint, { u1, v0 } },
+            { { bx + nx * hb, by + ny * hb }, tint, { u1, v1 } },
+            { { bx - nx * hb, by - ny * hb }, tint, { u0, v1 } },
+        };
+        static const int tri[6] = { 0, 1, 2, 0, 2, 3 };
+        SDL_RenderGeometry(renderer, ray, q, 4, tri, 6);
+        start = end;
+        phase += dp;
+        if (phase >= 0.999f) { phase = 0.0f; repeat++; }
+    }
+}
+
+static void draw_hot_beam_tapered(SDL_Renderer* renderer, float x0, float y0, float x1, float y1,
+                                  SDL_Color tint, float w0, float w1) {
+    SDL_Texture* ray = sheet_texture(renderer, &RAY_ART);
+    if (ray) SDL_SetTextureBlendMode(ray, SDL_BLENDMODE_ADD);
+    draw_beam_tapered(renderer, x0, y0, x1, y1, tint, &RAY_ART, w0, w1);
+    draw_beam_tapered(renderer, x0, y0, x1, y1, tint, &RAY_ART, w0 * 0.5f, w1 * 0.5f);   // the core
+    if (ray) SDL_SetTextureBlendMode(ray, SDL_BLENDMODE_BLEND);
+}
+
 static void draw_beam_sheet(SDL_Renderer* renderer, float x0, float y0,
                             float x1, float y1, SDL_Color tint,
                             const SpriteSheet* beam, float width) {
@@ -761,6 +771,89 @@ void draw_weapon_beam(SDL_Renderer* renderer, const PlayerShip* player,
     tint.a = (Uint8)(200 + rand() % 56);
     draw_hot_beam(renderer, px, py, beam.end_x - camera_x(), beam.end_y - camera_y(),
                   tint, beam_laser_width(player->beam_size));
+}
+
+/* The same beams, for the 3D view: from the guns, out under the dashboard,
+   to what they hit, each end put through the camera; the ray as wide as it
+   would be where it lands, a little wider for the nearness. */
+#define BEAM_NEAR_WIDTH 6.0f   // its width at the guns, times its usual
+#define BEAM_MUZZLE 20.0f   // the guns, this far ahead of the hull's middle (under the dash)
+static void projected_beam(SDL_Renderer* r, Vec3 from, float x1, float y1, float z1,
+                           SDL_Color tint, float width, int hot) {
+    CameraProjection a, b;
+    Vec3 d = v3sub(v3(x1, y1, z1), from);
+    float len = v3len(d);
+    if (len <= BEAM_MUZZLE) return;
+    from = v3add(from, v3scale(d, BEAM_MUZZLE / len));
+    if (!camera_project(from.x, from.y, from.z, &a) || !camera_project(x1, y1, z1, &b)) return;
+    /* Wide where it leaves the guns under the dash, narrowing out to where it
+       lands, so it reads as reaching away. Never a slab, never a hair. */
+    float w1 = width * b.scale * 0.5f;
+    if (w1 > width * 1.2f) w1 = width * 1.2f;
+    if (w1 < width * 0.35f) w1 = width * 0.35f;
+    float w0 = width * BEAM_NEAR_WIDTH;
+    if (w0 < w1) w0 = w1;
+    if (hot) draw_hot_beam_tapered(r, a.sx, a.sy, b.sx, b.sy, tint, w0, w1);
+    else     draw_beam_tapered(r, a.sx, a.sy, b.sx, b.sy, tint, &RAY_ART, w0, w1);
+}
+
+/* The NPC miners' working lasers, in the 3D view: from the hull to the near
+   face of its rock, each end as wide as the distance makes it. */
+void draw_npc_beams_projected(SDL_Renderer* r, const NpcMiner miners[], int count,
+                              const Asteroid asteroids[], int acount) {
+    for (int i = 0; i < count; i++) draw_npc_beam_projected(r, &miners[i], asteroids, acount);
+}
+
+void draw_npc_beam_projected(SDL_Renderer* r, const NpcMiner* m, const Asteroid asteroids[], int acount) {
+    {
+        if (!m->alive || m->target < 0 || m->target >= acount || !asteroids[m->target].alive) return;
+        const Asteroid* rock = &asteroids[m->target];
+        Vec3 from = v3(m->x, m->y, m->z), d = v3sub(v3(rock->x, rock->y, rock->z), from);
+        float dist = v3len(d);
+        if (dist < 1.0f || dist > NPC_BEAM_REACH + rock->radius) return;
+        Vec3 to = v3add(from, v3scale(d, (dist - rock->radius * 0.9f) / dist));
+        CameraProjection a, b;
+        if (!camera_project(from.x, from.y, from.z, &a) || !camera_project(to.x, to.y, to.z, &b)) return;
+        float w0 = BEAM_SCALE * a.scale * 0.5f, w1 = BEAM_SCALE * b.scale * 0.5f;
+        if (w0 > BEAM_SCALE * 1.2f) w0 = BEAM_SCALE * 1.2f;
+        if (w1 > BEAM_SCALE * 1.2f) w1 = BEAM_SCALE * 1.2f;
+        if (w0 < BEAM_SCALE * 0.25f) w0 = BEAM_SCALE * 0.25f;
+        if (w1 < BEAM_SCALE * 0.25f) w1 = BEAM_SCALE * 0.25f;
+        SDL_Color livery = { m->color.r, m->color.g, m->color.b, 170 };
+        draw_beam_tapered(r, a.sx, a.sy, b.sx + (rand() % 3) - 1, b.sy + (rand() % 3) - 1,
+                          livery, fleet_beam((FleetArt)m->fleet), w0, w1);
+    }
+}
+
+void draw_beams_projected(SDL_Renderer* renderer, const PlayerShip* player, int mining,
+                          const Asteroid asteroids[], int acount, const Enemy enemies[], int ecount) {
+    if (player->destroyed) return;
+    // From the guns, a little under the eye.
+    Vec3 guns = v3(player->x + player->width / 2.0f, player->y + player->height / 2.0f, player->z);
+    if (mining && player->mining_range > 0.0f) {
+        if (player->mining_auto) {
+            MiningBeam beam = mining_trace_auto(player, asteroids, acount);
+            if (beam.hit)
+                projected_beam(renderer, guns, beam.end_x + (rand() % 3 - 1) * 0.5f,
+                               beam.end_y + (rand() % 3 - 1) * 0.5f, beam.end_z, (SDL_Color){ 150, 200, 210, 200 },
+                               beam_width_for(player->mining_size), 0);
+        }
+        if (player->mining_manual) {
+            MiningBeam beam = mining_trace_aimed(player, asteroids, acount, enemies, ecount, NULL, 0);
+            projected_beam(renderer, guns, beam.end_x + (rand() % 3 - 1) * 0.5f,
+                           beam.end_y + (rand() % 3 - 1) * 0.5f, beam.end_z, (SDL_Color){ 255, 255, 255, 255 },
+                           beam_width_for(player->mining_size), 0);
+        }
+    }
+    if (player->beam_firing) {
+        PlayerShip probe = *player;
+        probe.mining_range = BEAM_LASER_RANGE[player->beam_size & 3];
+        MiningBeam beam = mining_trace_aimed(&probe, asteroids, acount, enemies, ecount, NULL, 0);
+        SDL_Color tint = BEAM_LASER_TINT;
+        tint.a = (Uint8)(200 + rand() % 56);
+        projected_beam(renderer, guns, beam.end_x, beam.end_y, beam.end_z, tint,
+                       beam_laser_width(player->beam_size), 1);
+    }
 }
 
 // A bar over a wounded pirate, so chipping one down reads as progress.
@@ -886,15 +979,25 @@ static void glow(SDL_Renderer* r, float x, float y, float radius, SDL_Color c, f
     SDL_RenderCopyF(r, glow_tex, NULL, &box);
 }
 
+void render_glow(SDL_Renderer* r, float x, float y, float radius, SDL_Color c, float strength) {
+    glow(r, x, y, radius, c, strength);
+}
+
+SDL_Color render_ore_color(int ore) { return ore_color((OreType)ore); }
+
 void draw_fragments(SDL_Renderer* renderer, const Fragment fragments[], int count, Uint32 now) {
+    for (int i = 0; i < count; i++) draw_fragment(renderer, fragments, i, now);
+}
+
+void draw_fragment(SDL_Renderer* renderer, const Fragment fragments[], int i, Uint32 now) {
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    for (int i = 0; i < count; i++) {
+    {
         const Fragment* f = &fragments[i];
-        if (!f->alive) continue;
+        if (!f->alive) return;
 
         // Blink over the last few seconds so debris never vanishes unannounced.
         Uint32 age = now - f->spawn_time;
-        if (age > FRAGMENT_LIFETIME_MS - 5000 && ((age / 200) % 2) == 0) continue;
+        if (age > FRAGMENT_LIFETIME_MS - 5000 && ((age / 200) % 2) == 0) return;
 
         float x = f->x - camera_x(), y = f->y - camera_y();
         SDL_Color tint = ore_color(f->ore);
@@ -967,21 +1070,269 @@ static void draw_rover_bot(SDL_Renderer* renderer, float x, float y, float angle
     SDL_RenderFillRectF(renderer, &body);
 }
 
-void draw_rovers(SDL_Renderer* renderer, const Rover rovers[], int count, int active) {
-    // Which way each is heading, from where it was last frame.
-    static float last_x[ROVER_MAX_DRONES], last_y[ROVER_MAX_DRONES], facing[ROVER_MAX_DRONES];
-    Uint32 now = SDL_GetTicks();
+// Which way each is heading, from where it was last frame: across the old
+// plane (for its sprite), and the whole way round (for turning it in 3D).
+static float rover_last_x[ROVER_MAX_DRONES], rover_last_y[ROVER_MAX_DRONES], rover_last_z[ROVER_MAX_DRONES];
+static float rover_facing[ROVER_MAX_DRONES];
+static Vec3 rover_dir[ROVER_MAX_DRONES];
+
+void track_rovers(const Rover rovers[], int count, int active) {
     for (int i = 0; i < count && i < active && i < ROVER_MAX_DRONES; i++) {
         const Rover* drone = &rovers[i];
-        float dx = drone->x - last_x[i], dy = drone->y - last_y[i];
-        if (dx * dx + dy * dy > 0.01f && dx * dx + dy * dy < 400.0f) facing[i] = atan2f(dy, dx);
-        last_x[i] = drone->x;
-        last_y[i] = drone->y;
-        if (drone->state == ROVER_IDLE) continue;   // stowed on the hull
-
-        draw_rover_bot(renderer, drone->x - camera_x(), drone->y - camera_y(), facing[i],
-                        drone->cargo_amount > 0, drone->cargo_ore, ROVER_SCALE, now, i);
+        float dx = drone->x - rover_last_x[i], dy = drone->y - rover_last_y[i], dz = drone->z - rover_last_z[i];
+        float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > 0.01f && d2 < 400.0f) {
+            float d = sqrtf(d2);
+            rover_dir[i] = v3(dx / d, dy / d, dz / d);
+            if (dx * dx + dy * dy > 1e-6f) rover_facing[i] = atan2f(dy, dx);
+        }
+        rover_last_x[i] = drone->x;
+        rover_last_y[i] = drone->y;
+        rover_last_z[i] = drone->z;
     }
+}
+
+float rover_heading(int i, Vec3* dir) {
+    if (i < 0 || i >= ROVER_MAX_DRONES) { *dir = v3(1.0f, 0.0f, 0.0f); return 0.0f; }
+    *dir = v3len(rover_dir[i]) > 0.5f ? rover_dir[i] : v3(cosf(rover_facing[i]), sinf(rover_facing[i]), 0.0f);
+    return rover_facing[i];
+}
+
+void draw_rover(SDL_Renderer* renderer, const Rover rovers[], int i) {
+    const Rover* drone = &rovers[i];
+    if (i < 0 || i >= ROVER_MAX_DRONES || drone->state == ROVER_IDLE) return;   // stowed on the hull
+    draw_rover_bot(renderer, drone->x - camera_x(), drone->y - camera_y(), rover_facing[i],
+                   drone->cargo_amount > 0, drone->cargo_ore, ROVER_SCALE, SDL_GetTicks(), i);
+}
+
+void draw_rovers(SDL_Renderer* renderer, const Rover rovers[], int count, int active) {
+    track_rovers(rovers, count, active);
+    for (int i = 0; i < count && i < active && i < ROVER_MAX_DRONES; i++) draw_rover(renderer, rovers, i);
+}
+
+/* Each port's own art (assets/Space Stations): drawn a little inside its
+   docking ring. 1024 pixels square, it is halved over and over once, by
+   averaging, so a far port is drawn from a copy about its size -- clean,
+   where squeezing the whole picture would shimmer. */
+#define STATION_ART_DIR   "assets/Space Stations \xE2\x80\x93 16 Pixel Art Assets/"
+#define STATION_ART_HALF  175.0f   // world units, middle to edge of the picture
+#define STATION_ART_LEVELS 6       // 1024 down to 32
+
+static const char* const STATION_ART[] = {
+    "massive_circular_ring_station.png",   // Kestrel Port
+    "luxury_space_colony.png",             // Meridian
+    "industrial_mining_station.png",       // Halcyon
+};
+#define STATION_ART_COUNT ((int)(sizeof(STATION_ART) / sizeof(STATION_ART[0])))
+
+static SDL_Texture* station_art[STATION_ART_COUNT][STATION_ART_LEVELS];
+
+/* Its lights, alive: the bright, coloured pixels of the picture -- windows,
+   running lights, the glow of a core or a furnace -- lifted out at a
+   quarter size, with a soft bloom round them, and laid on top additively.
+   Each port's go its own way, over a loop of frames: round the ring at
+   Kestrel, so it reads as turning; a twinkle of windows elsewhere. */
+#define LIGHT_SIDE    256
+#define LIGHT_FRAMES  16
+#define LIGHT_MS      140   // a frame
+static SDL_Texture* station_lights[STATION_ART_COUNT][LIGHT_FRAMES];
+static int station_art_side[STATION_ART_COUNT][STATION_ART_LEVELS];
+static int station_art_tried[STATION_ART_COUNT];
+static SDL_Renderer* station_art_owner = NULL;
+
+// Half the size of `src`, each pixel the four under it, weighted by how solid they are.
+static SDL_Surface* halve(SDL_Surface* src) {
+    int w = src->w / 2, h = src->h / 2;
+    if (w < 1 || h < 1) return NULL;
+    SDL_Surface* out = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA32);
+    if (!out) return NULL;
+    const Uint8* in = (const Uint8*)src->pixels;
+    Uint8* px = (Uint8*)out->pixels;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int r = 0, g = 0, b = 0, a = 0;
+            for (int k = 0; k < 4; k++) {
+                const Uint8* p = in + (2 * y + k / 2) * src->pitch + (2 * x + k % 2) * 4;
+                r += p[0] * p[3]; g += p[1] * p[3]; b += p[2] * p[3]; a += p[3];
+            }
+            Uint8* o = px + y * out->pitch + x * 4;
+            if (a == 0) { o[0] = o[1] = o[2] = o[3] = 0; continue; }
+            o[0] = (Uint8)(r / a); o[1] = (Uint8)(g / a); o[2] = (Uint8)(b / a); o[3] = (Uint8)(a / 4);
+        }
+    return out;
+}
+
+static float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+static void make_station_lights(SDL_Renderer* r, int s, SDL_Surface* full) {
+    const int N = LIGHT_SIDE, step = full->w / N;
+    if (step < 1 || full->h / step < N) return;
+    static float lit[LIGHT_SIDE][LIGHT_SIDE][3];   // each pixel's light, its colour times how bright
+    static float out[LIGHT_SIDE][LIGHT_SIDE][3], blur[LIGHT_SIDE][LIGHT_SIDE][3];
+    const Uint8* in = (const Uint8*)full->pixels;
+    for (int y = 0; y < N; y++)
+        for (int x = 0; x < N; x++) {
+            float acc[3] = { 0, 0, 0 };
+            for (int dy = 0; dy < step; dy++)
+                for (int dx = 0; dx < step; dx++) {
+                    const Uint8* p = in + (y * step + dy) * full->pitch + (x * step + dx) * 4;
+                    if (p[3] < 128) continue;
+                    float hi = p[0] > p[1] ? (p[0] > p[2] ? p[0] : p[2]) : (p[1] > p[2] ? p[1] : p[2]);
+                    float lo = p[0] < p[1] ? (p[0] < p[2] ? p[0] : p[2]) : (p[1] < p[2] ? p[1] : p[2]);
+                    float sat = hi > 0.0f ? (hi - lo) / hi : 0.0f;
+                    // Bright and coloured: a light. Bright and pale is hull in the sun.
+                    float e = clamp01((hi - 150.0f) / 90.0f) * clamp01((sat - 0.35f) / 0.35f);
+                    for (int c = 0; c < 3; c++) acc[c] += p[c] * e;
+                }
+            for (int c = 0; c < 3; c++) lit[y][x][c] = acc[c] / (float)(step * step) / 255.0f;
+        }
+    float mid_x = N * 0.5f, mid_y = N * 0.505f;
+    for (int f = 0; f < LIGHT_FRAMES; f++) {
+        float phase = (float)f / LIGHT_FRAMES * 6.2831853f;
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++) {
+                float m;
+                if (s == 0) {
+                    // Three bright arcs going round the ring, and the core breathing.
+                    float dx = x - mid_x, dy = (y - mid_y) / 0.93f, d = sqrtf(dx * dx + dy * dy) / N;
+                    float a = atan2f(dy, dx);
+                    float arc = cosf(3.0f * a - phase);
+                    arc = arc > 0.0f ? arc * arc * arc : 0.0f;
+                    m = d < 0.14f ? 0.75f + 0.25f * sinf(phase) : 0.3f + 0.9f * arc;
+                } else {
+                    // Windows in little groups, each on its own slow beat.
+                    unsigned h = (unsigned)(x / 6) * 0x9E3779B1u ^ (unsigned)(y / 6) * 0x85EBCA77u;
+                    h ^= h >> 13; h *= 0x2C1B3C6Du; h ^= h >> 15;
+                    float own = (h % 1000u) / 1000.0f * 6.2831853f;
+                    m = 0.55f + 0.45f * sinf(phase + own);
+                    if (s == 2 && (h & 7u) == 0) m *= 0.6f + 0.4f * ((f * 7 + (int)(h >> 8)) % 3 == 0);   // a furnace flicker
+                }
+                for (int c = 0; c < 3; c++) out[y][x][c] = lit[y][x][c] * m;
+            }
+        if (s == 0) {
+            /* And a string of running lights round the ring's band, stepping
+               on one place over the loop: the ring turning. */
+            static const float LAMP[3] = { 0.45f, 0.9f, 1.0f };
+            for (int k = 0; k < 24; k++)
+                for (int tail = 0; tail < 3; tail++) {
+                    float a = ((float)k + (float)f / LIGHT_FRAMES - tail * 0.12f) / 24.0f * 6.2831853f;
+                    int lx = (int)lroundf(mid_x + cosf(a) * 0.435f * N);
+                    int ly = (int)lroundf(mid_y + sinf(a) * 0.435f * 0.93f * N);
+                    float bright = tail == 0 ? 1.0f : tail == 1 ? 0.45f : 0.2f;
+                    for (int dy = 0; dy < 2; dy++)
+                        for (int dx = 0; dx < 2; dx++) {
+                            int xx = lx + dx, yy = ly + dy;
+                            if (xx < 0 || yy < 0 || xx >= N || yy >= N) continue;
+                            for (int c = 0; c < 3; c++) out[yy][xx][c] += LAMP[c] * bright;
+                        }
+                }
+        }
+        // The bloom: a box blur, across then down, five each way.
+        const int R = 5;
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+                for (int c = 0; c < 3; c++) {
+                    float sum = 0.0f;
+                    for (int k = -R; k <= R; k++) { int xx = x + k; if (xx >= 0 && xx < N) sum += out[y][xx][c]; }
+                    blur[y][x][c] = sum / (2 * R + 1);
+                }
+        SDL_Surface* frame = SDL_CreateRGBSurfaceWithFormat(0, N, N, 32, SDL_PIXELFORMAT_RGBA32);
+        if (!frame) return;
+        Uint8* px = (Uint8*)frame->pixels;
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++) {
+                Uint8* o = px + y * frame->pitch + x * 4;
+                for (int c = 0; c < 3; c++) {
+                    float sum = 0.0f;
+                    for (int k = -R; k <= R; k++) { int yy = y + k; if (yy >= 0 && yy < N) sum += blur[yy][x][c]; }
+                    float v = out[y][x][c] * 0.9f + sum / (2 * R + 1) * 2.2f;
+                    o[c] = (Uint8)(255.0f * clamp01(v));
+                }
+                o[3] = 255;
+            }
+        SDL_Texture* t = SDL_CreateTextureFromSurface(r, frame);
+        SDL_FreeSurface(frame);
+        if (t) {
+            SDL_SetTextureBlendMode(t, SDL_BLENDMODE_ADD);
+            SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+        }
+        station_lights[s][f] = t;
+    }
+}
+
+static void load_station_art(SDL_Renderer* r, int s) {
+    char path[256];
+    snprintf(path, sizeof(path), "%s%s", STATION_ART_DIR, STATION_ART[s]);
+    SDL_Surface* loaded = IMG_Load(path);
+    if (!loaded) { SDL_Log("station art: %s: %s", path, IMG_GetError()); return; }
+    SDL_Surface* level = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(loaded);
+    if (level) make_station_lights(r, s, level);
+    for (int l = 0; l < STATION_ART_LEVELS && level; l++) {
+        SDL_Texture* t = SDL_CreateTextureFromSurface(r, level);
+        if (t) {
+            SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+            SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+        }
+        station_art[s][l] = t;
+        station_art_side[s][l] = level->w;
+        SDL_Surface* next = l + 1 < STATION_ART_LEVELS ? halve(level) : NULL;
+        SDL_FreeSurface(level);
+        level = next;
+    }
+    if (level) SDL_FreeSurface(level);
+}
+
+/* Port `s`'s picture, `side` pixels across on the target, centred on
+   (x, y) in the renderer's own units, turned `turn` radians, tinted. 0 if
+   it has none, for the line drawing instead. */
+static int draw_station_art(SDL_Renderer* r, int s, float x, float y, float half, float turn,
+                            SDL_Color tint) {
+    if (station_art_owner != r) {
+        memset(station_art, 0, sizeof(station_art));
+        memset(station_lights, 0, sizeof(station_lights));
+        memset(station_art_tried, 0, sizeof(station_art_tried));
+        station_art_owner = r;
+    }
+    if (s < 0 || s >= STATION_ART_COUNT) return 0;
+    // All of them at once, the first time: as you launch, not later in flight
+    // when another port first comes into view.
+    if (!station_art_tried[s])
+        for (int k = 0; k < STATION_ART_COUNT; k++)
+            if (!station_art_tried[k]) { station_art_tried[k] = 1; load_station_art(r, k); }
+    // The copy nearest its size on the target, not smaller: what's drawn is
+    // `half` in these units, times however the renderer is scaled.
+    float sx = 1.0f, sy = 1.0f;
+    SDL_RenderGetScale(r, &sx, &sy);
+    float px = 2.0f * half * sx;
+    int pick = -1;
+    for (int l = 0; l < STATION_ART_LEVELS; l++) {
+        if (!station_art[s][l]) continue;
+        if (pick < 0 || station_art_side[s][l] >= px) pick = l;
+        else break;
+    }
+    if (pick < 0) return 0;
+    SDL_Texture* t = station_art[s][pick];
+    // Bigger than the picture itself: its pixels kept square, not smeared.
+    SDL_SetTextureScaleMode(t, station_art_side[s][pick] < px ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
+    SDL_SetTextureColorMod(t, tint.r, tint.g, tint.b);
+    SDL_SetTextureAlphaMod(t, tint.a);
+    SDL_FRect dst = { x - half, y - half, 2.0f * half, 2.0f * half };
+    SDL_RenderCopyExF(r, t, NULL, &dst, turn * 57.29578f, NULL, SDL_FLIP_NONE);
+    // Its lights on top.
+    SDL_Texture* lights = station_lights[s][(SDL_GetTicks() / LIGHT_MS) % LIGHT_FRAMES];
+    if (lights) {
+        SDL_SetTextureColorMod(lights, tint.r, tint.g, tint.b);
+        SDL_SetTextureAlphaMod(lights, tint.a);
+        SDL_RenderCopyExF(r, lights, NULL, &dst, turn * 57.29578f, NULL, SDL_FLIP_NONE);
+    }
+    return 1;
+}
+
+int render_station_mark(SDL_Renderer* r, int s, float x, float y, float radius, float turn, Uint8 alpha) {
+    SDL_Color tint = station_hull(s) < STATION_MAX_HULL ? (SDL_Color){ 255, 150, 140, alpha }
+                                                         : (SDL_Color){ 255, 255, 255, alpha };
+    return draw_station_art(r, s, x, y, radius * (STATION_ART_HALF / STATION_RADIUS), turn, tint);
 }
 
 static void draw_port(SDL_Renderer* renderer, const PlayerShip* player, int s) {
@@ -989,7 +1340,8 @@ static void draw_port(SDL_Renderer* renderer, const PlayerShip* player, int s) {
     float cy = station_y(s) - camera_y();
 
     // Far off screen: nothing to draw.
-    if (cx < -400 || cy < -400 || cx > VIEW_WIDTH + 400 || cy > VIEW_HEIGHT + 400) return;
+    if (!camera_origin_pushed() && (cx < -400 || cy < -400 || cx > VIEW_WIDTH + 400 || cy > VIEW_HEIGHT + 400))
+        return;
 
     if (!station_is_alive(s)) {
         // All that is left: a cold ring of wreckage where the port used to be.
@@ -1007,6 +1359,21 @@ static void draw_port(SDL_Renderer* renderer, const PlayerShip* player, int s) {
     // surprise; amber while you are still on approach. A damaged port reddens.
     int docking = station_dock_target(player) == s;
     int wounded = station_hull(s) < STATION_MAX_HULL;
+
+    // Its own picture, if it has one, and the docking ring round it.
+    SDL_Color tint = wounded ? (SDL_Color){ 255, 150, 140, 255 } : (SDL_Color){ 255, 255, 255, 255 };
+    if (draw_station_art(renderer, s, cx, cy, STATION_ART_HALF, 0.0f, tint)) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 120, 160, 120, docking ? 200 : 90);
+        for (int i = 0; i < 48; i += 2) {
+            float a1 = 2.0f * (float)M_PI * i / 48.0f;
+            float a2 = 2.0f * (float)M_PI * (i + 1) / 48.0f;
+            SDL_RenderDrawLineF(renderer,
+                cx + cosf(a1) * STATION_DOCK_RANGE, cy + sinf(a1) * STATION_DOCK_RANGE,
+                cx + cosf(a2) * STATION_DOCK_RANGE, cy + sinf(a2) * STATION_DOCK_RANGE);
+        }
+        return;
+    }
     if (wounded)      SDL_SetRenderDrawColor(renderer, 235, 110,  90, 255);
     else if (docking) SDL_SetRenderDrawColor(renderer, 150, 255, 150, 255);
     else              SDL_SetRenderDrawColor(renderer, 235, 190,  80, 255);
@@ -1067,7 +1434,9 @@ void draw_cave_site(SDL_Renderer* renderer, const PlayerShip* player) {
 static void draw_rock_site(SDL_Renderer* renderer, const PlayerShip* player, float x, float y,
                            unsigned seed, int landable, SDL_Color beacon_color) {
     float cx = x - camera_x(), cy = y - camera_y();
-    if (cx < -VIEW_WIDTH || cy < -VIEW_HEIGHT || cx > 2 * VIEW_WIDTH || cy > 2 * VIEW_HEIGHT) return;
+    if (!camera_origin_pushed() &&
+        (cx < -VIEW_WIDTH || cy < -VIEW_HEIGHT || cx > 2 * VIEW_WIDTH || cy > 2 * VIEW_HEIGHT))
+        return;
     Asteroid rock;
     SDL_memset(&rock, 0, sizeof(rock));
     rock.x = x;
@@ -1106,6 +1475,24 @@ void draw_station(SDL_Renderer* renderer, const PlayerShip* player) {
     for (int s = 0; s < station_count(); s++) draw_port(renderer, player, s);
 }
 
+void draw_station_one(SDL_Renderer* renderer, const PlayerShip* player, int s) {
+    draw_port(renderer, player, s);
+}
+
+void draw_cave_site_one(SDL_Renderer* renderer, const PlayerShip* player, int which) {
+    if (which < 0) {
+        float x, y;
+        int landable;
+        if (cave_site(&x, &y, &landable))
+            draw_rock_site(renderer, player, x, y, world.cave.seed, landable,
+                           world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 120, 230, 255, 255 });
+        return;
+    }
+    const Mission* m = mission_active_get(which);
+    if (m && m->type == MISSION_BOUNTY && m->holed_up && !m->complete)
+        draw_rock_site(renderer, player, m->x, m->y, m->id, 1, (SDL_Color){ 235, 70, 60, 255 });
+}
+
 /* How long the hull/shield bars stay up after a hit, then how long they take to
    fade out. Same idea as an asteroid's bar: present when it matters, gone when
    it does not. */
@@ -1113,6 +1500,7 @@ void draw_station(SDL_Renderer* renderer, const PlayerShip* player) {
 #define STATUS_BAR_FADE_MS 1200
 
 void draw_player_status(SDL_Renderer* renderer, const PlayerShip* player, Uint32 now) {
+    (void)player;   // drawn under the gunsight, where your own hull would be
     Uint32 hit_at = ship_last_damage_time();
     if (hit_at == 0) return;              // never been hit, nothing to show
 
@@ -1124,8 +1512,10 @@ void draw_player_status(SDL_Renderer* renderer, const PlayerShip* player, Uint32
         alpha = 1.0f - (float)(elapsed - STATUS_BAR_HOLD_MS) / (float)STATUS_BAR_FADE_MS;
     Uint8 a = (Uint8)(255.0f * alpha);
 
-    float cx = player->x + player->width / 2.0f - camera_x();
-    float cy = player->y + player->height / 2.0f - camera_y();
+    // Your own hull is under you, out of sight: the bars sit under the gunsight.
+    float cx, cy;
+    camera_gunsight(&cx, &cy);
+    cy += 90.0f;
 
     const float width = 46.0f;
     const float height = 4.0f;

@@ -65,6 +65,7 @@ typedef struct {
     unsigned char flip;       // mirrored, by layer: bit DECOR_PROP, DECOR_WALL, ...
     unsigned char nudge[4];   // by layer (DECOR_*): off its tile by quarters, NUDGE_PACK
     unsigned char under;      // what the floor was before something stood on it; 0 floor
+    unsigned char shoved;     // standing pieces nudged half onto this tile from beside it: it is blocked
 } Tile;
 
 typedef struct { int x0, y0, x1, y1; } Rect;
@@ -97,6 +98,13 @@ typedef struct {
 
 #define MAX_STORES 64
 
+/* A home a player can own, and its inside as the map made it (station_map.h). */
+#define PROPERTY_TILES 16
+typedef struct {
+    int building;
+    Tile base[PROPERTY_TILES][PROPERTY_TILES];   // from the building's corner
+} Property;
+
 typedef struct {
     int w, h;
     Tile tiles[MAP_MAX_H][MAP_MAX_W];
@@ -115,6 +123,8 @@ typedef struct {
     int cave_exit_x, cave_exit_y;   // its way out: an arch's left column, upper front row
     PersonSpot spots[PERSON_SPOTS_MAX];   // where people keep to, from the layout
     int spot_count;
+    Property properties[PROPERTY_MAX];
+    int property_count;
 } StationMap;
 
 static StationMap maps[GEO_STATION_COUNT + 1];   // and a cave's, last
@@ -172,10 +182,16 @@ static int passable_kind(TileKind k) {
     return k == TILE_FLOOR || k == TILE_DOOR;
 }
 
+// Open to walk on: its kind, and nothing nudged half onto it.
+static int tile_open(const Tile* t) {
+    return passable_kind((TileKind)t->kind) && !t->shoved;
+}
+
 /* Counts the passable tiles reachable from (sx, sy) against all passable
    tiles in scope -- one district, or the whole map if `district` is -2 -- to
-   check that a piece of furniture has not walled anything off. */
-static int fully_connected(const StationMap* m, int sx, int sy, int district) {
+   check that a piece of furniture has not walled anything off: how many
+   can't be reached. */
+static int cut_off(const StationMap* m, int sx, int sy, int district) {
     static unsigned char seen[MAP_MAX_H][MAP_MAX_W];
     static short qx[MAP_MAX_W * MAP_MAX_H], qy[MAP_MAX_W * MAP_MAX_H];
     memset(seen, 0, sizeof(seen));
@@ -184,7 +200,7 @@ static int fully_connected(const StationMap* m, int sx, int sy, int district) {
     int total = 0;
     for (int y = 0; y < m->h; y++)
         for (int x = 0; x < m->w; x++)
-            if (passable_kind((TileKind)m->tiles[y][x].kind) && IN_SCOPE(x, y)) total++;
+            if (tile_open(&m->tiles[y][x]) && IN_SCOPE(x, y)) total++;
 
     int head = 0, tail = 0;
     qx[tail] = (short)sx; qy[tail] = (short)sy; tail++;
@@ -196,13 +212,13 @@ static int fully_connected(const StationMap* m, int sx, int sy, int district) {
         for (int k = 0; k < 4; k++) {
             int nx = x + DX[k], ny = y + DY[k];
             if (!in_map(m, nx, ny) || seen[ny][nx] || !IN_SCOPE(nx, ny)) continue;
-            if (!passable_kind((TileKind)m->tiles[ny][nx].kind)) continue;
+            if (!tile_open(&m->tiles[ny][nx])) continue;
             seen[ny][nx] = 1;
             qx[tail] = (short)nx; qy[tail] = (short)ny; tail++;
         }
     }
 #undef IN_SCOPE
-    return tail == total;
+    return total - tail;
 }
 
 /* After tiles x0..x1 on row y were filled: whether everything in scope still
@@ -218,7 +234,7 @@ static int meet_within(const StationMap* m, int scope, int x0, int x1, int y, in
     if (wx1 - wx0 + 1 > WW) return 0;
     static unsigned char seen[WH][WW];
     for (int r = 0; r <= wy1 - wy0; r++) memset(seen[r], 0, (size_t)(wx1 - wx0 + 1));
-#define OPEN(xx, yy) (in_map(m, xx, yy) && passable_kind((TileKind)m->tiles[yy][xx].kind) && \
+#define OPEN(xx, yy) (in_map(m, xx, yy) && tile_open(&m->tiles[yy][xx]) && \
                       (scope == -2 || m->tiles[yy][xx].district == scope))
     // The open tiles next to the filled ones, four ways.
     int nx[2 * WW + 4], ny[2 * WW + 4], n = 0;
@@ -400,6 +416,7 @@ static void furnish(StationMap* m, Building* b, int ax, int ay) {
         }
 
         case BUILDING_HOSTEL:   // made from empty quarters later (place_hostel)
+        case BUILDING_HOME:     // built and furnished last (build_starter_home)
             break;
     }
 }
@@ -2230,7 +2247,69 @@ static int has_surface(const Tile* t) {
    a piece anywhere but on a wall; this says what it costs. */
 static char warning[96];
 
+/* Rows of deck a standing piece lies over: 2 for those drawn lengthwise up
+   the floor (beds, the medical bed, the stretcher), 1 for everything else,
+   whose tall art is height and can be walked behind. */
+static int floor_rows(int id, int kind) {
+    if (!id) return kind == TILE_BED ? 2 : 1;   // the dice's: a bed is one of those beds
+    const PropDef* p = decor_prop(id);
+    if (!p) return 1;
+    if (!strncmp(p->name, "bed_", 4) || !strcmp(p->name, "med_bed") || !strcmp(p->name, "stretcher")) return 2;
+    return 1;
+}
+
+/* A standing piece blocks every tile it covers at least half of: its own
+   tiles, the rows behind them it lies over, and -- nudged half a tile back
+   (NUDGE_X/Y go from half a tile back to a quarter on) -- half of the column
+   to its left, the row above, or both and the corner. All but its own tiles
+   are its extra tiles, (x, y) pairs into out; returns how many. */
+#define SHOVE_MAX 24
+static int shove_tiles(int id, int kind, int nudge, int x, int y, int out[][2]) {
+    int tw = floor_width(id), n = 0;
+    int left = NUDGE_X(nudge) <= -2, up = NUDGE_Y(nudge) <= -2;
+    int rows = floor_rows(id, kind) + up;
+    for (int r = 0; r < rows; r++)
+        for (int k = left ? -1 : 0; k < tw && n < SHOVE_MAX; k++) {
+            if (r == 0 && k >= 0) continue;   // its own
+            out[n][0] = x + k; out[n][1] = y - r; n++;
+        }
+    return n;
+}
+
+// Counts a piece's extra tiles in (+1) or out (-1).
+static void shove(StationMap* m, int id, int kind, int nudge, int x, int y, int dir) {
+    int extra[SHOVE_MAX][2], n = shove_tiles(id, kind, nudge, x, y, extra);
+    for (int i = 0; i < n; i++) {
+        if (!in_map(m, extra[i][0], extra[i][1])) continue;
+        Tile* t = &m->tiles[extra[i][1]][extra[i][0]];
+        if (dir > 0) t->shoved++;
+        else if (t->shoved) t->shoved--;
+    }
+}
+
+// Every count from scratch, from the pieces standing on the map now.
+static void recount_shoves(StationMap* m) {
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) m->tiles[y][x].shoved = 0;
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) {
+            const Tile* t = &m->tiles[y][x];
+            if (standing_kind(t->kind) && t->prop != PROP_COVERED)
+                shove(m, t->prop, t->kind, t->nudge[DECOR_PROP], x, y, +1);
+        }
+}
+
+// Floor cut off before a piece goes down, to judge the piece by what it adds.
+static int cut_before = 0;
+
 static void check_way(StationMap* m, int x, int y, int tw) {
+    const Tile* at = &m->tiles[y][x];
+    int extra[SHOVE_MAX][2], n = shove_tiles(at->prop, at->kind, at->nudge[DECOR_PROP], x, y, extra);
+    for (int i = 0; i < n; i++)
+        if (must_stay_clear(m, extra[i][0], extra[i][1])) {
+            snprintf(warning, sizeof(warning), "In the way: a doorway, a counter, a seat or a stop needs that spot");
+            return;
+        }
     for (int k = 0; k < tw; k++)
         if (must_stay_clear(m, x + k, y)) {
             snprintf(warning, sizeof(warning), "In the way: a doorway, a counter, a seat or a stop needs that spot");
@@ -2238,7 +2317,9 @@ static void check_way(StationMap* m, int x, int y, int tw) {
         }
     int ax, ay;
     anchor_of(m, &ax, &ay);
-    if (!passable_kind((TileKind)m->tiles[ay][ax].kind) || !fully_connected(m, ax, ay, -2))
+    // Only what this piece cuts off: a corner already shut away by
+    // something else is no reason to refuse everything after it.
+    if (!tile_open(&m->tiles[ay][ax]) || cut_off(m, ax, ay, -2) > cut_before)
         snprintf(warning, sizeof(warning), "In the way: part of the deck can't be reached now");
 }
 
@@ -2256,12 +2337,29 @@ static int editor_place(StationMap* m, int layer, int id, int orient, int nudge,
             int tw = floor_width(id);
             for (int k = 0; k < tw; k++)
                 if (!in_map(m, x + k, y) || !can_stand_on(m, x + k, y)) return 0;
+            // By hand, not where another piece is already half over.
+            for (int k = 0; k < tw && strict; k++)
+                if (m->tiles[y][x + k].shoved) return 0;
+            if (strict) {
+                int ax, ay;
+                anchor_of(m, &ax, &ay);
+                cut_before = tile_open(&m->tiles[ay][ax]) ? cut_off(m, ax, ay, -2) : 0;
+            }
+            // Half over a tile behind it: that has to be open deck, and no doorway.
+            int extra[SHOVE_MAX][2], n = shove_tiles(id, kind, nudge, x, y, extra);
+            for (int i = 0; i < n && strict; i++) {
+                if (!in_map(m, extra[i][0], extra[i][1])) return 0;
+                const Tile* e = &m->tiles[extra[i][1]][extra[i][0]];
+                if (!is_deck(e) || e->kind == TILE_DOOR || !tile_open(e)) return 0;   // nor half over another piece
+            }
             for (int k = 0; k < tw; k++) {
                 Tile* t = &m->tiles[y][x + k];
                 t->under = t->kind == TILE_FLOOR ? 0 : t->kind;
                 t->kind = (unsigned char)kind;
                 t->prop = (unsigned short)(k ? PROP_COVERED : id);
             }
+            m->tiles[y][x].nudge[DECOR_PROP] = (unsigned char)(nudge & 15);
+            shove(m, id, kind, nudge, x, y, +1);
             if (strict) check_way(m, x, y, tw);
             break;
         }
@@ -2306,6 +2404,7 @@ static void editor_remove(StationMap* m, int layer, int x, int y) {
     switch (layer) {
         case DECOR_PROP: {
             if (!standing_kind(t->kind) || t->prop == PROP_COVERED) return;
+            shove(m, t->prop, t->kind, t->nudge[DECOR_PROP], x, y, -1);
             int tw = floor_width(t->prop);
             for (int k = 0; k < tw && in_map(m, x + k, y); k++) {
                 Tile* u = &m->tiles[y][x + k];
@@ -2437,6 +2536,39 @@ int station_map_decor_swap(int layer, int x, int y, int id, int orient) {
     return 1;
 }
 
+int station_map_piece_covers(int id, int kind, int nudge, int x, int y, int tx, int ty) {
+    if (ty == y && tx >= x && tx < x + floor_width(id)) return 1;
+    int extra[SHOVE_MAX][2], n = shove_tiles(id, kind, nudge, x, y, extra);
+    for (int i = 0; i < n; i++) if (extra[i][0] == tx && extra[i][1] == ty) return 1;
+    return 0;
+}
+
+int station_map_piece_over(int x, int y, int* ax, int* ay) {
+    const StationMap* m = &maps[current];
+    if (!in_map(m, x, y) || !m->tiles[y][x].shoved) return 0;
+    // Its anchor is on this row or up to two below, from a little left to one right.
+    for (int dy = 0; dy <= 2; dy++)
+        for (int dx = -4; dx <= 1; dx++) {
+            int px = x + dx, py = y + dy;
+            if (!in_map(m, px, py)) continue;
+            const Tile* t = &m->tiles[py][px];
+            if (!standing_kind(t->kind) || t->prop == PROP_COVERED) continue;
+            if (station_map_piece_covers(t->prop, t->kind, t->nudge[DECOR_PROP], px, py, x, y)) {
+                *ax = px;
+                *ay = py;
+                return 1;
+            }
+        }
+    return 0;
+}
+
+int station_map_piece_rows(int x, int y) {
+    const StationMap* m = &maps[current];
+    if (!in_map(m, x, y)) return 1;
+    const Tile* t = &m->tiles[y][x];
+    return standing_kind(t->kind) && t->prop != PROP_COVERED ? floor_rows(t->prop, t->kind) : 1;
+}
+
 int station_map_decor_fits(int layer, int id, int orient, int nudge, int kind, int x, int y) {
     // Tried for real and taken back: the one test there is.
     static Tile saved[MAP_MAX_H][MAP_MAX_W];
@@ -2549,6 +2681,30 @@ void station_map_layout_path(int station, char* out, size_t size) {
     snprintf(out, size, "assets/layouts/station_%d.txt", station);
 }
 
+static const Property* property_of(const StationMap* m, int building) {
+    for (int i = 0; i < m->property_count; i++)
+        if (m->properties[i].building == building) return &m->properties[i];
+    return NULL;
+}
+
+static int inside_building(const Building* b, int x, int y) {
+    return x > b->x0 && x < b->x1 && y > b->y0 && y < b->y1;
+}
+
+/* What a layout file holds of (x, y): a property's inside as it was made,
+   whatever a save has put there since; nothing of the starter quarters,
+   which are furnished here, after the file is read. NULL to leave out. */
+static const Tile* layout_tile(const StationMap* m, int x, int y) {
+    const Tile* t = &m->tiles[y][x];
+    int b = t->building;
+    if (b < 0) return t;
+    const Building* bd = &m->buildings[b];
+    if (!inside_building(bd, x, y)) return t;
+    if (bd->kind == BUILDING_HOME) return NULL;
+    const Property* p = property_of(m, b);
+    return p ? &p->base[y - bd->y0][x - bd->x0] : t;
+}
+
 int station_map_layout_save(int station) {
     char path[96];
     station_map_layout_path(station, path, sizeof(path));
@@ -2566,7 +2722,8 @@ int station_map_layout_save(int station) {
     for (int layer = 0; layer < DECOR_LAYERS; layer++)
         for (int y = 0; y < m->h; y++)
             for (int x = 0; x < m->w; x++) {
-                const Tile* t = &m->tiles[y][x];
+                const Tile* t = layout_tile(m, x, y);
+                if (!t) continue;
                 int flip = get_orient(t, layer), nudge = t->nudge[layer];
                 if (layer == DECOR_PROP) {
                     if (!standing_kind(t->kind) || t->prop == PROP_COVERED) continue;
@@ -2941,6 +3098,209 @@ int station_map_refiner_at(int x, int y) {
     return m->buildings[t->building].refines ? t->building : -1;
 }
 
+
+/* ---- the starter quarters ----
+
+   A new player's first home: one small room off the port's main street, its
+   back to the station's north hull, so its window looks out on the stars.
+   Built into the empty hull once everything else is laid out, so no other
+   building, and no layout file, moves an inch. */
+
+#define STARTER_INSIDE 6        // six tiles by six inside the walls
+#define STARTER_SPAN   (STARTER_INSIDE + 1)
+
+static void build_starter_home(StationMap* m) {
+    const DistrictLayout* L = &m->layout[0];
+    int hangar = -1;
+    for (int b = 0; b < m->building_count; b++)
+        if (m->buildings[b].kind == BUILDING_SHOP && m->buildings[b].dest == DEST_HANGAR) hangar = b;
+    int best = -1, bx = 0, by = 0, bdoor = 0;
+    for (int y0 = 1; y0 + STARTER_SPAN < m->h - 1; y0++)
+        for (int x0 = 1; x0 + STARTER_SPAN < m->w - 1; x0++) {
+            int x1 = x0 + STARTER_SPAN, y1 = y0 + STARTER_SPAN, ok = 1;
+            // Open hull for it and a tile round it; its east wall may be one already there.
+            for (int y = y0 - 1; y <= y1 + 1 && ok; y++)
+                for (int x = x0 - 1; x < x1 && ok; x++)
+                    if (m->tiles[y][x].kind != TILE_VOID) ok = 0;
+            for (int y = y0; y <= y1 && ok; y++) {
+                const Tile* t = &m->tiles[y][x1];
+                if (t->kind != TILE_VOID && t->kind != TILE_WALL) ok = 0;
+            }
+            // Nothing but space to the north.
+            for (int y = 0; y < y0 && ok; y++)
+                for (int x = x0; x <= x1 && ok; x++)
+                    if (m->tiles[y][x].kind != TILE_VOID) ok = 0;
+            if (!ok) continue;
+            // A door in the east wall, onto the main street's deck.
+            for (int dy = y0 + 1 + FACE_ROWS; dy < y1; dy++) {
+                const Tile* out = &m->tiles[dy][x1 + 1];
+                if (out->kind != TILE_FLOOR || out->district != L->district || out->building >= 0 || out->passage >= 0) continue;
+                if (!m->street[dy][x1 + 1]) continue;
+                int score = hangar >= 0 ? abs(x1 - m->buildings[hangar].door_x) + abs(dy - m->buildings[hangar].door_y) : 0;
+                if (best < 0 || score < best) { best = score; bx = x0; by = y0; bdoor = dy; }
+            }
+        }
+    if (best < 0 || m->building_count >= MAX_BUILDINGS) return;
+
+    short index = (short)m->building_count++;
+    Building* b = &m->buildings[index];
+    memset(b, 0, sizeof(*b));
+    b->kind = BUILDING_HOME;
+    b->dest = DEST_NONE;
+    b->district = L->district;
+    b->x0 = bx; b->y0 = by; b->x1 = bx + STARTER_SPAN; b->y1 = by + STARTER_SPAN;
+    b->keeper_x = b->keeper_y = b->arrive_x = b->arrive_y = -1;
+    b->refiner_x = b->refiner_y = b->refiner_use_x = b->refiner_use_y = -1;
+    for (int y = b->y0; y <= b->y1; y++)
+        for (int x = b->x0; x <= b->x1; x++) {
+            Tile* t = &m->tiles[y][x];
+            int edge = x == b->x0 || x == b->x1 || y == b->y0 || y == b->y1;
+            if (edge) {
+                if (t->kind == TILE_VOID) {
+                    t->kind = TILE_WALL;
+                    t->building = -1;
+                    t->district = (signed char)L->district;
+                }
+                continue;
+            }
+            int row = y - b->y0;   // the north wall's front, then the deck
+            *t = (Tile){ .kind = row <= FACE_ROWS ? TILE_FACE : TILE_FLOOR, .dest = DEST_NONE,
+                         .district = (signed char)L->district, .passage = -1, .building = index,
+                         .face = (unsigned char)(row <= FACE_ROWS ? row : 0), .theme = THEME_HOME };
+        }
+    Tile* door = &m->tiles[bdoor][b->x1];
+    door->kind = TILE_DOOR;
+    door->building = index;
+    door->theme = THEME_HOME;
+    b->door_x = b->x1; b->door_y = bdoor; b->door_dx = 1; b->door_dy = 0;
+
+    // Its furniture: a bed and a chest, a table with the catalog on it, a rug,
+    // a poster, and the window.
+    int ix = b->x0 + 1, wall = b->y0 + 1, deck = b->y0 + 1 + FACE_ROWS;
+    editor_place(m, DECOR_WALL,  decor_find("viewport_stars"), 0, 0, 0, ix + 2, wall, 0);
+    editor_place(m, DECOR_WALL,  decor_find("poster_planet"), 0, 0, 0, ix + 4, wall, 0);
+    editor_place(m, DECOR_PROP,  decor_find("bed_blue"), 0, 0, TILE_BED, ix, deck, 0);
+    editor_place(m, DECOR_PROP,  decor_find("crate_small"), 0, 0, TILE_CRATE, ix + 1, deck, 0);
+    editor_place(m, DECOR_PROP,  decor_find("table_round_small"), 0, 0, TILE_TABLE, ix + 4, deck, 0);
+    editor_place(m, DECOR_TOP,   decor_find("datapad"), 0, 0, 0, ix + 4, deck, 0);
+    editor_place(m, DECOR_DECAL, decor_find("rug_round"), 0, 0, 0, ix + 2, deck + 2, 0);
+    rebuild_beds(m);
+}
+
+// Every home a player could own, its inside kept as it is now.
+static void register_properties(StationMap* m) {
+    m->property_count = 0;
+    for (int b = 0; b < m->building_count && m->property_count < PROPERTY_MAX; b++) {
+        const Building* bd = &m->buildings[b];
+        if (bd->kind != BUILDING_FOR_SALE && bd->kind != BUILDING_HOME) continue;
+        if (bd->x1 - bd->x0 + 1 > PROPERTY_TILES || bd->y1 - bd->y0 + 1 > PROPERTY_TILES) continue;
+        Property* p = &m->properties[m->property_count++];
+        p->building = b;
+        for (int y = bd->y0; y <= bd->y1; y++)
+            for (int x = bd->x0; x <= bd->x1; x++) p->base[y - bd->y0][x - bd->x0] = m->tiles[y][x];
+    }
+}
+
+int station_map_property_count(int station) {
+    return station >= 0 && station < GEO_STATION_COUNT ? maps[station].property_count : 0;
+}
+
+int station_map_property_building(int station, int i) {
+    if (i < 0 || i >= station_map_property_count(station)) return -1;
+    return maps[station].properties[i].building;
+}
+
+int station_map_property_inside(int station, int building, int x, int y) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return 0;
+    const StationMap* m = &maps[station];
+    if (!property_of(m, building)) return 0;
+    return inside_building(&m->buildings[building], x, y);
+}
+
+void station_map_property_reset(int station, int building) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return;
+    StationMap* m = &maps[station];
+    const Property* p = property_of(m, building);
+    if (!p) return;
+    const Building* bd = &m->buildings[building];
+    for (int y = bd->y0 + 1; y < bd->y1; y++)
+        for (int x = bd->x0 + 1; x < bd->x1; x++) m->tiles[y][x] = p->base[y - bd->y0][x - bd->x0];
+    recount_shoves(m);
+    rebuild_beds(m);
+}
+
+int station_map_property_read(int station, int building, HomePiece* out, int max) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return 0;
+    StationMap* m = &maps[station];
+    if (!property_of(m, building)) return 0;
+    const Building* bd = &m->buildings[building];
+    int n = 0;
+    for (int layer = 0; layer < DECOR_LAYERS; layer++)
+        for (int y = bd->y0 + 1; y < bd->y1; y++)
+            for (int x = bd->x0 + 1; x < bd->x1 && n < max; x++) {
+                Tile* t = &m->tiles[y][x];
+                const PropDef* p;
+                if (layer == DECOR_PROP) {
+                    if (!standing_kind(t->kind) || t->prop == PROP_COVERED) continue;
+                    p = decor_prop(t->prop);
+                } else {
+                    p = decor_prop(*layer_field(t, layer));
+                    if (!p) continue;
+                }
+                HomePiece* h = &out[n++];
+                memset(h, 0, sizeof(*h));
+                snprintf(h->name, sizeof(h->name), "%s", p ? p->name : "-");
+                h->layer = (unsigned char)layer;
+                h->kind = (unsigned char)(layer == DECOR_PROP ? t->kind : 0);
+                h->orient = (unsigned char)get_orient(t, layer);
+                h->nudge = t->nudge[layer];
+                h->x = (signed char)(x - bd->x0);
+                h->y = (signed char)(y - bd->y0);
+            }
+    return n;
+}
+
+int station_map_property_write(int station, int building, const HomePiece* in, int n) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return 0;
+    StationMap* m = &maps[station];
+    if (!property_of(m, building)) return 0;
+    const Building* bd = &m->buildings[building];
+    for (int y = bd->y0 + 1; y < bd->y1; y++)
+        for (int x = bd->x0 + 1; x < bd->x1; x++) {
+            Tile* t = &m->tiles[y][x];
+            if (standing_kind(t->kind)) t->kind = t->under ? t->under : TILE_FLOOR;
+            t->under = 0;
+            t->prop = t->wall = t->decal = t->top = 0;
+            t->flip = 0;
+            memset(t->nudge, 0, sizeof(t->nudge));
+        }
+    int placed = 0;
+    for (int layer = 0; layer < DECOR_LAYERS; layer++)   // standing things first: the tops sit on them
+        for (int i = 0; i < n; i++) {
+            const HomePiece* h = &in[i];
+            if (h->layer != layer) continue;
+            int x = bd->x0 + h->x, y = bd->y0 + h->y;
+            if (!inside_building(bd, x, y)) continue;
+            int id = strcmp(h->name, "-") ? decor_find(h->name) : 0;
+            if (layer != DECOR_PROP && !id) continue;
+            if (layer == DECOR_PROP && !id && strcmp(h->name, "-")) continue;   // art gone from the game
+            if (editor_place(m, layer, id, h->orient, h->nudge, h->kind, x, y, 0)) placed++;
+        }
+    recount_shoves(m);
+    rebuild_beds(m);
+    return placed;
+}
+
+int station_map_piece_inside(int building, int layer, int id, int orient, int x, int y) {
+    const StationMap* m = &maps[current];
+    if (!property_of(m, building)) return 0;
+    const Building* bd = &m->buildings[building];
+    int from = x, to = x;
+    if (layer == DECOR_PROP) to = x + floor_width(id) - 1;
+    if (layer == DECOR_WALL) { int reach = wall_reach(id, orient); from = x - reach; to = x + reach; }
+    return inside_building(bd, from, y) && inside_building(bd, to, y);
+}
+
 static void generate_station(int station) {
     StationMap* m = &maps[station];
     memset(m, 0, sizeof(*m));
@@ -2993,7 +3353,7 @@ static void generate_station(int station) {
     int ax = hub->ax, ay = hub->ay;
     for (int y = 0; y < m->h; y++)
         for (int xx = 0; xx < m->w; xx++)
-            if (m->tiles[y][xx].passage >= 0 && m->tiles[y][xx].kind == TILE_FLOOR && roll(14) == 0)
+            if (m->tiles[y][xx].passage >= 0 && m->tiles[y][xx].kind == TILE_FLOOR && roll(28) == 0)
                 place_furniture(m, xx, y, TILE_CRATE, ax, ay, -2);
 
     // Its own dice, so dressing one station never reshapes the next.
@@ -3006,6 +3366,9 @@ static void generate_station(int station) {
     load_layout(m, station);
     place_refiners(m);
     place_hostel(m, station);
+    if (station == 0) build_starter_home(m);   // Kestrel Port: where everyone starts
+    recount_shoves(m);   // pieces the layout nudged half onto their neighbours
+    register_properties(m);
 }
 
 void station_map_init(void) {
@@ -3070,7 +3433,15 @@ const char* station_map_area_name(int x, int y) {
 }
 
 int station_map_passable(int x, int y) {
-    return passable_kind(station_map_kind(x, y));
+    if (x < 0 || y < 0 || x >= maps[current].w || y >= maps[current].h) return 0;
+    return tile_open(&maps[current].tiles[y][x]);
+}
+
+int station_map_passable_in(int station, int x, int y) {
+    if (station < 0 || station >= GEO_STATION_COUNT) return 0;
+    const StationMap* m = &maps[station];
+    if (x < 0 || y < 0 || x >= m->w || y >= m->h) return 0;
+    return tile_open(&m->tiles[y][x]);
 }
 
 int station_map_keep_clear(int x, int y) {

@@ -45,7 +45,7 @@ void arms_update(PlayerShip* player, Projectile projectiles[], int pcount, Enemy
 
 /* Instant hits (railgun, arc) waiting for collision.c to apply: who, and how
    hard. Taken once a frame. `target` >= 0 is an enemy, < 0 is miner -(t+1). */
-typedef struct { int target; int damage; Uint32 stun_ms; } ArmsStrike;
+typedef struct { int target; int damage; Uint32 stun_ms; int energy; } ArmsStrike;
 int  arms_take_strike(ArmsStrike* out);   // 1 while there are more
 
 // What a shot sets off where it lands, or where it gives out.
@@ -54,7 +54,7 @@ void arms_shot_burst(const Projectile* p, float x, float y);
 /* For the hostiles' AI: where they think you are. 0 when they cannot see you
    (cloaked); a decoy, while it runs, draws their aim instead. `spread` is how
    far off their aim is thrown, in radians (chaff). */
-int   arms_enemy_target(const PlayerShip* player, float* x, float* y);
+int   arms_enemy_target(const PlayerShip* player, float* x, float* y, float* z);
 float arms_enemy_spread(void);
 
 // Damage the barrier soaks up: returns what still gets through.
@@ -73,6 +73,13 @@ int  arms_draw_shot(SDL_Renderer* r, const Projectile* p, float sx, float sy, Ui
 void arms_draw_world(SDL_Renderer* r, const PlayerShip* player, const Enemy enemies[], int ecount,
                      int boosting);
 void arms_draw_bar(SDL_Renderer* r, TTF_Font* font);
+// The pieces of arms_draw_world, for the 3D view's cells.
+void arms_draw_enemy_fx(SDL_Renderer* r, const Enemy* e, int index);
+int  arms_decoy_at(float* x, float* y, float* z);
+void arms_draw_decoy(SDL_Renderer* r);
+void arms_draw_player_fx(SDL_Renderer* r, const PlayerShip* player, int boosting);
+// How far the Sensor picks out hostiles; 0 without one running.
+float arms_sensor_range(void);
 // The sensor's contacts on the HUD (screen space, after the world).
 void arms_draw_sensors(SDL_Renderer* r, TTF_Font* font, const PlayerShip* player,
                        const Enemy enemies[], int ecount);
@@ -81,5 +88,9 @@ void arms_draw_sensors(SDL_Renderer* r, TTF_Font* font, const PlayerShip* player
    with its nose at `nose` (screen up). Returns 0 for parts it has nothing for. */
 int  arms_draw_preview(SDL_Renderer* r, SDL_Rect box, int slot_class, int type, int size,
                        float cx, float cy, float nose, float fx, Uint32 now);
+
+/* The straight-flying gun to lead a target for, its rounds' speed (units a
+   frame, over your own) and how far they go: 0 if none is fitted. */
+int arms_lead_gun(float* speed, float* range);
 
 #endif

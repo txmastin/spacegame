@@ -34,7 +34,7 @@ int station_take_damage(int s, int amount, Fragment fragments[], int fcount, Uin
     // Everything the port was holding, thrown into the void at once. Weighted
     // toward the good stuff: this is its treasury, not a rubble pile.
     static const int TREASURY[ORE_COUNT] = { 5, 10, 15, 25, 25, 20 };
-    fragments_burst(fragments, fcount, station_x(s), station_y(s), 0.0f, 0.0f,
+    fragments_burst(fragments, fcount, station_x(s), station_y(s), 0.0f, 0.0f, 0.0f, 0.0f,
                     TREASURY, 4000, now);
     return 1;
 }
@@ -75,14 +75,39 @@ float station_distance(const PlayerShip* player) {
     return (s < 0) ? station_range_from(x, y) : range(s, x, y);
 }
 
-int station_dock_target(const PlayerShip* player) {
+// The nearest port and how far it is in all three axes (the ports hang at height 0).
+static int nearest_3d(const PlayerShip* player, float* dist) {
     float x, y;
     ship_center(player, &x, &y);
     int s = station_nearest(x, y);
-    if (s < 0 || range(s, x, y) > STATION_DOCK_RANGE) return -1;
+    if (s < 0) return -1;
+    float flat = range(s, x, y);
+    *dist = sqrtf(flat * flat + player->z * player->z);
     return s;
+}
+
+int station_dock_target(const PlayerShip* player) {
+    float d;
+    int s = nearest_3d(player, &d);
+    return (s >= 0 && d <= STATION_DOCK_RANGE) ? s : -1;
+}
+
+float station_dock_remaining(const PlayerShip* player, int s) {
+    float x, y;
+    ship_center(player, &x, &y);
+    float dx = station_x(s) - x, dy = station_y(s) - y;
+    float d = sqrtf(dx * dx + dy * dy + player->z * player->z) - STATION_DOCK_RANGE;
+    return d > 0.0f ? d : 0.0f;
 }
 
 int station_in_dock_range(const PlayerShip* player) {
     return station_dock_target(player) >= 0;
+}
+
+float station_dock_speed(const PlayerShip* player) {
+    return sqrtf(player->vx * player->vx + player->vy * player->vy + player->vz * player->vz) * 60.0f;
+}
+
+int station_dock_too_fast(const PlayerShip* player) {
+    return station_dock_speed(player) >= STATION_DOCK_SPEED;
 }

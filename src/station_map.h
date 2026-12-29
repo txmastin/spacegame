@@ -37,7 +37,8 @@ typedef enum {
     BUILDING_SHOP,       // a counter: one of the StationDest screens
     BUILDING_FOR_SALE,   // an empty home the player could buy
     BUILDING_RESIDENCE,  // where people live
-    BUILDING_HOSTEL      // beds for rent: travellers, and you (one per station, by the port)
+    BUILDING_HOSTEL,     // beds for rent: travellers, and you (one per station, by the port)
+    BUILDING_HOME        // the quarters a new player starts with, in Kestrel Port's hub
 } BuildingKind;
 
 #define BUILDING_MAX_BEDS   3
@@ -133,6 +134,14 @@ int    station_map_decor_nudge(int x, int y, int layer);    // at an anchor
 int    station_map_decor_put(int layer, int id, int orient, int nudge, int kind, int x, int y);
 // 0 if it cannot go there, 1 if it can, 2 if it can but is in the way of something.
 int    station_map_decor_fits(int layer, int id, int orient, int nudge, int kind, int x, int y);
+// Whether a standing piece put at (x, y) as given would cover tile (tx, ty):
+// its own tiles, and those behind it it is nudged half onto.
+int    station_map_piece_covers(int id, int kind, int nudge, int x, int y, int tx, int ty);
+// A tile with no piece of its own that a piece beside or below it lies or
+// leans over (a bed's head end): that piece's anchor, and 1; else 0.
+int    station_map_piece_over(int x, int y, int* ax, int* ay);
+// Rows of deck the piece anchored at (x, y) lies over: 2 for a bed, else 1.
+int    station_map_piece_rows(int x, int y);
 void   station_map_decor_remove(int layer, int x, int y);    // by its anchor
 // What the last piece put down is in the way of, or "".
 const char* station_map_decor_warning(void);
@@ -160,6 +169,7 @@ const char* station_map_area_name_in(int station, int x, int y);
 
 // Floor or door, ignoring people.
 int station_map_passable(int x, int y);
+int station_map_passable_in(int station, int x, int y);
 
 // Passable with nobody standing there.
 int station_map_walkable(int x, int y);
@@ -175,6 +185,33 @@ int station_map_refiner_at(int x, int y);
 
 // The station's hostel, as its building; -1 if it has none.
 int station_map_hostel(int station);
+
+/* ---- property: the homes a player can own (home.h) ----
+   The starter quarters and every empty home for sale. Their insides are
+   kept as the map was made, so a save's own furniture can be laid over
+   them and taken off again; the layout files only ever hold the former. */
+#define PROPERTY_MAX 8           // on one station
+int  station_map_property_count(int station);
+int  station_map_property_building(int station, int i);
+// Inside a property: its walls' insides, the front of its north wall included.
+int  station_map_property_inside(int station, int building, int x, int y);
+// Puts its inside back the way the map was made.
+void station_map_property_reset(int station, int building);
+
+/* A piece of decor as a save keeps it: by name ("-" for the dice's own
+   crate, table, bed or planter), off the building's corner. */
+typedef struct {
+    char          name[24];
+    unsigned char layer, kind, orient, nudge;
+    signed char   x, y;
+} HomePiece;
+// What is inside it now, at most `max`; the count.
+int  station_map_property_read(int station, int building, HomePiece* out, int max);
+// Clears its inside and lays down these instead. Returns how many went.
+int  station_map_property_write(int station, int building, const HomePiece* in, int n);
+/* Whether a piece put down on the current station at (x, y) would lie wholly
+   inside the property: its every tile, or on a wall its whole width. */
+int  station_map_piece_inside(int building, int layer, int id, int orient, int x, int y);
 
 /* A quiet spot on `station`: open floor out in a service passage, away from
    doors, for a drop. `pick` chooses among them. Returns 0 if there is none. */

@@ -8,7 +8,7 @@ typedef struct {
     const char* district;
     const char* ships[9];
     const char* parts[64];
-    const char* gear[16];
+    const char* gear[40];
 } Stock;
 
 /* By district name (geo.c), each list ended by NULL. A district with no
@@ -17,10 +17,11 @@ static const Stock STOCK[] = {
     // Kestrel Port's hub: where you start. Ship work: the small hulls and the basics.
     { "The Hub",
       { "Scout", "Fighter", "Bomber", "Torpedo Ship", NULL },
-      { "Power System (S)", "Thrusters (S)", "Mining Laser (S)", "Cannon (S)", "Cannon Ammo x50",
+      { "Power System (S)", "Thrusters (S)", "Flight Computer (S)", "Mining Laser (S)", "Cannon (S)", "Cannon Ammo x50",
         "Auto-Miner (S)", "Rover Drone (S)", "Shield (S)", "Ammo Fab (S)", "Ore Refiner (S)",
         "Autocannon (S)", "Rocket Pod (S)", "Rockets x10", "Sensor (S)", NULL },
-      { "Knife", "Lead pipe", "Laser pistol", "Padded vest", "Armored coat",
+      { "Knife", "Combat knife", "Lead pipe", "Wrench", "Stun baton", "Machete", "Laser pistol", "Slug pistol",
+        "Padded vest", "Flak jacket", "Armored coat",
         "Copper ring", "Quartz pendant", "Runner's wristband", NULL } },
 
     // Refining: everything for cutting rock, up to the best auto-miner there is.
@@ -35,7 +36,7 @@ static const Stock STOCK[] = {
     // Helion's: the clever parts. Shields and fabricators, the better drones.
     { "Exchange",
       { NULL },
-      { "Power System (M)", "Power System (L)", "Cannon Ammo x50", "Shield (S)", "Shield (M)", "Shield (L)",
+      { "Power System (M)", "Power System (L)", "Flight Computer (S)", "Cannon Ammo x50", "Shield (S)", "Shield (M)", "Shield (L)",
         "Ammo Fab (S)", "Ammo Fab (M)", "Ammo Fab (L)", "Auto-Miner (M)", "Rover Drone (M)",
         // and the strange ones: energy weapons, and the tricks
         "Plasma Caster (S)", "Plasma Caster (M)", "Ion Pulser (S)", "Ion Pulser (M)",
@@ -55,8 +56,10 @@ static const Stock STOCK[] = {
         "Rocket Pod (S)", "Rocket Pod (M)", "Rocket Pod (L)", "Rockets x10", "Bomb Rack (S)",
         "Bomb Rack (M)", "Bombs x5", "Seeker Launcher (S)", "Point Defense (S)", "Point Defense (M)",
         "Chaff Launcher (S)", "Chaff Launcher (M)", NULL },
-      { "Knife", "Sabre", "Laser pistol", "Plasma rifle", "Padded vest", "Armored coat",
-        "Plate harness", "Copper ring", "Quartz pendant", "Runner's wristband", "Silver anklet",
+      { "Knife", "Combat knife", "Vibro-knife", "Stun baton", "Shock maul", "Sabre", "Machete", "Mono-edge blade",
+        "Laser pistol", "Slug pistol", "Ion pistol", "SMG", "Scattergun", "Plasma rifle", "Rail carbine",
+        "Padded vest", "Flak jacket", "Armored coat", "Ballistic weave", "Plate harness", "Hardsuit", "Exo-frame",
+        "Copper ring", "Quartz pendant", "Runner's wristband", "Silver anklet",
         "Iron torc", NULL } },
 
     // The Governor's yard, far out at Halcyon: warships and the capitals.
@@ -108,7 +111,7 @@ int stock_part(int district, const char* item_name) {
 int stock_gear(int district, const char* gear_name) {
     if (district < 0) return 1;
     const Stock* s = stock_of(district);
-    return s && listed(s->gear, 16, gear_name);
+    return s && listed(s->gear, 40, gear_name);
 }
 
 int stock_board_size(int district) {

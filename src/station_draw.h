@@ -18,6 +18,8 @@
 // With no player (NULL), just the place and its people, for the start menu:
 // hold the camera first.
 void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player);
+// The player lying in the bed whose tile they're on, as people sleep (1), or up (0).
+void station_draw_player_in_bed(int in_bed);
 
 // The strip across the top: wallet, warrant, where you are, and the time.
 void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location);

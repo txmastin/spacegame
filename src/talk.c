@@ -18,6 +18,7 @@
 #include <stdio.h>
 
 typedef enum {
+    ASK_ABOUT,       // who they are: what they do, if they like you enough to say
     ASK_PLACE,
     ASK_RULERS,
     ASK_TROUBLE,
@@ -27,12 +28,14 @@ typedef enum {
     ASK_WORK,        // when they have something posted
     ASK_TAKE,        // once they have told you about it
     ASK_TRAIN,       // a mercenary: special attacks, for a fee
+    ASK_CONTRACTS,   // Port Development's liaison: the ore contracts
     ASK_WHERE,       // opens the list of places to ask the way to
     ASK_GOODBYE,
     ASK_COUNT
 } Ask;
 
 static const char* const ASK_TEXT[ASK_COUNT] = {
+    "Tell me about yourself.",
     "What is this place like?",
     "Who runs things around here?",
     "Any trouble lately?",
@@ -42,6 +45,7 @@ static const char* const ASK_TEXT[ASK_COUNT] = {
     "Got any work?",
     "I'll take it.",
     "Can you teach me to fight?",
+    "Does the port need anything?",
     "Where is...?",
     "Goodbye."
 };
@@ -51,6 +55,8 @@ static const char* const ASK_TEXT[ASK_COUNT] = {
 // Below this they keep the news to themselves; faction news needs more.
 #define TRUST_FOR_NEWS    20
 #define TRUST_FOR_SECRETS 55
+// Below this they keep what they do to themselves.
+#define TRUST_FOR_ABOUT   30
 // Below this they won't give you directions.
 #define TRUST_FOR_DIRECTIONS 20
 
@@ -95,6 +101,7 @@ static void build_where(const Person* p) {
     if (station_map_hostel(p->station) >= 0) where[where_count++] = WHERE_HOSTEL;
 }
 static int training = 0;       // they just agreed to teach you
+static int contracts = 0;      // the liaison just showed you the port's contracts
 
 // Lines from a written story (story.h), over the usual questions.
 static int         story_ids[STORY_MAX_OPTIONS];
@@ -112,6 +119,12 @@ int talk_take_training(void) {
     int t = training;
     training = 0;
     return t;
+}
+
+int talk_take_contracts(void) {
+    int c = contracts;
+    contracts = 0;
+    return c;
 }
 
 static void build_options(void) {
@@ -136,6 +149,7 @@ static void build_options(void) {
         // keeps a counter for it.
         if (a == ASK_TRAIN && (people_get(person)->faction != FACTION_MERCENARY_GUILD ||
                                people_get(person)->work >= 0)) continue;
+        if (a == ASK_CONTRACTS && person != people_development_contact()) continue;
         shown[shown_count++] = (Ask)a;
     }
 }
@@ -160,6 +174,36 @@ static const Rumor* fame(const Person* p) {
     return NULL;
 }
 
+/* What they do, in their own words: a counter's keeper is "the" one here,
+   anyone else "a" one. A title that is not a job (a story's "in a yellow
+   vest") is no answer at all. */
+static void about_self(const Person* p) {
+    if (p->liking < TRUST_FOR_ABOUT) {
+        snprintf(reply, sizeof(reply), p->liking < 15 ? "That's none of your business." : "Why do you want to know?");
+        mood_them = p->liking < 15 ? MOOD_BAD : MOOD_NEUTRAL;
+        return;
+    }
+    const char* t = p->title;
+    if (!t[0] || (t[0] >= 'a' && t[0] <= 'z')) {
+        snprintf(reply, sizeof(reply), "Me? Nobody in particular. I get by.");
+        return;
+    }
+    if (strcmp(t, "Port Authority") == 0) {
+        snprintf(reply, sizeof(reply), "I'm with the Port Authority. Keep your nose clean and we'll get along.");
+        return;
+    }
+    // Lower case, but for the names of things: Helion, the Order.
+    char job[24];
+    snprintf(job, sizeof(job), "%s", t);
+    if (strncmp(job, "Helion", 6) && strncmp(job, "Order", 5) && job[0] >= 'A' && job[0] <= 'Z')
+        job[0] = (char)(job[0] - 'A' + 'a');
+    const char* fond = p->liking >= 75 ? " Glad you asked." : "";
+    if (p->work >= 0)
+        snprintf(reply, sizeof(reply), "I'm the %s here.%s", job, fond);
+    else
+        snprintf(reply, sizeof(reply), "I'm %s %s.%s", strchr("AEIOUaeiou", job[0]) ? "an" : "a", job, fond);
+}
+
 static const char* greeting(const Person* p) {
     if (p->liking < 25) return "What do you want?";
     if (p->liking < 50) return "Yeah?";
@@ -175,6 +219,7 @@ void talk_begin(int index) {
     work_pitched = 0;
     asking_where = 0;
     training = 0;
+    contracts = 0;
     build_options();
 
     // Your name gets around. It changes how they open, not what they think.
@@ -388,6 +433,10 @@ static int choose(int index) {
     const DistrictDef* d = geo_district(p->district);
 
     switch (shown[index]) {
+        case ASK_ABOUT:
+            about_self(p);
+            return 1;
+
         case ASK_PLACE:
             snprintf(reply, sizeof(reply),
                      "%s? Best place on the station for %s. If you want %s, "
@@ -504,6 +553,12 @@ static int choose(int index) {
             build_where(p);
             asking_where = 1;
             snprintf(reply, sizeof(reply), "Where to?");
+            return 1;
+
+        case ASK_CONTRACTS:
+            snprintf(reply, sizeof(reply), "Always. Ore, and plenty of it, for the new decks. There's no "
+                     "pay in it, I'll be straight with you -- but Port Development remembers who built the place.");
+            contracts = 1;
             return 1;
 
         case ASK_TRAIN:

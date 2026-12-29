@@ -27,6 +27,51 @@ static const FoeDef DEFS[FOE_KIND_COUNT] = {
 
 int foe_is_robot(FoeKind kind) { return foe_def(kind)->art != NULL; }
 
+typedef struct { Weapon weapons[6]; int wn; Armor armors[4]; int an; } FoePool;
+static const FoePool POOLS[FOE_KIND_COUNT] = {
+    [FOE_THUG] = { { WEAPON_KNIFE, WEAPON_WRENCH, WEAPON_PIPE, WEAPON_COMBAT_KNIFE, WEAPON_MACHETE, WEAPON_SLUG_PISTOL }, 6,
+                   { ARMOR_NONE, ARMOR_NONE, ARMOR_VEST, ARMOR_FLAK_JACKET }, 4 },
+    [FOE_PIRATE] = { { WEAPON_LASER_PISTOL, WEAPON_SLUG_PISTOL, WEAPON_SMG, WEAPON_MACHETE, WEAPON_COMBAT_KNIFE,
+                       WEAPON_STUN_BATON }, 6,
+                     { ARMOR_VEST, ARMOR_FLAK_JACKET, ARMOR_COAT, ARMOR_NONE }, 4 },
+    [FOE_PIRATE_CAPTAIN] = { { WEAPON_PLASMA_RIFLE, WEAPON_SCATTERGUN, WEAPON_SMG, WEAPON_SABRE, WEAPON_SHOCK_MAUL,
+                               WEAPON_ION_PISTOL }, 6,
+                             { ARMOR_COAT, ARMOR_BALLISTIC_WEAVE, ARMOR_PLATE, ARMOR_FLAK_JACKET }, 4 },
+};
+
+// A number that is always the same for a given foe and question.
+static unsigned foe_hash(int index, unsigned salt) {
+    unsigned h = (unsigned)index * 2654435761u ^ salt * 2246822519u;
+    h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+    return h;
+}
+
+/* The grade a tier runs to: tier 1-2 mostly scrap and standard, 3 standard
+   and fine, 4 fine and military, prototype now and then from 4 up. */
+static Grade tier_grade(int tier, unsigned roll) {
+    int r = (int)(roll % 100);
+    switch (tier) {
+        case 1:  return r < 60 ? GRADE_SCRAP : GRADE_STANDARD;
+        case 2:  return r < 35 ? GRADE_SCRAP : r < 90 ? GRADE_STANDARD : GRADE_FINE;
+        case 3:  return r < 15 ? GRADE_SCRAP : r < 65 ? GRADE_STANDARD : r < 95 ? GRADE_FINE : GRADE_MILITARY;
+        case 4:  return r < 30 ? GRADE_STANDARD : r < 70 ? GRADE_FINE : r < 95 ? GRADE_MILITARY : GRADE_PROTOTYPE;
+        default: return r < 30 ? GRADE_FINE : r < 80 ? GRADE_MILITARY : GRADE_PROTOTYPE;
+    }
+}
+
+void foe_gear(int index, Weapon* weapon, Grade* weapon_grade, Armor* armor, Grade* armor_grade) {
+    const Foe* foe = foe_get(index);
+    FoeKind kind = foe ? (FoeKind)foe->kind : FOE_VERMIN;
+    const FoeDef* d = foe_def(kind);
+    const FoePool* pool = &POOLS[kind];
+    // Keyed to where it lives too, so a slot reused for someone new draws anew.
+    unsigned salt = foe ? (unsigned)(foe->home_x * 131 + foe->home_y * 7 + foe->station * 977) : 0u;
+    *weapon = pool->wn ? pool->weapons[foe_hash(index, salt + 1) % (unsigned)pool->wn] : d->weapon;
+    *armor = pool->an ? pool->armors[foe_hash(index, salt + 2) % (unsigned)pool->an] : ARMOR_NONE;
+    *weapon_grade = pool->wn ? tier_grade(d->tier, foe_hash(index, salt + 3)) : GRADE_STANDARD;
+    *armor_grade = pool->an ? tier_grade(d->tier, foe_hash(index, salt + 4)) : GRADE_STANDARD;
+}
+
 const FoeDef* foe_def(FoeKind kind) {
     return &DEFS[(kind >= 0 && kind < FOE_KIND_COUNT) ? kind : 0];
 }
@@ -103,7 +148,7 @@ void foes_generate(void) {
             for (int y = 0; y < station_map_height_in(station); y++)
                 for (int x = 0; x < station_map_width_in(station) && n < 4096; x++)
                     if (station_map_passage_at_in(station, x, y) == SPAWNS[s].passage &&
-                        station_map_kind_in(station, x, y) == TILE_FLOOR &&
+                        station_map_kind_in(station, x, y) == TILE_FLOOR && station_map_passable_in(station, x, y) &&
                         !near_district(station, x, y, clear) && !near_another(station, x, y)) {
                         xs[n] = (short)x; ys[n] = (short)y; n++;
                     }

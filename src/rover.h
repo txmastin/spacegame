@@ -13,7 +13,7 @@ typedef enum {
 } RoverState;
 
 typedef struct {
-    float x, y;
+    float x, y, z;
     RoverState state;
     int target;   // fragment index while outbound, else -1
     OreType cargo_ore;

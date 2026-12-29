@@ -2,47 +2,27 @@
 size 338 60
 furniture
 prop 147 3 barrel_grey 0 0 crate
-prop 149 3 steam_vent 0 0 crate
 prop 150 3 railing_side 0 0 crate
-prop 153 3 ration_crate 0 0 crate
 prop 154 3 crate_small 0 0 crate
-prop 245 3 toolbox 0 0 crate
 prop 247 3 barrel_fuel 0 0 crate
-prop 249 3 pipe_leak 0 0 crate
 prop 252 3 barrel_blue 0 0 crate
-prop 253 3 ration_crate 0 0 crate
 prop 257 3 steam_vent 0 0 crate
-prop 144 4 pipe_leak 0 0 crate
 prop 154 4 battery_pack 0 0 crate
-prop 144 5 pipe_leak 0 0 crate
 prop 149 5 barrel_grey 0 0 crate
-prop 256 5 crate_red 0 0 crate
 prop 257 5 barrel_blue 0 0 crate
-prop 148 6 barrel_grey 0 0 crate
 prop 151 6 toolbox 0 0 crate
-prop 239 6 valve_wheel 0 0 crate
 prop 240 6 railing_side 0 0 crate
-prop 241 6 crate_med 0 0 crate
 prop 250 6 crate_med 0 0 crate
-prop 264 6 robot_sweeper 0 0 crate
 prop 265 6 battery_pack 0 0 crate
-prop 150 7 barrel_grey 0 0 crate
 prop 244 7 crate_med 0 0 crate
-prop 258 7 railing_side 0 0 crate
 prop 259 7 robot_sweeper 0 0 crate
-prop 261 7 barrel_fuel 0 0 crate
 prop 239 8 steam_vent 0 0 crate
-prop 249 8 ration_crate 0 0 crate
 prop 255 8 toolbox 0 0 crate
-prop 257 8 crate_red 0 0 crate
 prop 264 8 crate_med 0 0 crate
 prop 57 9 vending_machine 0 0 crate
 prop 78 9 recycler 0 0 crate
-prop 144 9 pipe_leak 0 0 crate
 prop 148 9 toolbox 0 0 crate
-prop 154 9 battery_pack 0 0 crate
 prop 239 9 cable_spool 0 0 crate
-prop 257 9 crate_small 0 0 crate
 prop 300 9 plant_tree 0 0 crate
 prop 41 10 - 0 0 bed
 prop 43 10 - 0 0 bed
@@ -79,15 +59,10 @@ prop 200 10 bench 0 0 crate
 prop 211 10 vending_off 0 0 crate
 prop 222 10 plant_pot 0 0 crate
 prop 224 10 trash_bin 0 0 crate
-prop 245 10 cable_spool 0 0 crate
 prop 247 10 pipe_leak 0 0 crate
-prop 249 10 barrel_blue 0 0 crate
 prop 250 10 valve_wheel 0 0 crate
-prop 251 10 pipe_leak 0 0 crate
 prop 254 10 toolbox 0 0 crate
-prop 255 10 toolbox 0 0 crate
 prop 257 10 crate_small 0 0 crate
-prop 265 10 barrel_grey 0 0 crate
 prop 292 10 - 0 0 bed
 prop 294 10 stove_cooking 0 0 crate
 prop 295 10 fridge 0 0 crate
@@ -101,9 +76,7 @@ prop 329 10 crate_med 0 0 crate
 prop 334 10 toolbox 0 0 crate
 prop 81 11 crate_med 0 0 crate
 prop 145 11 pipe_leak 0 0 crate
-prop 148 11 crate_red 0 0 crate
 prop 152 11 battery_pack 0 0 crate
-prop 154 11 cable_spool 0 0 crate
 prop 312 11 pallet 0 0 crate
 prop 319 11 crate_med 0 0 crate
 prop 324 11 trash_bin 0 0 crate
@@ -115,7 +88,6 @@ prop 76 12 locker_grey 0 0 crate
 prop 98 12 wardrobe 0 0 crate
 prop 110 12 nightstand 0 0 crate
 prop 149 12 cable_spool 0 0 crate
-prop 239 12 valve_wheel 0 0 crate
 prop 292 12 trash_bin 0 0 crate
 prop 297 12 locker_blue 0 0 crate
 prop 312 12 crate_red 0 0 crate
@@ -132,7 +104,6 @@ prop 98 13 plant_pot 0 0 crate
 prop 104 13 - 0 0 table
 prop 110 13 bunk_stack 0 0 crate
 prop 149 13 barrel_blue 0 0 crate
-prop 239 13 railing_side 0 0 crate
 prop 292 13 guitar 0 0 crate
 prop 295 13 - 0 0 table
 prop 312 13 crate_green 0 0 crate
@@ -168,7 +139,6 @@ prop 59 15 barrel_grey 0 0 crate
 prop 67 15 crate_small 0 0 crate
 prop 72 15 privacy_screen 0 0 crate
 prop 76 15 fridge 0 0 crate
-prop 149 15 toolbox 0 0 crate
 prop 176 15 - 0 0 bed
 prop 178 15 bookshelf 0 0 crate
 prop 181 15 - 0 0 bed
@@ -190,7 +160,6 @@ prop 72 16 stove 0 0 crate
 prop 84 16 laundry_bin 0 0 crate
 prop 219 16 specimen_embryo_live 0 0 crate
 prop 228 16 specimen_brain_live 0 0 crate
-prop 238 16 barrel_grey 0 0 crate
 prop 265 16 steam_vent 0 0 crate
 prop 277 16 water_cooler 0 0 crate
 prop 280 16 coffee_table 0 0 crate
@@ -204,7 +173,6 @@ prop 65 17 barrel_blue 0 0 crate
 prop 66 17 crate_med 0 0 crate
 prop 67 17 drone_cargo 0 0 crate
 prop 72 17 chair_amber 0 0 crate
-prop 149 17 valve_wheel 0 0 crate
 prop 176 17 plant_pot 0 0 crate
 prop 181 17 nightstand 0 0 crate
 prop 186 17 holo_ship 0 0 crate
@@ -214,7 +182,6 @@ prop 214 17 fridge 0 0 crate
 prop 219 17 centrifuge_spin 0 0 crate
 prop 228 17 computer_tower 0 0 crate
 prop 238 17 crate_small 0 0 crate
-prop 265 17 barrel_grey 0 0 crate
 prop 287 17 arcade_on 0 0 crate
 prop 292 17 bookshelf 0 0 crate
 prop 176 18 plant_tree 0 0 crate
@@ -245,10 +212,8 @@ prop 186 19 railing 0 0 crate
 prop 219 19 console_science_on 0 0 crate
 prop 222 19 holo_table 0 0 crate
 prop 228 19 centrifuge_spin 0 0 crate
-prop 238 19 barrel_blue 0 0 crate
 prop 265 19 barrel_blue 0 0 crate
 prop 91 20 lamp_floor 0 0 crate
-prop 150 20 railing_side 0 0 crate
 prop 176 20 cat_bed 0 0 crate
 prop 210 20 planter_berries 0 0 crate
 prop 214 20 nightstand 0 0 crate
@@ -266,7 +231,6 @@ prop 196 21 crate_small 0 0 crate
 prop 210 21 wardrobe 0 0 crate
 prop 219 21 console_science 0 0 crate
 prop 228 21 specimen_embryo 0 0 crate
-prop 150 22 valve_wheel 0 0 crate
 prop 159 22 trash_bin 0 0 crate
 prop 160 22 stool_metal 0 0 crate
 prop 161 22 plant_pot 0 0 crate
@@ -284,15 +248,10 @@ prop 225 22 server_rack 0 0 crate
 prop 226 22 desk_terminal 0 0 crate
 prop 228 22 - 0 0 planter
 prop 239 22 barrel_blue 0 0 crate
-prop 258 22 barrel_grey 0 0 crate
 prop 259 22 battery_pack 0 0 crate
-prop 260 22 barrel_blue 0 0 crate
 prop 261 22 barrel_blue 0 0 crate
-prop 266 22 toolbox 0 0 crate
 prop 267 22 pipe_leak 0 0 crate
-prop 270 22 valve_wheel 0 0 crate
 prop 272 22 barrel_blue 0 0 crate
-prop 273 22 robot_sweeper 0 0 crate
 prop 285 22 recycler 0 0 crate
 prop 297 22 vending_machine 0 0 crate
 prop 98 23 gas_green 0 0 crate
@@ -301,11 +260,9 @@ prop 109 23 robot_arm 0 0 crate
 prop 150 23 crate_small 0 0 crate
 prop 185 23 - 0 0 planter
 prop 191 23 - 0 0 planter
-prop 263 23 pipe_leak 0 0 crate
 prop 98 24 robot_arm_work 0 0 crate
 prop 110 24 gas_red 0 0 crate
 prop 238 24 crate_small 0 0 crate
-prop 259 24 cable_spool 0 0 crate
 prop 304 24 privacy_screen 0 0 crate
 prop 306 24 laundry_bin 0 0 crate
 prop 310 24 stove 0 0 crate
@@ -344,17 +301,12 @@ prop 98 26 generator 0 0 crate
 prop 102 26 welding_sparks 0 0 crate
 prop 106 26 robot_arm_work 0 0 crate
 prop 110 26 gas_blue 0 0 crate
-prop 143 26 steam_vent 0 0 crate
 prop 144 26 battery_pack 0 0 crate
-prop 146 26 crate_small 0 0 crate
 prop 151 26 toolbox 0 0 crate
-prop 152 26 valve_wheel 0 0 crate
 prop 153 26 barrel_fuel 0 0 crate
-prop 155 26 steam_vent 0 0 crate
 prop 195 26 food_dispenser 0 0 crate
 prop 221 26 recycler 0 0 crate
 prop 239 26 barrel_blue 0 0 crate
-prop 244 26 barrel_blue 0 0 crate
 prop 260 26 barrel_blue 0 0 crate
 prop 303 26 - 0 0 bed
 prop 305 26 guitar 0 0 crate
@@ -377,13 +329,9 @@ prop 90 27 console_comms 0 0 crate
 prop 92 27 chair_crew 0 0 crate
 prop 98 27 generator_on 0 0 crate
 prop 110 27 hand_cart 0 0 crate
-prop 233 27 barrel_blue 0 0 crate
 prop 234 27 barrel_blue 0 0 crate
-prop 235 27 barrel_grey 0 0 crate
 prop 236 27 barrel_grey 0 0 crate
-prop 241 27 railing_side 0 0 crate
 prop 242 27 ration_crate 0 0 crate
-prop 244 27 steam_vent 0 0 crate
 prop 260 27 cable_spool 0 0 crate
 prop 41 28 food_dispenser 0 0 crate
 prop 43 28 guitar 0 0 crate
@@ -410,9 +358,7 @@ prop 102 28 toolbox 0 0 crate
 prop 106 28 loader_mech 0 0 crate
 prop 108 28 tool_bench 0 0 crate
 prop 110 28 - 0 0 planter
-prop 143 28 railing_side 0 0 crate
 prop 144 28 crate_small 0 0 crate
-prop 151 28 toolbox 0 0 crate
 prop 260 28 ration_crate 0 0 crate
 prop 277 28 - 0 0 planter
 prop 278 28 specimen_tentacle_live 0 0 crate
@@ -423,16 +369,11 @@ prop 288 28 - 0 0 planter
 prop 293 28 sink_clean 0 0 crate
 prop 297 28 kitchen_sink 0 0 crate
 prop 74 29 holo_planet 0 0 crate
-prop 139 29 barrel_blue 0 0 crate
 prop 140 29 pipe_leak 0 0 crate
-prop 142 29 robot_sweeper 0 0 crate
 prop 151 29 valve_wheel 0 0 crate
-prop 244 29 toolbox 0 0 crate
 prop 260 29 toolbox 0 0 crate
 prop 293 29 kitchen_counter 0 0 crate
-prop 139 30 barrel_grey 0 0 crate
 prop 145 30 barrel_blue 0 0 crate
-prop 260 30 robot_sweeper 0 0 crate
 prop 277 30 lamp_floor 0 0 crate
 prop 288 30 cryo_pod_alarm 0 0 crate
 prop 293 30 sofa 0 0 crate
@@ -443,17 +384,14 @@ prop 326 30 robot_sweeper 0 0 crate
 prop 333 30 vending_machine 0 0 crate
 prop 32 31 loader_mech 0 4 crate
 prop 129 31 barrel_blue 0 0 crate
-prop 131 31 battery_pack 0 0 crate
 prop 137 31 valve_wheel 0 0 crate
-prop 138 31 crate_small 0 0 crate
 prop 151 31 barrel_fuel 0 0 crate
-prop 243 31 battery_pack 0 0 crate
 prop 295 31 - 0 0 table
 prop 297 31 bath_shower 0 0 crate
 prop 39 32 bench 0 0 crate
 prop 42 32 plant_tree 0 0 crate
 prop 54 32 trash_bin 0 0 crate
-prop 58 32 plant_tree 0 0 crate
+prop 59 32 plant_tree 0 0 crate
 prop 66 32 robot_sweeper 0 0 crate
 prop 68 32 recycler 0 0 crate
 prop 88 32 plant_pot 0 0 crate
@@ -461,11 +399,8 @@ prop 92 32 trash_bin 0 0 crate
 prop 108 32 vending_off 0 0 crate
 prop 109 32 lamp_floor 0 0 crate
 prop 118 32 toolbox 0 0 crate
-prop 124 32 crate_small 0 0 crate
 prop 125 32 railing_side 0 0 crate
-prop 132 32 crate_small 0 0 crate
 prop 134 32 barrel_grey 0 0 crate
-prop 144 32 barrel_grey 0 0 crate
 prop 161 32 space_cat_sleep 0 0 crate
 prop 166 32 plant_tree 0 0 crate
 prop 167 32 coffee_brew 0 0 crate
@@ -490,13 +425,9 @@ prop 277 32 specimen_tentacle 0 0 crate
 prop 288 32 crate_red 0 0 crate
 prop 293 32 toilet 0 0 crate
 prop 297 32 nightstand 0 0 crate
-prop 113 33 barrel_grey 0 0 crate
 prop 114 33 toolbox 0 0 crate
-prop 115 33 railing_side 0 0 crate
 prop 121 33 pipe_leak 0 0 crate
-prop 130 33 crate_red 0 0 crate
 prop 142 33 barrel_grey 0 0 crate
-prop 143 33 ration_crate 0 0 crate
 prop 152 33 barrel_blue 0 0 crate
 prop 159 33 nightstand 0 0 crate
 prop 165 33 - 0 0 table
@@ -512,7 +443,6 @@ prop 221 33 toolbox 0 0 crate
 prop 228 33 battery_pack 0 0 crate
 prop 277 33 privacy_screen 0 0 crate
 prop 3 34 hand_cart 0 4 crate
-prop 152 34 ration_crate 0 0 crate
 prop 159 34 planter_herbs 0 0 crate
 prop 170 34 locker_blue 0 0 crate
 prop 185 34 sink_clean 0 0 crate
@@ -521,7 +451,6 @@ prop 196 34 kitchen_counter 0 0 crate
 prop 210 34 crate_stack 0 0 crate
 prop 216 34 ration_crate 0 0 crate
 prop 244 34 valve_wheel 0 0 crate
-prop 260 34 barrel_grey 0 0 crate
 prop 277 34 sofa 0 0 crate
 prop 286 34 containment_egg 0 0 crate
 prop 287 34 robot_butler 0 0 crate
@@ -530,7 +459,6 @@ prop 293 34 - 0 0 bed
 prop 295 34 lamp_floor 0 0 crate
 prop 297 34 - 0 0 bed
 prop 118 35 barrel_blue 0 0 crate
-prop 126 35 cable_spool 0 0 crate
 prop 140 35 battery_pack 0 0 crate
 prop 176 35 privacy_screen 0 0 crate
 prop 196 35 seed_trays 0 0 crate
@@ -543,7 +471,6 @@ prop 210 35 container 0 0 crate
 prop 216 35 crate_green 0 0 crate
 prop 221 35 computer_on 0 0 crate
 prop 228 35 suit_locker 0 0 crate
-prop 244 35 battery_pack 0 0 crate
 prop 315 35 nightstand 0 0 crate
 prop 316 35 cat_bed 0 0 crate
 prop 317 35 bunk_stack 0 0 crate
@@ -568,14 +495,11 @@ prop 190 36 - 0 0 bed
 prop 210 36 crate_large 0 0 crate
 prop 216 36 centrifuge_spin 0 0 crate
 prop 221 36 console_small 0 0 crate
-prop 259 36 barrel_blue 0 0 crate
 prop 325 36 nightstand 0 0 crate
 prop 334 36 locker_blue 0 0 crate
 prop 33 37 drone_cargo 0 3 crate
 prop 130 37 ration_crate 0 0 crate
-prop 136 37 toolbox 0 0 crate
 prop 140 37 cable_spool 0 0 crate
-prop 152 37 barrel_grey 0 0 crate
 prop 210 37 scanner_arch 0 0 crate
 prop 243 37 valve_wheel 0 0 crate
 prop 34 38 drone_cargo 0 9 crate
@@ -599,17 +523,11 @@ prop 102 38 eva_suit 0 0 crate
 prop 106 38 turret_dormant 0 0 crate
 prop 107 38 weapon_rack 0 0 crate
 prop 109 38 crate_red 0 0 crate
-prop 118 38 barrel_grey 0 0 crate
 prop 126 38 crate_small 0 0 crate
-prop 127 38 pipe_leak 0 0 crate
 prop 129 38 barrel_grey 0 0 crate
-prop 132 38 robot_sweeper 0 0 crate
 prop 133 38 crate_small 0 0 crate
-prop 134 38 toolbox 0 0 crate
 prop 136 38 battery_pack 0 0 crate
-prop 138 38 crate_small 0 0 crate
 prop 139 38 pipe_leak 0 0 crate
-prop 152 38 ration_crate 0 0 crate
 prop 176 38 kitchen_counter 0 0 crate
 prop 180 38 stove 0 0 crate
 prop 210 38 crate_long 0 0 crate
@@ -640,7 +558,6 @@ prop 69 39 trash_bin 0 0 crate
 prop 73 39 locker_grey 0 0 crate
 prop 88 39 crate_stack 0 0 crate
 prop 98 39 eva_suit 0 0 crate
-prop 118 39 barrel_blue 0 0 crate
 prop 176 39 toilet 0 0 crate
 prop 180 39 lamp_floor 0 0 crate
 prop 198 39 lamp_floor 0 0 crate
@@ -649,7 +566,6 @@ prop 202 39 vending_machine 0 0 crate
 prop 205 39 vending_off 0 0 crate
 prop 221 39 crate_med 0 0 crate
 prop 244 39 battery_pack 0 0 crate
-prop 260 39 railing_side 0 0 crate
 prop 34 40 barrel_blue 1 15 crate
 prop 41 40 crate_green 0 0 crate
 prop 53 40 barrel_toxic 0 0 crate
@@ -659,7 +575,6 @@ prop 66 40 vending_machine 0 0 crate
 prop 92 40 crate_orange 0 0 crate
 prop 98 40 suit_locker 0 0 crate
 prop 118 40 crate_small 0 0 crate
-prop 151 40 steam_vent 0 0 crate
 prop 161 40 bench 0 0 crate
 prop 169 40 food_dispenser 0 0 crate
 prop 176 40 sink_clean 0 0 crate
@@ -687,13 +602,11 @@ prop 98 41 console_weapons 0 0 crate
 prop 100 41 locker_red 0 0 crate
 prop 108 41 gas_red 0 0 crate
 prop 110 41 suit_locker 0 0 crate
-prop 151 41 robot_sweeper 0 0 crate
 prop 176 41 sofa 0 0 crate
 prop 180 41 locker_grey 0 0 crate
 prop 210 41 refiner 0 0 crate
 prop 228 41 eva_suit 0 0 crate
 prop 244 41 steam_vent 0 0 crate
-prop 259 41 cable_spool 0 0 crate
 prop 2 42 barrel_fuel 0 0 crate
 prop 32 42 turbine_fan 0 0 crate
 prop 34 42 turbine_fan 0 0 crate
@@ -701,33 +614,26 @@ prop 79 42 welding_sparks 0 0 crate
 prop 83 42 toolbox 0 0 crate
 prop 88 42 pallet 0 0 crate
 prop 119 42 steam_vent 0 0 crate
-prop 130 42 crate_small 0 0 crate
 prop 133 42 toolbox 0 0 crate
-prop 134 42 toolbox 0 0 crate
 prop 135 42 barrel_blue 0 0 crate
-prop 139 42 barrel_fuel 0 0 crate
 prop 140 42 toolbox 0 0 crate
-prop 143 42 barrel_grey 0 0 crate
 prop 216 42 crate_blue 0 0 crate
 prop 221 42 computer_tower 0 0 crate
 prop 228 42 welding_sparks 0 0 crate
 prop 79 43 cable_spool 0 0 crate
 prop 119 43 barrel_grey 0 0 crate
-prop 143 43 battery_pack 0 0 crate
 prop 151 43 valve_wheel 0 0 crate
 prop 176 43 - 0 0 bed
 prop 178 43 bath_shower 0 0 crate
 prop 180 43 - 0 0 bed
 prop 227 43 eva_suit 0 0 crate
 prop 228 43 cable_spool 0 0 crate
-prop 259 43 toolbox 0 0 crate
 prop 83 44 console_small 0 0 crate
 prop 91 44 cargo_net 0 11 crate
 prop 129 44 barrel_blue 0 0 crate
 prop 198 44 computer_on 0 0 crate
 prop 202 44 cable_spool 0 0 crate
 prop 203 44 server_rack 0 0 crate
-prop 244 44 toolbox 0 0 crate
 prop 259 44 steam_vent 0 0 crate
 prop 53 45 recycler 0 0 crate
 prop 64 45 robot_sweeper 0 0 crate
@@ -735,13 +641,9 @@ prop 65 45 water_cooler 0 0 crate
 prop 79 45 crate_med 0 0 crate
 prop 83 45 battery_pack 0 0 crate
 prop 101 45 water_cooler 0 0 crate
-prop 125 45 robot_sweeper 0 0 crate
 prop 134 45 crate_red 0 0 crate
-prop 137 45 barrel_grey 0 0 crate
 prop 142 45 barrel_grey 0 0 crate
-prop 144 45 battery_pack 0 0 crate
 prop 145 45 pipe_leak 0 0 crate
-prop 147 45 cable_spool 0 0 crate
 prop 148 45 crate_small 0 0 crate
 prop 159 45 specimen_embryo_live 0 0 crate
 prop 160 45 desk_terminal 0 0 crate
@@ -756,20 +658,15 @@ prop 190 45 fridge 0 0 crate
 prop 196 45 robot_sweeper 0 0 crate
 prop 41 46 teleporter_pad 0 10 crate
 prop 88 46 hand_cart 0 0 crate
-prop 118 46 railing_side 0 0 crate
 prop 121 46 valve_wheel 0 0 crate
-prop 123 46 cable_spool 0 0 crate
 prop 127 46 robot_sweeper 0 0 crate
-prop 132 46 ration_crate 0 0 crate
 prop 140 46 ration_crate 0 0 crate
-prop 142 46 barrel_grey 0 0 crate
 prop 159 46 containment_egg 0 0 crate
 prop 170 46 specimen_embryo 0 0 crate
 prop 196 46 server_rack_off 0 0 crate
 prop 204 46 computer_tower 0 0 crate
 prop 244 46 barrel_blue 0 0 crate
 prop 88 47 refiner 0 0 crate
-prop 129 47 toolbox 0 0 crate
 prop 143 47 steam_vent 0 0 crate
 prop 159 47 specimen_brain_live 0 0 crate
 prop 160 47 centrifuge_spin 0 0 crate
@@ -795,23 +692,14 @@ prop 204 47 server_rack_off 0 0 crate
 prop 210 47 vending_machine 0 0 crate
 prop 212 47 water_cooler 0 0 crate
 prop 214 47 trash_bin 0 0 crate
-prop 244 47 toolbox 0 0 crate
 prop 247 47 crate_small 0 0 crate
-prop 252 47 crate_small 0 0 crate
 prop 254 47 crate_small 0 0 crate
-prop 255 47 barrel_blue 0 0 crate
 prop 260 47 toolbox 0 0 crate
-prop 131 48 barrel_fuel 0 0 crate
 prop 244 48 railing_side 0 0 crate
-prop 251 48 barrel_grey 0 0 crate
 prop 252 48 crate_med 0 0 crate
-prop 260 48 battery_pack 0 0 crate
 prop 129 49 robot_sweeper 0 0 crate
-prop 143 49 barrel_blue 0 0 crate
 prop 246 49 steam_vent 0 0 crate
-prop 251 49 cable_spool 0 0 crate
 prop 255 49 crate_small 0 0 crate
-prop 260 49 railing_side 0 0 crate
 prop 41 50 guitar 0 0 crate
 prop 42 50 cat_bed 0 0 crate
 prop 43 50 trash_bin 0 0 crate
@@ -830,9 +718,7 @@ prop 107 50 bath_shower 0 0 crate
 prop 108 50 bunk_stack 0 0 crate
 prop 109 50 kitchen_counter 0 0 crate
 prop 129 50 robot_sweeper 0 0 crate
-prop 132 50 toolbox 0 0 crate
 prop 243 50 valve_wheel 0 0 crate
-prop 255 50 barrel_blue 0 0 crate
 prop 53 51 locker_grey 0 0 crate
 prop 59 51 stretcher 0 0 crate
 prop 60 51 wheelchair 0 0 crate
@@ -843,19 +729,13 @@ prop 73 51 locker_grey 0 0 crate
 prop 98 51 bed_double 0 0 crate
 prop 110 51 fridge 0 0 crate
 prop 131 51 pipe_leak 0 0 crate
-prop 134 51 cable_spool 0 0 crate
 prop 135 51 robot_sweeper 0 0 crate
-prop 138 51 barrel_grey 0 0 crate
 prop 139 51 cable_spool 0 0 crate
-prop 142 51 toolbox 0 0 crate
 prop 243 51 barrel_fuel 0 0 crate
-prop 250 51 cable_spool 0 0 crate
 prop 255 51 cable_spool 0 0 crate
-prop 259 51 crate_red 0 0 crate
 prop 59 52 med_bed 0 0 crate
 prop 64 52 cryo_pod_open 0 0 crate
 prop 246 52 toolbox 0 0 crate
-prop 255 52 barrel_grey 0 0 crate
 prop 41 53 - 0 0 bed
 prop 43 53 planter_berries 0 0 crate
 prop 46 53 plant_tree 0 0 crate
@@ -880,19 +760,12 @@ prop 107 53 sink_clean 0 0 crate
 prop 108 53 lamp_floor 0 0 crate
 prop 110 53 - 0 0 bed
 prop 253 53 crate_red 0 0 crate
-prop 256 53 barrel_grey 0 0 crate
 prop 258 53 barrel_grey 0 0 crate
-prop 260 53 valve_wheel 0 0 crate
 prop 244 54 toolbox 0 0 crate
-prop 245 54 railing_side 0 0 crate
 prop 246 54 toolbox 0 0 crate
-prop 247 54 barrel_blue 0 0 crate
 prop 260 54 robot_sweeper 0 0 crate
-prop 250 55 barrel_grey 0 0 crate
 prop 251 55 railing_side 0 0 crate
-prop 252 55 robot_sweeper 0 0 crate
 prop 253 55 barrel_grey 0 0 crate
-prop 254 55 battery_pack 0 0 crate
 prop 255 55 steam_vent 0 0 crate
 wall 145 1 sign_deck_1 0 0
 wall 148 1 sign_deck_2 0 0
@@ -1244,11 +1117,11 @@ decal 256 10 warning_strip 0 0
 decal 52 11 rug_round 0 0
 decal 265 11 oil_stain 0 0
 decal 326 11 oil_stain 0 0
-decal 79 12 floor_decal_arrow 0 0
 decal 92 12 oil_stain 0 0
 decal 264 12 cable_floor 0 0
 decal 281 12 rug_round 0 0
 decal 324 12 oil_stain 0 0
+decal 69 13 floor_decal_arrow 0 0
 decal 86 13 oil_stain 0 0
 decal 105 13 rug_round 0 0
 decal 239 13 warning_strip 0 0
@@ -1273,7 +1146,7 @@ decal 150 18 warning_strip 0 0
 decal 277 18 rug_round 0 0
 decal 292 18 rug_round 0 0
 decal 295 18 rug_round 0 0
-decal 79 19 floor_decal_arrow 0 0
+decal 69 19 floor_decal_arrow 0 12
 decal 161 19 rug_round 0 0
 decal 202 19 oil_stain 0 0
 decal 211 19 rug_round 0 0
@@ -1346,7 +1219,6 @@ decal 211 32 floor_number 0 0
 decal 284 32 oil_stain 0 0
 decal 294 32 rug_round 0 0
 decal 51 33 robot_drone 0 0
-decal 54 33 floor_decal_arrow 0 0
 decal 120 33 cable_floor 0 0
 decal 125 33 warning_strip 0 0
 decal 127 33 oil_stain 0 0
@@ -1362,7 +1234,6 @@ decal 178 34 rug_round 0 0
 decal 183 34 floor_decal_arrow 0 0
 decal 194 34 robot_drone 0 0
 decal 301 34 floor_decal_arrow 0 0
-decal 55 35 floor_decal_arrow 0 0
 decal 118 35 warning_strip 0 0
 decal 119 35 oil_stain 0 0
 decal 136 35 cable_floor 0 0

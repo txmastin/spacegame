@@ -41,6 +41,9 @@ void people_generate(void);
 void people_apply_layout(void);
 
 int     people_count(void);
+// Port Development's liaison in Kestrel Port's Hub, who offers its ore
+// contracts in person; -1 if there is none (dead, or not in this world).
+int     people_development_contact(void);
 Person* people_get(int index);
 
 /* ---- the day: who is where, and on the move ----

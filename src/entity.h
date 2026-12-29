@@ -4,6 +4,7 @@
 #include <SDL2/SDL.h>
 #include "ore.h"
 #include "pixel.h"
+#include "vec3.h"
 
 
 /****** Stars ******/
@@ -19,12 +20,17 @@ typedef struct {
 
 /****** Player Ship ******/
 typedef struct {
-    float x, y;
-    float vx, vy;
+    float x, y, z;          // (x, y) the hull's corner, as ever; z its height
+    float vx, vy, vz;
     float ax, ay;
     int width, height;
     float thrust;
     float damping;
+    /* Which way it faces: forward and up, unit and at right angles (right is
+       up x forward). `angle` is the heading of forward across the old plane,
+       kept for what only needs a compass bearing. */
+    Vec3 fwd, up;
+    Vec3 rot;               // Newtonian turn rates kept between frames: pitch, yaw, roll (rad/frame)
     float angle;
     float spin;             // angular velocity, rad/frame (Newtonian model only)
     int pirates_eliminated;
@@ -43,8 +49,8 @@ typedef struct {
 #define ASTEROID_MAX_VERTICES 16
 
 typedef struct {
-    float x, y;
-    float vx, vy;
+    float x, y, z;
+    float vx, vy, vz;
     float radius;
     int hits_required;
     int hits_taken;
@@ -70,8 +76,8 @@ typedef struct {
 // Debris thrown off a shattered asteroid. Carries the material the rock used to
 // hand over directly, and must be flown into (or fetched by a rover) to be collected.
 typedef struct {
-    float x, y;
-    float vx, vy;
+    float x, y, z;
+    float vx, vy, vz;
     float radius;
     OreType ore;         // what this shard is made of, and what colours it
     int   amount;        // units of that ore
@@ -85,15 +91,19 @@ typedef struct {
 // between rocks with their lasers running. Purely ambient: they take no damage,
 // collide with nothing, and never consume the ore they appear to be cutting.
 typedef struct {
-    float x, y;
-    float vx, vy;
-    float angle;
+    float x, y, z;
+    float vx, vy, vz;
+    float angle;          // heading across the old plane
+    float pitch;          // and how far its nose is above (+) or below it
     SDL_Color color;      // random livery, so each is recognisable
     int fleet;            // whose design (FleetArt): any, at random
     int art;              // which hull of that line it flies
     int flashy;           // rare: its paint bright, as it came (sprite_flashy)
     int health;
     int max_health;
+    int shield, max_shield;   // some carry one (damage.h)
+    Uint32 shield_hit_at, shield_tick;
+    int shield_seen;          // shown only once you have hit it
     int alive;
     int target;           // asteroid it is working, or -1
     Uint32 retarget_at;   // when it gets bored and picks another
@@ -103,9 +113,9 @@ typedef struct {
 
 /****** Projectile ******/
 typedef struct {
-    float x, y;
-    float vx, vy;
-    float angle;
+    float x, y, z;
+    float vx, vy, vz;
+    float angle;         // heading across the old plane, for its sprite's nose
     int alive;
     int owner;
     int fleet;           // whose line fired it, and so what it looks like
@@ -123,6 +133,7 @@ typedef struct {
     float reach;         // added to the target's hit radius (a wide wave)
     int stun_ms;         // stalls what it hits
     int detonate;        // set to go off where it is, this frame
+    int energy;          // 1: energy (DAMAGE_ENERGY), 0: ballistic
 } Projectile;
 
 
@@ -130,7 +141,13 @@ typedef struct {
 
 // Radius used for shots and mining beams striking an enemy: 16 art pixels,
 // about a light hull's body, at the shared pixel scale.
-#define ENEMY_HIT_RADIUS (16.0f * PIXEL_SCALE)
+/* The spheres things are hit as, kept inside what is drawn: a shot that
+   looks like a miss is one. A ship's hull, yours (seen from the cockpit, a
+   small ball round the eye), and a rock's lumpy stone inside the circle its
+   art is scaled to. */
+#define ENEMY_HIT_RADIUS (10.0f * PIXEL_SCALE)
+#define PLAYER_HIT_RADIUS 10.0f
+#define ROCK_HIT(r) ((r) * 0.78f)
 
 /* Combat balance. The cannon is the weapon; the mining laser can finish a
    pirate but takes long enough that it is a last resort, not a flyby. */
@@ -143,19 +160,22 @@ typedef struct {
 #define ENEMY_CRIPPLE_FRACTION 0.35f
 #define CANNON_DAMAGE          34   // three shots, ~0.45s of sustained fire
 #define MINING_BEAM_DAMAGE      5
-#define MINING_BEAM_TICK_MS   200   // so ~4s of held beam on a basic pirate
+#define MINING_BEAM_TICK_MS   200   // a Mk1 takes ~13s of held beam on a basic pirate
 
 /* By laser size (index 0 unused): a bigger laser cuts rock and hulls faster.
    A small one is what every laser was before parts had sizes. */
 static const int MINING_CUT_MS[4]      = { 1000, 1000, 700, 480 };
-static const int MINING_BEAM_HURTS[4]  = { 5, 5, 8, 12 };
+/* What it does to a ship or a port, a tick at a time: a cutting tool, not a
+   gun -- it reaches far and never misses, so it has to be weak. */
+static const int MINING_BEAM_HURTS[4]  = { 2, 2, 4, 6 };
 
 /* Beam lasers, by size: how far, and what each tick of a burst does. */
 static const float BEAM_LASER_RANGE[4] = { 0, 420, 480, 540 };
 static const int   BEAM_LASER_HURTS[4] = { 0, 15, 22, 32 };
 #define BEAM_LASER_TICK_MS 50
-#define ENEMY_SHOT_DAMAGE      14   // pirate rounds against your hull
 #define NPC_MINER_HEALTH       70   // civilian hulls are not built for this
+#define NPC_MINER_SHIELD       30   // the one in three that carries one
+#define POLICE_SHIELD_SHARE  0.55f  // the law's are better kept
 
 /* Ramming. Damage scales with how fast you were closing on the rock, above a
    threshold that lets you nudge and drift against one without harm. */
@@ -176,9 +196,10 @@ typedef enum {
 } ShipFaction;
 
 typedef struct {
-    float x, y;
-    float vx, vy;
-    float angle;
+    float x, y, z;
+    float vx, vy, vz;
+    float angle;         // heading across the old plane
+    float pitch;         // and how far its nose is above (+) or below it
     float speed;
     Uint32 last_shot_time;
     int alive;
@@ -186,6 +207,9 @@ typedef struct {
     EnemyType type;
     int health;
     int max_health;
+    int shield, max_shield;   // taken before the hull (damage.h)
+    Uint32 shield_hit_at, shield_tick;
+    int shield_seen;          // shown only once you have hit it
     ShipFaction faction;
     SDL_Color color;
     int fleet;           // whose design (FleetArt): anyone's, for any role
@@ -193,9 +217,15 @@ typedef struct {
     int flashy;          // rare: its paint bright, as it came (sprite_flashy)
     float spin;          // radians a frame, once crippled
     unsigned bounty_id;  // a named pirate's contract (Mission.id); 0 for anyone else
+    int rank;            // a pirate's threat, 1..5 (spawn.h's PirateRank); 0 counts as 1
     Uint32 stun_until;   // stalled (ion, EMP) until then: drifts and holds fire
     float jet_last[3];      // last frame's velocity and heading, to tell what its thrusters did
     float jet[3];           // forward, side, turn, -1..1, for drawing them
+    int ai_mode;            // what it is about, flying like a plane (anim.c): EnemyAi
+    Uint32 ai_until;        // when that runs out
+    Vec3 ai_dir;            // the way it breaks off, while it does
+    Vec3 jink_dir;          // the way it is jinking, while it is
+    Uint32 jink_until;      // jinking till then; resting till jink_until + ENEMY_JINK_REST_MS
 } Enemy;
 
 #endif

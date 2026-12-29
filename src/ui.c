@@ -1,7 +1,10 @@
 #include "tap.h"
 #include "cave.h"
+#include "lock.h"
 #include "world.h"
 #include "ui.h"
+#include "retro.h"
+#include "docking.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -38,17 +41,42 @@ static int station_pitch(TTF_Font* font) {
     return TTF_FontHeight(font) + STATION_ROW_GAP;
 }
 
+int ui_narrow(void)      { return VIEW_WIDTH < UI_NARROW_BELOW; }
+int ui_panel_x(void)     { return ui_narrow() ? STATION_PAD : STATION_PANEL_X; }
+int ui_panel_min_w(void) { return ui_narrow() ? VIEW_WIDTH - STATION_PAD * 2 : STATION_PANEL_MIN_W; }
+
+static int panel_bottom = 0;
+int ui_panel_bottom(void) { return panel_bottom; }
+
 static SDL_Rect station_frame(SDL_Renderer* renderer, TTF_Font* font,
                               int x, int y, int content_width, int rows,
                               int min_width) {
     int width = content_width + STATION_PAD * 2;
     if (width < min_width) width = min_width;
+    // A narrow view: never past its right edge.
+    if (ui_narrow() && x + width > VIEW_WIDTH - STATION_PAD) width = VIEW_WIDTH - STATION_PAD - x;
 
     SDL_Rect rect = { x, y, width,
                       rows * station_pitch(font) + STATION_PAD * 2 };
 
     skin_panel(renderer, rect, SKIN_CARD, 255);
+    panel_bottom = rect.y + rect.h;
     return rect;
+}
+
+/* A panel at the top of the screen with more rows than fit under it shows a
+   window of them that follows the cursor. `extra` is the rows the panel
+   spends on its title and the like. Returns how many show; *first, the top. */
+static int list_window(TTF_Font* font, int count, int selected, int extra, int* first) {
+    int fit = (VIEW_HEIGHT - 40 - STATION_PANEL_Y - STATION_PAD * 2) / station_pitch(font) - extra;
+    if (fit < 4) fit = 4;
+    *first = 0;
+    if (count <= fit) return count;
+    int f = (selected >= 0 ? selected : 0) - fit / 2;
+    if (f > count - fit) f = count - fit;
+    if (f < 0) f = 0;
+    *first = f;
+    return fit;
 }
 
 #define UI_PADDING 8
@@ -56,7 +84,7 @@ static SDL_Rect station_frame(SDL_Renderer* renderer, TTF_Font* font,
 
 static const SDL_Color COLOR_WHITE   = { 255, 255, 255, 255 };
 static const SDL_Color COLOR_DIM     = { 130, 130, 130, 255 };
-static const SDL_Color COLOR_ACCENT  = { 120, 240, 220, 255 };   // SKIN_ACCENT
+static const SDL_Color COLOR_ACCENT  = { 220, 232, 255, 255 };   // SKIN_ACCENT
 static const SDL_Color COLOR_CREDITS = { 255, 220, 120, 255 };
 static const SDL_Color COLOR_UNAFFORDABLE = { 170, 80, 80, 255 };
 static const SDL_Color COLOR_MISSION     = { 255, 205, 100, 255 };   // a line about a mission, chosen
@@ -134,6 +162,11 @@ static CachedText* text_texture(SDL_Renderer* renderer, TTF_Font* font, const ch
 int draw_text(SDL_Renderer* renderer, TTF_Font* font, const char* text,
               int x, int y, SDL_Color color, int strike) {
     if (!text || !text[0]) return TTF_FontHeight(font);
+    if (retro_hold_text(renderer, font, text, x, y, color, strike)) {   // drawn sharp over the filter
+        int w = 0, h = 0;
+        TTF_SizeText(font, text, &w, &h);
+        return h;
+    }
     CachedText* c = text_texture(renderer, font, text, color);
     SDL_Texture* texture = NULL;
     SDL_Surface* surface = NULL;
@@ -453,12 +486,47 @@ void draw_cargo_panel(SDL_Renderer* renderer, TTF_Font* font, int x, int y) {
     }
 }
 
+/* A narrow view's columns for a three-part row (label, value, status): as wide
+   as what is in them, the labels cut short only if the rest won't fit.
+   `room` is the text's width in pixels. The whole width keeps its fixed ones. */
+static void narrow_columns(TTF_Font* font, int room, const char* const labels[], const char* const values[],
+                           const char* const statuses[], int count, int* label_w, int* value_w) {
+    int lw = 0, vw = 0, sw = 0;
+    for (int i = 0; i < count; i++) {
+        if (!labels[i]) continue;   // a header: not in the columns
+        int l = (int)strlen(labels[i]), v = (int)strlen(values[i]), st = (int)strlen(statuses[i]);
+        if (l > lw) lw = l;
+        if (v > vw) vw = v;
+        if (st > sw) sw = st;
+    }
+    int fits = room / text_width(font, "M");
+    if (lw + vw + sw + 2 > fits) lw = fits - vw - sw - 2;
+    if (lw < 12) lw = 12;
+    *label_w = lw;
+    *value_w = vw;
+}
+
 void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
                         const char* title, const char* blurb, int selected) {
     int count = contracts_row_count();
 
     char header[96];
     snprintf(header, sizeof(header), "%s", title);
+
+    // The columns: fixed on the whole width; in a narrow view, to fit it.
+    int label_w = 40, value_w = 14;
+    if (ui_narrow()) {
+        const char* labels[CONTRACT_MAX_ROWS], *values[CONTRACT_MAX_ROWS], *statuses[CONTRACT_MAX_ROWS];
+        for (int i = 0; i < count; i++) {
+            const ContractRow* row = contracts_get_row(i);
+            int header = row->kind == CONTRACT_ROW_HEADER;
+            labels[i] = header ? NULL : row->label;
+            values[i] = row->value;
+            statuses[i] = row->status;
+        }
+        int room = ui_panel_min_w() - STATION_PAD * 2 - text_width(font, "> ") - icon_column(font);
+        narrow_columns(font, room, labels, values, statuses, count, &label_w, &value_w);
+    }
 
     char lines[CONTRACT_MAX_ROWS][192];
     for (int i = 0; i < count; i++) {
@@ -467,8 +535,8 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
         if (row->kind == CONTRACT_ROW_HEADER)
             snprintf(lines[i], sizeof(lines[i]), "  %s", row->label);
         else
-            snprintf(lines[i], sizeof(lines[i]), "%-40s %-14s %s",
-                     row->label, row->value, row->status);
+            snprintf(lines[i], sizeof(lines[i]), "%-*.*s %-*s %s",
+                     label_w, ui_narrow() ? label_w : 999, row->label, value_w, row->value, row->status);
     }
 
     int lead = text_width(font, "> ");   // the cursor's column
@@ -480,8 +548,9 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
         if (w > max_width) max_width = w;
     }
 
-    SDL_Rect bg_rect = station_frame(renderer, font, STATION_PANEL_X, STATION_PANEL_Y,
-                                     max_width, count + 3, STATION_PANEL_MIN_W);
+    int first, shown = list_window(font, count, selected, 3, &first);
+    SDL_Rect bg_rect = station_frame(renderer, font, ui_panel_x(), STATION_PANEL_Y,
+                                     max_width, shown + 3, ui_panel_min_w());
     int pitch = station_pitch(font);
     int text_x = bg_rect.x + STATION_PAD;
     int text_y = bg_rect.y + STATION_PAD;
@@ -492,14 +561,18 @@ void draw_mission_board(SDL_Renderer* renderer, TTF_Font* font,
     text_y += pitch + STATION_ROW_GAP;
 
     tap_group(selected, TAP_LIST, 1, 0);
-    for (int i = 0; i < count; i++) {
+    for (int i = first; i < first + shown; i++) {
         const ContractRow* row = contracts_get_row(i);
+        // More above or below, marked in the cursor's margin.
+        if (i != selected && ((i == first && first > 0) || (i == first + shown - 1 && i < count - 1)))
+            draw_text(renderer, font, i == first ? "^" : "v", text_x, text_y, COLOR_DIM, 0);
 
         SDL_Color color = COLOR_WHITE;
         if (row->kind == CONTRACT_ROW_HEADER)   color = COLOR_ACCENT;
         else if (row->kind == CONTRACT_ROW_BOUNTY)
             color = row->affordable ? COLOR_CREDITS : COLOR_UNAFFORDABLE;
-        else if (row->kind == CONTRACT_ROW_SELL)  color = COLOR_CREDITS;
+        else if (row->kind == CONTRACT_ROW_SELL || row->kind == CONTRACT_ROW_TURN_IN)
+            color = COLOR_CREDITS;
         else if (row->tinted)                   color = ore_color(row->ore);
         if (!row->selectable && row->kind != CONTRACT_ROW_HEADER) {
             // Dim anything that cannot be acted on right now.
@@ -531,6 +604,20 @@ static void draw_hangar_panel(SDL_Renderer* renderer, TTF_Font* font,
 
     const char* header = title;
 
+    // The columns: fixed on the whole width; in a narrow view, to fit it.
+    int label_w = 22, value_w = 16;
+    if (ui_narrow()) {
+        const char* labels[HANGAR_MAX_ROWS], *values[HANGAR_MAX_ROWS], *statuses[HANGAR_MAX_ROWS];
+        for (int i = 0; i < count; i++) {
+            const HangarRow* row = hangar_get_row(i);
+            labels[i] = row->kind == HANGAR_ROW_HEADER ? NULL : row->label;
+            values[i] = row->value;
+            statuses[i] = row->status;
+        }
+        int room = ui_panel_min_w() - STATION_PAD * 2 - text_width(font, "> ") - icon_column(font);
+        narrow_columns(font, room, labels, values, statuses, count, &label_w, &value_w);
+    }
+
     char lines[HANGAR_MAX_ROWS][128];
     for (int i = 0; i < count; i++) {
         const HangarRow* row = hangar_get_row(i);
@@ -538,8 +625,8 @@ static void draw_hangar_panel(SDL_Renderer* renderer, TTF_Font* font,
         if (row->kind == HANGAR_ROW_HEADER) {
             snprintf(lines[i], sizeof(lines[i]), "  %s", row->label);
         } else {
-            snprintf(lines[i], sizeof(lines[i]), "%-22s %-16s %s",
-                     row->label, row->value, row->status);
+            snprintf(lines[i], sizeof(lines[i]), "%-*.*s %-*s %s",
+                     label_w, ui_narrow() ? label_w : 999, row->label, value_w, row->value, row->status);
         }
     }
 
@@ -554,9 +641,10 @@ static void draw_hangar_panel(SDL_Renderer* renderer, TTF_Font* font,
         if (w > max_width) max_width = w;
     }
 
-    SDL_Rect bg_rect = station_frame(renderer, font, STATION_PANEL_X, STATION_PANEL_Y,
-                                     max_width, count + (tabs ? 3 : 2),
-                                     STATION_PANEL_MIN_W);
+    int first, shown = list_window(font, count, selected, tabs ? 3 : 2, &first);
+    SDL_Rect bg_rect = station_frame(renderer, font, ui_panel_x(), STATION_PANEL_Y,
+                                     max_width, shown + (tabs ? 3 : 2),
+                                     ui_panel_min_w());
     int pitch = station_pitch(font);
     int text_x = bg_rect.x + STATION_PAD;
     int text_y = bg_rect.y + STATION_PAD;
@@ -570,8 +658,10 @@ static void draw_hangar_panel(SDL_Renderer* renderer, TTF_Font* font,
     }
 
     tap_group(selected, TAP_LIST, 1, 0);
-    for (int i = 0; i < count; i++) {
+    for (int i = first; i < first + shown; i++) {
         const HangarRow* row = hangar_get_row(i);
+        if (i != selected && ((i == first && first > 0) || (i == first + shown - 1 && i < count - 1)))
+            draw_text(renderer, font, i == first ? "^" : "v", text_x, text_y, COLOR_DIM, 0);
 
         SDL_Color color = COLOR_WHITE;
         if (row->kind == HANGAR_ROW_HEADER)      color = COLOR_ACCENT;
@@ -634,7 +724,7 @@ void draw_fleet_screen(SDL_Renderer* renderer, TTF_Font* font, int selected) {
     // A big fleet is a lot of names. Close the gaps between them rather than
     // letting the strip push the panel off the side of the screen.
     char tabs[512];
-    int room = STATION_PANEL_MIN_W - STATION_PAD * 2;
+    int room = ui_panel_min_w() - STATION_PAD * 2;
 
     for (int gap = 3; gap >= 1; gap--) {
         snprintf(tabs, sizeof(tabs), "  ");
@@ -661,7 +751,7 @@ void draw_list_screen(SDL_Renderer* renderer, TTF_Font* font, const char* title,
 
 // Set while a dialogue box draws: the panel goes at the foot of the screen.
 static int list_at_bottom = 0;
-static int dialog_top = VIEW_HEIGHT;   // where the last one's top edge fell
+static int dialog_top = SCREEN_HEIGHT;   // where the last one's top edge fell
 
 int ui_dialog_top(void) { return dialog_top; }
 
@@ -674,6 +764,40 @@ void draw_dialog_screen(SDL_Renderer* renderer, TTF_Font* font, const char* titl
     draw_list_screen_icons(renderer, font, title, intro, intro_count, lines, NULL, count, selected, NULL);
     list_mission = NULL;
     list_at_bottom = 0;
+}
+
+/* `text` broken at its spaces into lines no wider than `room` pixels, at most
+   `max` of them, into `out`. Returns how many. A word too long for a line
+   gets one to itself. */
+static int wrap_to(TTF_Font* font, const char* text, int room, char out[][160], int max) {
+    int n = 0;
+    const char* p = text;
+    while (*p && n < max) {
+        char line[160] = "";
+        int len = 0;
+        const char* next = p;
+        for (;;) {
+            const char* end = next;
+            while (*end && *end != ' ') end++;
+            char trial[160];
+            int add = (int)(end - next);
+            if (len + (len ? 1 : 0) + add >= (int)sizeof(trial)) break;
+            snprintf(trial, sizeof(trial), "%s%s%.*s", line, len ? " " : "", add, next);
+            if (len && text_width(font, trial) > room) break;
+            snprintf(line, sizeof(line), "%s", trial);
+            len = (int)strlen(line);
+            next = end;
+            while (*next == ' ') next++;
+            if (!*next) break;
+        }
+        if (next == p) {   // nothing fitted at all: take what there is
+            snprintf(line, sizeof(line), "%.159s", p);
+            next = p + strlen(line);
+        }
+        snprintf(out[n++], 160, "%s", line);
+        p = next;
+    }
+    return n;
 }
 
 void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* title,
@@ -698,6 +822,23 @@ void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* 
                  : (i == count - 1 && first + count < total) ? "v" : "";
     }
 
+    /* A narrow view: an intro line too long for it is wrapped at its spaces,
+       and a footer too, so nothing runs off the panel's side. */
+    char narrow_text[UI_LIST_MAX + 3][160];
+    const char* narrow_intro[UI_LIST_MAX];
+    int footer_lines = 1;
+    if (ui_narrow()) {
+        int room = ui_panel_min_w() - STATION_PAD * 2, n = 0;
+        for (int i = 0; i < intro_count; i++) n += wrap_to(font, intro[i], room, narrow_text + n, UI_LIST_MAX - n);
+        for (int i = 0; i < n; i++) narrow_intro[i] = narrow_text[i];
+        intro = narrow_intro;
+        intro_count = n;
+        if (footer && text_width(font, footer) > room) {
+            footer_lines = wrap_to(font, footer, room, narrow_text + UI_LIST_MAX, 3);
+            footer = narrow_text[UI_LIST_MAX];
+        }
+    }
+
     int lead = text_width(font, "> ") + (icons ? icon_column(font) : 0);
     int max_width = text_width(font, title);
     for (int i = 0; i < intro_count; i++) {
@@ -714,22 +855,23 @@ void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* 
         int w = lead + text_width(font, lines[first + i]) + tail_w;
         if (w > max_width) max_width = w;
     }
-    if (footer) {
-        int w = text_width(font, footer);
+    for (int i = 0; footer && i < footer_lines; i++) {
+        int w = text_width(font, i ? narrow_text[UI_LIST_MAX + i] : footer);
         if (w > max_width) max_width = w;
     }
 
-    int body = count + (intro_count ? intro_count + 1 : 0) + (footer ? 2 : 0);
-    int px = STATION_PANEL_X, py = STATION_PANEL_Y;
+    int body = count + (intro_count ? intro_count + 1 : 0) + (footer ? 1 + footer_lines : 0);
+    int px = ui_panel_x(), py = STATION_PANEL_Y;
     if (list_at_bottom) {
         // Centred, its foot a little above the screen's.
         int w = max_width + STATION_PAD * 2;
-        if (w < STATION_PANEL_MIN_W) w = STATION_PANEL_MIN_W;
+        if (w < ui_panel_min_w()) w = ui_panel_min_w();
+        if (w > VIEW_WIDTH - STATION_PAD * 2) w = VIEW_WIDTH - STATION_PAD * 2;
         px = (VIEW_WIDTH - w) / 2;
         py = VIEW_HEIGHT - 36 - ((body + 2) * station_pitch(font) + STATION_PAD * 2);
         dialog_top = py;
     }
-    SDL_Rect bg_rect = station_frame(renderer, font, px, py, max_width, body + 2, STATION_PANEL_MIN_W);
+    SDL_Rect bg_rect = station_frame(renderer, font, px, py, max_width, body + 2, ui_panel_min_w());
     int pitch = station_pitch(font);
     int text_x = bg_rect.x + STATION_PAD;
     int text_y = bg_rect.y + STATION_PAD;
@@ -768,7 +910,8 @@ void draw_list_screen_icons(SDL_Renderer* renderer, TTF_Font* font, const char* 
 
     if (footer) {
         text_y += pitch;
-        draw_text(renderer, font, footer, text_x, text_y, COLOR_DIM, 0);
+        for (int i = 0; i < footer_lines; i++, text_y += pitch)
+            draw_text(renderer, font, i ? narrow_text[UI_LIST_MAX + i] : footer, text_x, text_y, COLOR_DIM, 0);
     }
 }
 
@@ -842,15 +985,30 @@ static void draw_map_marker(SDL_Renderer* renderer, TTF_Font* small, const Playe
                             float ship_x, float ship_y) {
     // Through the camera, so the mark follows the place when the view is pinned.
     float sx, sy;
-    camera_world_to_screen(player->angle, wx, wy, &sx, &sy);
-    float dx = wx - ship_x, dy = wy - ship_y;
-    int distance = (int)sqrtf(dx * dx + dy * dy);
+    camera_world_to_screen(wx, wy, 0.0f, &sx, &sy);   // places sit at height 0
+    float dx = wx - ship_x, dy = wy - ship_y, dz = 0.0f - player->z;
+    int distance = (int)sqrtf(dx * dx + dy * dy + dz * dz);
     const SDL_Color gold = color;
 
     const int edge = 60;
     if (sx > edge && sx < VIEW_WIDTH - edge && sy > edge && sy < VIEW_HEIGHT - edge) {
+        /* `lift` is how far above the place, in the world, the name sits:
+           through the camera, so it hugs a far port as close as a near one. */
+        CameraProjection here;
+        if (camera_project(wx, wy, 0.0f, &here)) {
+            float above = lift * here.scale;
+            if (above < 14.0f) above = 14.0f;
+            if (above > 420.0f) above = 420.0f;
+            lift = (int)above + 2 * TTF_FontHeight(small) + 2;   // the name, and its range under
+        }
         int w = text_width(small, name);
         draw_text(renderer, small, name, (int)sx - w / 2, (int)sy - lift, gold, 0);
+        // How far, on the line under the name.
+        char range[24];
+        snprintf(range, sizeof(range), "%dm", distance);
+        int rw = text_width(small, range);
+        SDL_Color dim = { gold.r, gold.g, gold.b, (Uint8)(gold.a * 3 / 4) };
+        draw_text(renderer, small, range, (int)sx - rw / 2, (int)sy - lift + TTF_FontHeight(small), dim, 0);
         return;
     }
 
@@ -936,23 +1094,30 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
                         world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 120, 230, 255, 255 },
                         (int)CAVE_RADIUS + 28, ship_x, ship_y);
 
-    int dock = station_dock_target(player);
-    int landing = dock < 0 ? cave_landing_here(ship_x, ship_y) : 0;
+    int landing = cave_landing_here(ship_x, ship_y);
+    int y = 130;   // up on the canopy, clear of whatever you are flying at
     if (landing) {
-        char prompt[64];
-        snprintf(prompt, sizeof(prompt), "%s  %s", input_controller_connected() ? "A" : "E",
-                 landing == CAVE_LANDING_HIDEOUT ? "LAND AT THE HIDEOUT" : "LAND ON THE ASTEROID");
-        int w = text_width(font, prompt);
-        draw_text(renderer, font, prompt, (VIEW_WIDTH - w) / 2, VIEW_HEIGHT / 2 + 70, COLOR_ACCENT, 0);
+        const char* prompt = landing == CAVE_LANDING_HIDEOUT ? "LAND AT THE HIDEOUT" : "LAND ON THE ASTEROID";
+        draw_text(renderer, font, prompt, (VIEW_WIDTH - text_width(font, prompt)) / 2, y, COLOR_ACCENT, 0);
+        y += TTF_FontHeight(font) + 4;
     }
-    if (dock >= 0) {
-        char prompt[96];
-        snprintf(prompt, sizeof(prompt), "%s  DOCK AT %s",
-                 input_controller_connected() ? "A" : "E", station_name(dock));
-
-        int w = text_width(font, prompt);
-        draw_text(renderer, font, prompt,
-                  (VIEW_WIDTH - w) / 2, VIEW_HEIGHT / 2 + 70, COLOR_ACCENT, 0);
+    // Docking (docking.c): what the port says, and while flying its lane,
+    // your speed against its limit.
+    SDL_Color c;
+    const char* said = docking_message(&c);
+    if (said) {
+        int sx = (VIEW_WIDTH - text_width(font, said)) / 2;
+        draw_text(renderer, font, said, sx + 2, y + 2, (SDL_Color){ 0, 0, 0, 200 }, 0);   // over the gates' glow
+        draw_text(renderer, font, said, sx, y, c, 0);
+        y += TTF_FontHeight(font) + 4;
+    }
+    if (!docking_active() && !landing && !said) {
+        int port = docking_can_request(player);
+        if (port >= 0) {
+            char line[64];
+            snprintf(line, sizeof(line), "REQUEST DOCKING AT %s", station_name(port));
+            draw_text(renderer, font, line, (VIEW_WIDTH - text_width(font, line)) / 2, y, COLOR_ACCENT, 0);
+        }
     }
 }
 
@@ -1071,7 +1236,7 @@ void draw_install_prompt(SDL_Renderer* renderer, TTF_Font* font,
     // Centred over the panel it interrupts, so it reads as a modal.
     int width = content + STATION_PAD * 4;
     int height = pitch * 4 + STATION_PAD * 2;
-    SDL_Rect rect = { STATION_PANEL_X + 120, STATION_PANEL_Y + 160, width, height };
+    SDL_Rect rect = { ui_panel_x() + (ui_narrow() ? 0 : 120), STATION_PANEL_Y + 160, width, height };
 
     skin_panel(renderer, rect, SKIN_CARD, 255);
 
@@ -1231,10 +1396,11 @@ void draw_tabbed_screen(SDL_Renderer* renderer, TTF_Font* font, const char* titl
 
 /* ---- an open book: the journal ---- */
 
-#define BOOK_W        1560
-#define BOOK_H         860
+// A narrow view (split screen) opens the book to one page, the view's width.
+#define BOOK_W        (ui_narrow() ? VIEW_WIDTH - STATION_PAD * 2 : 1560)
+#define BOOK_H         (ui_narrow() ? 780 : 860)   // narrow: its footer clear of the hint
 #define BOOK_X        ((VIEW_WIDTH - BOOK_W) / 2)
-#define BOOK_Y         140
+#define BOOK_Y         (ui_narrow() ? 180 : 140)   // narrow: under the top bar's two lines
 #define BOOK_COVER      18     // the cover showing round the pages
 #define BOOK_MARGIN     56     // text in from a page's edges
 #define BOOK_TOP        50
@@ -1265,7 +1431,11 @@ static void fill_round_rect(SDL_Renderer* r, SDL_Rect box, int radius, SDL_Color
 }
 
 // A page's width for text, and its lines.
-int ui_book_page_width(void) { return BOOK_W / 2 - BOOK_COVER - BOOK_MARGIN * 2; }
+int ui_book_pages(void) { return ui_narrow() ? 1 : 2; }
+int ui_book_page_width(void) {
+    if (ui_book_pages() == 1) return BOOK_W - BOOK_COVER * 2 - BOOK_MARGIN * 2;
+    return BOOK_W / 2 - BOOK_COVER - BOOK_MARGIN * 2;
+}
 int ui_book_page_lines(TTF_Font* font) {
     return (BOOK_H - BOOK_COVER * 2 - BOOK_TOP * 2 - station_pitch(font)) / station_pitch(font);
 }
@@ -1326,12 +1496,14 @@ void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
 
     draw_bookmarks(renderer, font, tabs, tab_count, tab, cover.y);
 
-    // The cover, then the two pages on it.
+    // The cover, then the two pages on it (or the one).
     fill_round_rect(renderer, cover, BOOK_RADIUS + 6, BOOK_COVER_COLOR);
+    int pages = ui_book_pages();
     int half = BOOK_W / 2;
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < pages; side++) {
         SDL_Rect page = { cover.x + BOOK_COVER + side * (half - BOOK_COVER), cover.y + BOOK_COVER,
                           half - BOOK_COVER, BOOK_H - BOOK_COVER * 2 };
+        if (pages == 1) page.w = BOOK_W - BOOK_COVER * 2;
         SDL_Rect under = page;
         under.y += 5;   // the pages under this one, at the bottom edge
         fill_round_rect(renderer, under, BOOK_RADIUS, BOOK_PAPER_EDGE);
@@ -1339,22 +1511,22 @@ void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
     }
     // Shade toward the crease, then the crease itself, dotted.
     int mid = cover.x + half;
-    for (int k = 1; k <= 24; k++) {
+    for (int k = 1; k <= 24 && pages == 2; k++) {
         Uint8 a = (Uint8)(60 - k * 2.5f);
         SDL_SetRenderDrawColor(renderer, 120, 100, 70, a);
         SDL_RenderDrawLine(renderer, mid - k, cover.y + BOOK_COVER, mid - k, cover.y + BOOK_H - BOOK_COVER - 1);
         SDL_RenderDrawLine(renderer, mid + k, cover.y + BOOK_COVER, mid + k, cover.y + BOOK_H - BOOK_COVER - 1);
     }
     SDL_SetRenderDrawColor(renderer, 110, 92, 66, 255);
-    for (int y = cover.y + BOOK_COVER + 10; y < cover.y + BOOK_H - BOOK_COVER - 10; y += 12) {
+    for (int y = cover.y + BOOK_COVER + 10; pages == 2 && y < cover.y + BOOK_H - BOOK_COVER - 10; y += 12) {
         SDL_Rect dot = { mid - 1, y, 3, 5 };
         SDL_RenderFillRect(renderer, &dot);
     }
 
     // The words, running from the left page on to the right.
     int lines = ui_book_page_lines(font);
-    for (int side = 0; side < 2; side++) {
-        int from = (spread * 2 + side) * lines;
+    for (int side = 0; side < pages; side++) {
+        int from = (spread * pages + side) * lines;
         int n = count - from;
         if (n > lines) n = lines;
         int px = cover.x + BOOK_COVER + side * (half - BOOK_COVER) + BOOK_MARGIN;
@@ -1362,7 +1534,7 @@ void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
         if (n > 0) draw_page_rows(renderer, font, px, py, rows, from, n);
         // The page's number, at its foot.
         char num[16];
-        snprintf(num, sizeof(num), "%d", spread * 2 + side + 1);
+        snprintf(num, sizeof(num), "%d", spread * pages + side + 1);
         int nw = text_width(font, num);
         int nx = side == 0 ? px : px + ui_book_page_width() - nw;
         draw_text(renderer, font, num, nx, cover.y + BOOK_H - BOOK_COVER - BOOK_TOP / 2 - pitch + 6, INK_DIM, 0);
@@ -1377,9 +1549,9 @@ void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
 /* ---- a notepad: the journal's to-do list ---- */
 
 #define PAD_W        820
-#define PAD_H        860
+#define PAD_H        (ui_narrow() ? 780 : 860)
 #define PAD_X        ((VIEW_WIDTH - PAD_W) / 2)
-#define PAD_Y        140
+#define PAD_Y        (ui_narrow() ? 180 : 140)
 #define PAD_BINDING   54     // the strip along the top it tears off from
 #define PAD_MARGIN    96     // the red line, in from the left
 #define PAD_HEAD      62     // under the binding: the heading's line

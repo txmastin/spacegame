@@ -1,4 +1,5 @@
 #include "combat.h"
+#include "loot.h"
 #include "foe.h"
 #include "skills.h"
 #include "station_map.h"
@@ -14,7 +15,7 @@
 #define STEP_SECONDS    0.15f   // one tile of walking
 #define ATTACK_SECONDS  0.35f   // an attack playing out
 #define END_DELAY       0.6f    // let the last blow land before it is over
-#define HIT_BASE_YOU 0.75f   // chance to hit at skill 0, before evasion
+#define HIT_BASE_YOU 0.85f   // chance to hit at skill 0, before evasion: ~83% fresh vs a tier 3
 #define HIT_BASE_FOE 0.45f   // enemies are a good deal less sure of themselves
 #define HIT_PER_SKILL 0.003f  // +0.3% a skill level: 92% at 90
 #define PLAYER_TURN_SECONDS 0.95f  // a new character's turn; athletics shortens it
@@ -231,6 +232,7 @@ static void add_player(int x, int y, Facing facing) {
     f->health = world.player.health > 0 ? world.player.health : 1;
     if (f->health > f->health_max) f->health = f->health_max;
     f->weapon = gear_weapon();
+    f->grade = gear_weapon_grade();
     f->skill = skill_level(weapon_def(f->weapon)->skill);
     f->protection = gear_protection();   // armor and jewelry
     f->move = gear_move_range();
@@ -255,9 +257,14 @@ static void add_foe(int index) {
     f->step = 1.0f;
     f->facing = facing_toward(foe->x, foe->y, fighters[0].x, fighters[0].y);
     f->health = f->health_max = d->health;
-    f->weapon = d->weapon;
+    // What it carries (foe.h): a person's own pick of their kind's gear.
+    Weapon w; Grade wg; Armor ar; Grade ag;
+    foe_gear(index, &w, &wg, &ar, &ag);
+    f->weapon = w;
+    f->grade = wg;
     f->skill = d->skill;
-    f->protection = d->protection;
+    // Its own toughness, plus whatever its armor adds over the kind's usual.
+    f->protection = d->protection + (ar != ARMOR_NONE ? gear_armor_protection(ar, ag) / 2 : 0);
     f->move = d->move;
     f->turn_seconds = d->turn_seconds * FOE_TURN_SCALE;
     f->timer = frand() * 0.4f;
@@ -284,6 +291,7 @@ int combat_try_start(int x, int y, Facing facing) {
     fighter_count = 0;
     effect_count = 0;
     credits_won = 0;
+    loot_clear();
     add_player(x, y, facing);
 
     /* The one who saw you, and whoever is within a few tiles of you or of
@@ -349,7 +357,7 @@ static int threatening(const Fighter* foe) {
 
 static float evasion(const Fighter* f) {
     if (f->foe < 0) return skill_level(SKILL_ATHLETICS) * 0.0015f;
-    return 0.02f * foe_def((FoeKind)foe_get(f->foe)->kind)->tier;
+    return 0.01f * foe_def((FoeKind)foe_get(f->foe)->kind)->tier;
 }
 
 // A skill check that leaves someone at 1 health instead of dead.
@@ -375,7 +383,10 @@ static void fell(Fighter* t, int knocked_out) {
     foe->alive = 0;
     foe->down_day = clock_day();
     job_foe_down(t->foe);
-    credits_won += irand(d->credits_min, d->credits_max) * pay_percent / 100;
+    loot_from_foe(t->foe);   // what they leave: gear, or a machine's parts
+    // A machine's worth is its parts, on the pile now; a person's, their pockets.
+    if (!foe_is_robot((FoeKind)foe->kind))
+        credits_won += irand(d->credits_min, d->credits_max) * pay_percent / 100;
 }
 
 // Damage landing on `t`, from `a`: the number, and going down or holding on.
@@ -426,7 +437,9 @@ static int strike_with(Fighter* a, Fighter* t, Blow b) {
     // You fight to finish it: a point more than the weapon's own, and a point
     // for every ten levels of practice. Foes' skill is in how often they land
     // it, not how hard.
-    int damage = irand(w->damage_min, w->damage_max) + (a->foe < 0 ? 1 + a->skill / 10 : 0);
+    int lo, hi;
+    gear_damage(a->weapon, (Grade)a->grade, &lo, &hi);   // its grade scales it
+    int damage = irand(lo, hi) + (a->foe < 0 ? 1 + a->skill / 10 : 0);
     damage = (int)(damage * b.times + 0.5f) + b.plus - (b.pierce ? 0 : t->protection);
     harm(a, t, damage, w->knocks_out);
 
@@ -1067,6 +1080,7 @@ void combat_player_switch_weapon(void) {
     if (!active) return;
     gear_equip_weapon(gear_next_weapon());
     fighters[0].weapon = gear_weapon();
+    fighters[0].grade = gear_weapon_grade();
     fighters[0].skill = skill_level(weapon_def(fighters[0].weapon)->skill);
     fighters[0].move = gear_move_range();
     moved();

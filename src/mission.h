@@ -7,6 +7,8 @@
 
 #define MISSION_BOARD_SIZE   4
 #define MAX_ACTIVE_MISSIONS  4
+// Where Port Development hands out its work: Kestrel Port, The Hub (geo.c).
+#define DEVELOPMENT_DISTRICT 0
 
 // Bounties: a share of the Port Authority's postings, each one named pirate.
 #define BOUNTY_SHARE          40       // percent of their board
@@ -68,7 +70,10 @@ int      mission_accept(int district, MissionFaction faction, int index);  // 1 
 /* Active list (carried into space) */
 Mission* mission_active_get(int index);
 int      mission_active_count(void);
-int      mission_turn_in_completed(void);  // pay out finished missions, return credits earned
+// Pays out finished bounty work (the Port Authority's), turned in at any
+// Port Authority desk. Returns the credits.
+int      mission_turn_in_completed(void);
+int      mission_bounties_ready(int* reward);   // finished Port Authority work: count, and its pay
 void     mission_abandon_all(void);        // ship lost: drop every active mission, pay nothing
 
 /* Progress hooks, called from gameplay code */

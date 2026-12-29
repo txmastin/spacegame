@@ -1,24 +1,22 @@
 #include "flight.h"
+#include "ship.h"
 
-/* The model the game boots into. */
-static FlightModel model = FLIGHT_NEWTONIAN;
+/* The flight model is the flight computer: fitted and on, Assisted; off, or
+   with none fitted, Newtonian. Every hull leaves the yard with one, on. */
 
-FlightModel flight_model(void) { return model; }
-
-void flight_set_model(FlightModel m) { model = m; }
-
-void flight_next_model(void) {
-    model = (FlightModel)((model + 1) % FLIGHT_MODEL_COUNT);
+FlightModel flight_model(void) {
+    return ship_flight_computer_on() ? FLIGHT_ASSISTED : FLIGHT_NEWTONIAN;
 }
+
+void flight_set_model(FlightModel m) {
+    if ((m == FLIGHT_ASSISTED) != (flight_model() == FLIGHT_ASSISTED)) ship_toggle_flight_computer();
+}
+
+void flight_next_model(void) { ship_toggle_flight_computer(); }
 
 const char* flight_model_name(void) {
-    switch (model) {
-        case FLIGHT_SIMPLE:    return "Simple";
-        case FLIGHT_HYBRID:    return "Hybrid";
-        case FLIGHT_NEWTONIAN: return "Newtonian";
-        default:               return "Unknown";
-    }
+    if (!ship_has_flight_computer()) return "None fitted";
+    return ship_flight_computer_on() ? "On" : "Off";
 }
 
-int flight_is_newtonian(void) { return model == FLIGHT_NEWTONIAN; }
-int flight_is_simple(void)    { return model == FLIGHT_SIMPLE; }
+int flight_is_newtonian(void) { return flight_model() == FLIGHT_NEWTONIAN; }

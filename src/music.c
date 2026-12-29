@@ -9,20 +9,22 @@
 #include "emote.h"
 
 #define MENU_SONG "assets/music/intro.mp3"
-#define GAME_SONG "assets/music/gameloop.mp3"
+#define GAME_SONG   "assets/music/gameloop.mp3"   // the game's own, round and round
+#define COMBAT_SONG "assets/music/loop2.mp3"      // while there's a fight on
 #define ASTEROID_SONG "assets/music/asteroidloop.mp3"   // walking about on a rock
 #define MUSIC_VOLUME 72   // of MIX_MAX_VOLUME (128): under the talk and the game
 
 static int ready = 0;
 static Mix_Music* menu_song = NULL;
 static Mix_Music* game_song = NULL;
+static Mix_Music* combat_song = NULL;
 static Mix_Music* asteroid_song = NULL;
 static Mix_Music* wanted = NULL;      // the song playing, or on its way
 static Mix_Music* playing = NULL;     // the song actually playing (or fading out)
 
 /* Where each song got to, so coming back to one picks it up there rather
    than at its start every time. */
-#define PLACES 4
+#define PLACES 6
 static struct { Mix_Music* song; double at; } places[PLACES];
 
 static double place_of(Mix_Music* song) {
@@ -38,7 +40,7 @@ static void remember_place(Mix_Music* song, double at) {
         if (places[i].song == song || !places[i].song) { places[i].song = song; places[i].at = at; return; }
 }
 
-// Fades `song` in from wherever it was left.
+// Fades `song` in from wherever it was left, looping.
 static void resume(Mix_Music* song, int fade_in_ms) {
     if (Mix_FadeInMusicPos(song, -1, fade_in_ms, place_of(song)) != 0)
         Mix_FadeInMusic(song, -1, fade_in_ms);   // can't seek this one: from the top
@@ -111,6 +113,39 @@ static void note(float* out, int n, float at, float len, float f0, float f1, flo
     }
 }
 
+/* A purr: a low rumble, pulsed some 26 times a second (a cat's larynx),
+   over two breaths: a longer one out, a softer one in. Muffled noise with a
+   low hum under it, so small speakers that can't play the pulse itself
+   still give its flutter. */
+static Mix_Chunk* purr;
+
+static Mix_Chunk* make_purr(void) {
+    enum { N = CLICK_RATE * 95 / 100 };
+    static float out[N];
+    unsigned seed = 2718u;
+    float low = 0.0f, lower = 0.0f, phase = 0.0f;
+    const float out_len = 0.52f, gap = 0.06f, in_len = 0.34f;
+    for (int i = 0; i < N; i++) {
+        float t = (float)i / CLICK_RATE;
+        float breath;   // how loud this breath is, swelling and fading
+        if (t < out_len)                      breath = sinf(3.14159265f * t / out_len);
+        else if (t < out_len + gap)           breath = 0.0f;
+        else if (t < out_len + gap + in_len)  breath = 0.6f * sinf(3.14159265f * (t - out_len - gap) / in_len);
+        else                                  breath = 0.0f;
+        float rate = t < out_len ? 25.5f : 27.5f;          // a shade quicker breathing in
+        phase += 2.0f * 3.14159265f * rate / CLICK_RATE;
+        float pulse = 0.5f + 0.5f * sinf(phase);
+        pulse = pulse * pulse * pulse;                      // short knocks, not a wobble
+        seed = seed * 1103515245u + 12345u;
+        float noise = ((seed >> 9) & 0xffff) / 32768.0f - 1.0f;
+        low += (noise - low) * 0.05f;
+        lower += (low - lower) * 0.12f;                     // down to a rumble
+        float hum = sinf(2.0f * 3.14159265f * 95.0f * t) + 0.5f * sinf(2.0f * 3.14159265f * 190.0f * t);
+        out[i] = breath * pulse * (lower * 3.2f + hum * 0.16f);
+    }
+    return chunk_from(out, N);
+}
+
 static Mix_Chunk* make_mood(Mood mood) {
     enum { N = CLICK_RATE * 6 / 10 };
     static float out[N];
@@ -167,6 +202,8 @@ void music_init(void) {
         moods[m] = make_mood((Mood)m);
         if (moods[m]) Mix_VolumeChunk(moods[m], 56);
     }
+    purr = make_purr();
+    if (purr) Mix_VolumeChunk(purr, 45);
 }
 
 void music_shutdown(void) {
@@ -181,9 +218,13 @@ void music_shutdown(void) {
         if (moods[m]) Mix_FreeChunk(moods[m]);
         moods[m] = NULL;
     }
+    if (purr) Mix_FreeChunk(purr);
+    purr = NULL;
     if (menu_song) Mix_FreeMusic(menu_song);
     if (game_song) Mix_FreeMusic(game_song);
-    menu_song = game_song = next_song = NULL;
+    if (combat_song) Mix_FreeMusic(combat_song);
+    if (asteroid_song) Mix_FreeMusic(asteroid_song);
+    menu_song = game_song = combat_song = asteroid_song = next_song = wanted = playing = NULL;
     Mix_CloseAudio();
     Mix_Quit();
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
@@ -209,7 +250,7 @@ void music_fade_out(int ms) {
 }
 
 // Moves over to `song` (loading it the first time), unless it's already the one.
-static void switch_to(Mix_Music** song, const char* path, int fade_out_ms) {
+static void switch_to(Mix_Music** song, const char* path, int fade_out_ms, int fade_in_ms) {
     if (!ready) return;
     if (!*song) {
         *song = Mix_LoadMUS(path);
@@ -218,18 +259,27 @@ static void switch_to(Mix_Music** song, const char* path, int fade_out_ms) {
     if (wanted == *song) return;
     wanted = *song;
     next_song = *song;
-    next_fade_in = 2000;
+    next_fade_in = fade_in_ms;
     if (Mix_PlayingMusic()) Mix_FadeOutMusic(fade_out_ms);
 }
 
-void music_play_game(int fade_out_ms)  { switch_to(&game_song, GAME_SONG, fade_out_ms); }
-void music_play_asteroid(int fade_out_ms) { switch_to(&asteroid_song, ASTEROID_SONG, fade_out_ms); }
+void music_play_game(int fade_out_ms) { switch_to(&game_song, GAME_SONG, fade_out_ms, 2000); }
+
+/* A fight: its song, quick, from the top each time; the one it broke into
+   is kept where it was, and picks up from there once the fight is done. */
+void music_play_combat(void) {
+    if (!ready || (combat_song && wanted == combat_song)) return;
+    switch_to(&combat_song, COMBAT_SONG, 500, 300);
+    if (combat_song) remember_place(combat_song, 0.0);
+}
+void music_play_asteroid(int fade_out_ms) { switch_to(&asteroid_song, ASTEROID_SONG, fade_out_ms, 2000); }
 
 void music_update(void) {
     if (!ready) return;
     // Keep track of where the song is, right up till it has faded away.
     if (playing && Mix_PlayingMusic()) remember_place(playing, Mix_GetMusicPosition(playing));
-    if (!next_song || Mix_PlayingMusic()) return;
+    if (Mix_PlayingMusic()) return;
+    if (!next_song) return;
     resume(next_song, next_fade_in);   // round and round, from where it was
     next_song = NULL;
 }
@@ -238,6 +288,11 @@ void sound_type_click(void) {
     if (!ready) return;
     Mix_Chunk* k = clicks[rand() % CLICKS];
     if (k) Mix_PlayChannel(-1, k, 0);   // none free: this one is skipped
+}
+
+void sound_purr(void) {
+    if (!ready || !purr) return;
+    Mix_PlayChannel(-1, purr, 0);
 }
 
 void sound_emote(int mood) {

@@ -5,7 +5,7 @@
 #include <SDL_ttf.h>
 
 /* DEVELOPMENT TOOL, not part of the game: it edits the one shared world, not
-   a save. (Players decorating a home they own can be built on it later.)
+   a save. (Players arrange a home they own with its catalog: home_deco.c.)
 
    Decorate mode: F2 in a station. The game stops and the mouse arranges the
    station's decor: pick pieces up, drag them about, turn them, take them

@@ -54,6 +54,7 @@ typedef struct {
     int    queued;              // attack this fighter once the walk ends; -1 none
 
     Weapon weapon;
+    int    grade;               // of that weapon (Grade): scales its damage
     int    skill;
     int    protection;
     int    move;

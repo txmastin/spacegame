@@ -45,6 +45,15 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
 #define STATION_COLUMN_X    60
 #define STATION_COLUMN_W   460   // wide enough for a full contract or ore row
 
+/* Split screen gives each player a view half the window wide. The station's
+   panels were laid out for the whole width: in a view narrower than this
+   they take a narrow layout instead, full width down the left edge. */
+#define UI_NARROW_BELOW   1400
+int ui_narrow(void);        // the view being drawn is a narrow one
+int ui_panel_x(void);       // where a station panel's left edge goes
+int ui_panel_min_w(void);   // a station panel is at least this wide
+int ui_panel_bottom(void);  // the foot of the last station panel drawn
+
 // Draws a hangar-style row panel under the given title.
 void draw_hangar_screen(SDL_Renderer* renderer, TTF_Font* font,
                         const char* title, int selected);
@@ -128,6 +137,7 @@ void draw_book_screen(SDL_Renderer* renderer, TTF_Font* font,
                       const char* const tabs[], int tab_count, int tab,
                       const UiRow* rows, int count, int spread, const char* footer);
 int  ui_book_page_width(void);
+int  ui_book_pages(void);   // pages open at once: two, or one in a narrow view
 int  ui_book_page_lines(TTF_Font* font);
 /* A notepad, one sheet (the journal's to-do list): bookmarks for the tabs,
    a heading, ruled lines, `page` the sheet's worth of rows shown. */

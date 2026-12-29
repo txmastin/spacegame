@@ -15,9 +15,9 @@
 
 #define BOX_W 290
 #define BOX_H 74
-#define SLOTS_MAX (2 + HARDPOINT_MAX + AUX_SLOT_MAX)
+#define SLOTS_MAX (SLOT_CORE_COUNT + HARDPOINT_MAX + AUX_SLOT_MAX)
 
-static const SDL_Color TEAL  = { 120, 240, 220, 255 };
+static const SDL_Color TEAL  = { 220, 232, 255, 255 };   // SKIN_ACCENT's blue-white, as was its teal
 static const SDL_Color WHITE = { 235, 240, 245, 255 };
 static const SDL_Color DIM   = { 120, 135, 145, 255 };
 static const SDL_Color OFF   = { 230, 130, 110, 255 };
@@ -40,6 +40,12 @@ typedef struct {
 static void layout(const Ship* ship, Place out[]) {
     static Place cache[SHIP_LOOK_COUNT][SLOTS_MAX];
     static int cached[SHIP_LOOK_COUNT];
+    static int cached_w = 0, cached_h = 0;   // the view they were made for (split screen)
+    if (cached_w != VIEW_WIDTH || cached_h != VIEW_HEIGHT) {
+        memset(cached, 0, sizeof(cached));
+        cached_w = VIEW_WIDTH;
+        cached_h = VIEW_HEIGHT;
+    }
     int cls = ship_look_of(ship);   // the boxes go round the hull's own shape
     int n = ship_slot_count(ship);
     if (cached[cls] == n) { memcpy(out, cache[cls], sizeof(Place) * (size_t)n); return; }
@@ -52,6 +58,7 @@ static void layout(const Ship* ship, Place out[]) {
         switch (ship_slot_class(ship, s)) {
             case SLOT_POWER:    break;
             case SLOT_THRUSTER: t.v = u.v = 0.9f; break;
+            case SLOT_COMPUTER: t.v = u.v = 0.72f; break;   // between the core and the stern
             case SLOT_HARDPOINT:
                 u = (OutlineTarget){ 0.5f, 0.08f + 0.08f * i };
                 t = hp == 1 ? u : (OutlineTarget){ (i & 1) ? 0.66f : 0.34f, 0.10f + 0.09f * (i / 2) };
@@ -252,6 +259,7 @@ static void slot_caption(const Ship* ship, int s, char* out, size_t size) {
     switch (ship_slot_class(ship, s)) {
         case SLOT_POWER:     snprintf(out, size, "POWER SYSTEM"); break;
         case SLOT_THRUSTER:  snprintf(out, size, "THRUSTERS");    break;
+        case SLOT_COMPUTER:  snprintf(out, size, "FLIGHT COMPUTER"); break;
         case SLOT_HARDPOINT: snprintf(out, size, "HARDPOINT %d  %s", i + 1, hangar_hardpoint_control(i)); break;
         default:             snprintf(out, size, "AUXILIARY %d", i + 1); break;
     }

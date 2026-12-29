@@ -117,7 +117,7 @@ int shipfx_draw_firing(SDL_Renderer* r, const char* hull_path, int flashy,
 
 /* ---------- wrecks ---------- */
 
-#define WRECKS_MAX 24
+#define WRECKS_MAX SHIPFX_WRECKS_MAX
 
 typedef struct {
     int    live;
@@ -125,12 +125,13 @@ typedef struct {
     int    flashy;
     float  x, y, vx, vy, angle;
     Uint32 start;
+    float  z, vz;
 } Wreck;
 
 static Wreck wrecks[WRECKS_MAX];
 
-void shipfx_wreck(const char* hull_path, int flashy, float x, float y,
-                  float vx, float vy, float angle) {
+void shipfx_wreck(const char* hull_path, int flashy, float x, float y, float z,
+                  float vx, float vy, float vz, float angle) {
     HullFx* fx = fx_of(hull_path);
     if (!fx || !fx->wreck.path[0]) return;
     Wreck* slot = &wrecks[0];
@@ -138,21 +139,38 @@ void shipfx_wreck(const char* hull_path, int flashy, float x, float y,
         if (!wrecks[i].live) { slot = &wrecks[i]; break; }
         if (wrecks[i].start < slot->start) slot = &wrecks[i];
     }
-    *slot = (Wreck){ 1, fx, flashy, x, y, vx, vy, angle, SDL_GetTicks() };
+    *slot = (Wreck){ 1, fx, flashy, x, y, vx, vy, angle, SDL_GetTicks(), z, vz };
     // What is left of it, hanging in the dark a while after.
+    vfx_height(z, 0.0f);
     vfx_spawn_for(VFX_SPACE, VFX_ASH_DRIFT, x, y, 0.0f, 0.45f, 2600);
 }
 
 void shipfx_draw_wrecks(SDL_Renderer* r, float ox, float oy) {
+    for (int i = 0; i < WRECKS_MAX; i++) shipfx_draw_wreck(r, i, ox, oy);
+}
+
+int shipfx_wreck_where(int i, float* x, float* y, float* z, float* reach) {
+    if (i < 0 || i >= WRECKS_MAX || !wrecks[i].live) return 0;
+    const Wreck* w = &wrecks[i];
+    float frames_gone = (SDL_GetTicks() - w->start) * 60.0f / 1000.0f;
+    *x = w->x + w->vx * frames_gone;
+    *y = w->y + w->vy * frames_gone;
+    *z = w->z + w->vz * frames_gone;
+    *reach = w->fx->wreck.frame * PIXEL_SCALE * 0.75f + 4.0f;
+    return 1;
+}
+
+void shipfx_draw_wreck(SDL_Renderer* r, int i, float ox, float oy) {
     Uint32 now = SDL_GetTicks();
-    for (int i = 0; i < WRECKS_MAX; i++) {
+    if (i < 0 || i >= WRECKS_MAX) return;
+    {
         Wreck* w = &wrecks[i];
-        if (!w->live) continue;
+        if (!w->live) return;
         SDL_Texture* t = sheet(r, &w->fx->wreck, w->flashy, 1000);
-        if (!t) { w->live = 0; continue; }
+        if (!t) { w->live = 0; return; }
         Uint32 age = now - w->start;
         int frame = (int)(age / (Uint32)w->fx->wreck.frame_ms);
-        if (frame >= w->fx->wreck.frames) { w->live = 0; continue; }
+        if (frame >= w->fx->wreck.frames) { w->live = 0; return; }
         float frames_gone = age * 60.0f / 1000.0f;   // space moves a fixed amount a frame
         float x = w->x + w->vx * frames_gone - ox, y = w->y + w->vy * frames_gone - oy;
         sprite_draw_frame(r, t, w->fx->wreck.frame, w->fx->wreck.frame, frame, x, y,

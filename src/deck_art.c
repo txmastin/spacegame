@@ -164,14 +164,17 @@ static void put(SDL_Renderer* r, const Art* a, int x, int y) {
 static int        draw_orient = 0;   // ORIENT_MIRROR and quarter turns
 static Uint8      draw_alpha = 255;
 static SDL_Color  draw_tint  = { 255, 255, 255, 255 };
+static int        draw_add   = 0;     // laid on as light (additive), for the night's lit machines
 
 static void copy_piece(SDL_Renderer* r, SDL_Texture* tex, const SDL_Rect* src, const SDL_Rect* dst) {
     int modded = draw_alpha != 255 || draw_tint.r != 255 || draw_tint.g != 255 || draw_tint.b != 255;
+    if (draw_add) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_ADD);
     if (modded) {
         SDL_SetTextureAlphaMod(tex, draw_alpha);
         SDL_SetTextureColorMod(tex, draw_tint.r, draw_tint.g, draw_tint.b);
     }
     SDL_RenderCopy(r, tex, src, dst);
+    if (draw_add) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     if (modded) {
         SDL_SetTextureAlphaMod(tex, 255);
         SDL_SetTextureColorMod(tex, 255, 255, 255);
@@ -395,6 +398,7 @@ static Floor floor_at(int x, int y) {
     }
     switch (b->kind) {
         case BUILDING_RESIDENCE: return FLOOR_CARPET;
+        case BUILDING_HOME:      return FLOOR_CARPET;
         case BUILDING_FOR_SALE:  return FLOOR_DECK_DARK;
         case BUILDING_HOSTEL:    return FLOOR_CARPET;
         case BUILDING_SHOP:
@@ -621,7 +625,7 @@ static int door_frame(int x, int top) {
    wall's own gap above the doorway says whose door it is. */
 static const char* door_style(int x, int top) {
     const Building* b = building_of(x, top - 1);
-    if (b && b->kind == BUILDING_RESIDENCE) return "door_blue";
+    if (b && (b->kind == BUILDING_RESIDENCE || b->kind == BUILDING_HOME)) return "door_blue";
     int theme = station_map_theme(x, top - 1);
     if ((b && b->dest == DEST_BACKROOM) ||
         (theme >= THEME_FIRST_BACK_ROOM && theme < THEME_FIRST_BACK_ROOM + THEME_BACK_ROOMS))
@@ -1074,50 +1078,59 @@ static int surface_at(int x, int row, int sx, int sy, int* cx) {
     }
 }
 
+// One standing piece, anchored at (x, row), and anything on top of it.
+static void piece_at(SDL_Renderer* r, int x, int row, int x0, int cam_x, int cam_y) {
+    TileKind k = station_map_kind(x, row);
+    int sx = x * TILE_SCREEN - cam_x, sy = row * TILE_SCREEN - cam_y;
+    palette = palette_of(x, row);
+    int id = station_map_prop(x, row);
+    if (id == PROP_COVERED) return;
+    // An ore refiner, spinning while it has ore to do.
+    int refiner = station_map_refiner_at(x, row);
+    if (refiner >= 0) {
+        static int still = -1, spinning = -1;
+        if (still < 0) { still = decor_find("refiner"); spinning = decor_find("centrifuge_spin"); }
+        id = refine_waiting(station_map_current(), refiner) > 0 ? spinning : still;
+    }
+    if (!id && x < x0) return;
+    int nudge = station_map_decor_nudge(x, row, DECOR_PROP);
+    sx += NUDGE_X(nudge) * QUARTER;
+    sy += NUDGE_Y(nudge) * QUARTER;
+
+    draw_orient = station_map_decor_orient(x, row, DECOR_PROP);
+    if (id) {
+        int wide = decor_tiles_wide(id);
+        draw_prop(r, id, sx + wide * TILE_SCREEN / 2, sy + TILE_SCREEN, hash2(x, row) % 4000u);
+    } else {
+        switch (k) {
+            case TILE_CRATE:   stand(r, crate_art(x, row), sx, sy);        break;
+            case TILE_BED:     stand(r, pick(&BEDS, x, row), sx, sy);      break;
+            case TILE_TABLE:   stand(r, pick(&TABLES, x, row), sx, sy);    break;
+            case TILE_PLANTER: stand(r, pick(&PLANTERS, x, row), sx, sy);  break;
+            default: break;
+        }
+    }
+    draw_orient = 0;
+
+    int top = station_map_top(x, row), cx;
+    int surface = surface_at(x, row, sx, sy, &cx);
+    if (surface < 0) return;
+    if (top) {
+        int tn = station_map_decor_nudge(x, row, DECOR_TOP);
+        draw_orient = station_map_decor_orient(x, row, DECOR_TOP);
+        draw_prop(r, top, cx + NUDGE_X(tn) * QUARTER, surface + NUDGE_Y(tn) * QUARTER, 0);
+        draw_orient = 0;
+    }
+}
+
+/* The standing pieces of one row, for drawing among the people on it. A
+   piece lying over two rows (a bed) goes in with its head row: whoever
+   stands beside that end is drawn over it, as they stand in front. */
 void deck_art_props_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, int cam_y) {
     renderer_seen = r;
     for (int x = x0 - 3; x <= x1; x++) {   // wide pieces anchored just out of view still reach in
-        TileKind k = station_map_kind(x, row);
-        int sx = x * TILE_SCREEN - cam_x, sy = row * TILE_SCREEN - cam_y;
-        palette = palette_of(x, row);
-        int id = station_map_prop(x, row);
-        if (id == PROP_COVERED) continue;
-        // An ore refiner, spinning while it has ore to do.
-        int refiner = station_map_refiner_at(x, row);
-        if (refiner >= 0) {
-            static int still = -1, spinning = -1;
-            if (still < 0) { still = decor_find("refiner"); spinning = decor_find("centrifuge_spin"); }
-            id = refine_waiting(station_map_current(), refiner) > 0 ? spinning : still;
-        }
-        if (!id && x < x0) continue;
-        int nudge = station_map_decor_nudge(x, row, DECOR_PROP);
-        sx += NUDGE_X(nudge) * QUARTER;
-        sy += NUDGE_Y(nudge) * QUARTER;
-
-        draw_orient = station_map_decor_orient(x, row, DECOR_PROP);
-        if (id) {
-            int wide = decor_tiles_wide(id);
-            draw_prop(r, id, sx + wide * TILE_SCREEN / 2, sy + TILE_SCREEN, hash2(x, row) % 4000u);
-        } else {
-            switch (k) {
-                case TILE_CRATE:   stand(r, crate_art(x, row), sx, sy);        break;
-                case TILE_BED:     stand(r, pick(&BEDS, x, row), sx, sy);      break;
-                case TILE_TABLE:   stand(r, pick(&TABLES, x, row), sx, sy);    break;
-                case TILE_PLANTER: stand(r, pick(&PLANTERS, x, row), sx, sy);  break;
-                default: break;
-            }
-        }
-        draw_orient = 0;
-
-        int top = station_map_top(x, row), cx;
-        int surface = surface_at(x, row, sx, sy, &cx);
-        if (surface < 0) continue;
-        if (top) {
-            int tn = station_map_decor_nudge(x, row, DECOR_TOP);
-            draw_orient = station_map_decor_orient(x, row, DECOR_TOP);
-            draw_prop(r, top, cx + NUDGE_X(tn) * QUARTER, surface + NUDGE_Y(tn) * QUARTER, 0);
-            draw_orient = 0;
-        }
+        if (station_map_piece_rows(x, row) == 1) piece_at(r, x, row, x0, cam_x, cam_y);
+        if (station_map_piece_rows(x, row + 1) == 2) piece_at(r, x, row + 1, x0, cam_x, cam_y);
     }
 }
 
@@ -1271,7 +1284,7 @@ void deck_art_prop_icon(SDL_Renderer* r, int id, SDL_Rect box) {
    The pack's light pools, laid over screens, lamps, grow lights and alarms.
    Faint with the lights up, strong once they dim. Drawn after the night. */
 
-static void glow_at(SDL_Renderer* r, int glow, int size, int cx, int cy, Uint8 alpha) {
+static void glow_at(SDL_Renderer* r, int glow, int size, int cx, int cy, Uint8 alpha, float scale) {
     static const char* const NAMES[GLOW_KINDS] = { "", "screen", "amber", "alert", "grow" };
     if (glow <= GLOW_NONE || glow >= GLOW_KINDS) return;
     char rel[48];
@@ -1280,10 +1293,26 @@ static void glow_at(SDL_Renderer* r, int glow, int size, int cx, int cy, Uint8 a
     if (!a->tex) return;
     SDL_SetTextureBlendMode(a->tex, SDL_BLENDMODE_ADD);
     SDL_SetTextureAlphaMod(a->tex, alpha);
-    int w = a->w * TILE_SCALE / 2, h = a->h * TILE_SCALE / 2;   // half scale: a pool, not a floodlight
+    int w = (int)(a->w * TILE_SCALE / 2 * scale), h = (int)(a->h * TILE_SCALE / 2 * scale);   // half scale: a pool, not a floodlight
     SDL_Rect dst = { cx - w / 2, cy - h / 2, w, h };
     SDL_RenderCopy(r, a->tex, NULL, &dst);
     SDL_SetTextureAlphaMod(a->tex, 255);
+}
+
+#define NIGHT_POOL 3.0f   // how much wider a point light's pool spreads at night
+#define NIGHT_LIT  70      // how strongly a glowing machine is lit by its own light at night
+
+/* The lights that are a point -- a bulb, a beacon -- and not a machine that
+   glows: at night these get a hot core. And where on the piece the light is,
+   as art pixels down from its top (-1: its middle). */
+static int point_light(const PropDef* p, int* from_top) {
+    static int lamp = -2, beacon = -2;
+    if (lamp == -2) { lamp = decor_find("lamp_floor"); beacon = decor_find("alarm_beacon"); }
+    const PropDef* lp = lamp >= 0 ? decor_prop(lamp) : NULL, *bp = beacon >= 0 ? decor_prop(beacon) : NULL;
+    if (p && p == lp) { *from_top = 4; return 1; }   // the shade, at the top of its pole
+    if (p && p == bp) { *from_top = -1; return 1; }
+    *from_top = -1;
+    return 0;
 }
 
 static void glow_for(SDL_Renderer* r, int id, int cx, int cy, Uint8 alpha) {
@@ -1292,19 +1321,59 @@ static void glow_for(SDL_Renderer* r, int id, int cx, int cy, Uint8 alpha) {
     // The alarm lights pulse; the rest hold steady.
     if (p->glow == GLOW_ALERT) alpha = (Uint8)(alpha * (0.55f + 0.45f * sinf((float)SDL_GetTicks() / 180.0f)));
     int size = p->w <= 16 ? 32 : p->w < 40 ? 64 : 128;
-    glow_at(r, p->glow, size, cx, cy, alpha);
+    if (clock_is_night() && !station_map_is_cave()) {
+        /* At night a light is what you see. A bulb: a hot core, bright enough
+           for the retro filter to bloom round, in a wide soft pool of its
+           colour over the dark deck. A machine that glows is lit by its own
+           light instead (deck_art_glows: so is a lamp) and only throws a soft pool, so you
+           can still see what it is. */
+        int top;
+        if (point_light(p, &top)) {
+            glow_at(r, p->glow, size, cx, cy, alpha, NIGHT_POOL);
+            glow_at(r, p->glow, size, cx, cy, 150, 1.0f);
+            glow_at(r, p->glow, size, cx, cy, 255, 0.4f);
+        } else {
+            float pool = size <= 32 ? 2.2f : size <= 64 ? 1.4f : 1.15f;
+            float k = size <= 32 ? 0.6f : 0.4f;   // a big machine has light enough of its own
+            glow_at(r, p->glow, size, cx, cy, (Uint8)(alpha * k), pool);
+        }
+        return;
+    }
+    glow_at(r, p->glow, size, cx, cy, alpha, 1.0f);
+}
+
+// Where a floor piece's light is: its middle, or for a lamp, its shade.
+static int light_y(const PropDef* p, int bottom) {
+    int top;
+    point_light(p, &top);
+    return top < 0 ? bottom - p->h * TILE_SCALE / 2 : bottom - p->h * TILE_SCALE + top * TILE_SCALE;
 }
 
 void deck_art_glows(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, int cam_y) {
+    int night = clock_is_night() && !station_map_is_cave();
     Uint8 alpha = clock_is_night() ? 200 : 90;
     for (int y = y0; y <= y1 + 1; y++)
         for (int x = x0 - 3; x <= x1; x++) {
             int sx = x * TILE_SCREEN - cam_x, sy = y * TILE_SCREEN - cam_y;
             int id = station_map_prop(x, y), n = station_map_decor_nudge(x, y, DECOR_PROP);
             const PropDef* p = decor_prop(id);
-            if (p && id != PROP_COVERED)
-                glow_for(r, id, sx + decor_tiles_wide(id) * TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER,
-                         sy + TILE_SCREEN - p->h * TILE_SCALE / 2 + NUDGE_Y(n) * QUARTER, alpha);
+            if (p && id != PROP_COVERED) {
+                int cx = sx + decor_tiles_wide(id) * TILE_SCREEN / 2 + NUDGE_X(n) * QUARTER;
+                int bottom = sy + TILE_SCREEN + NUDGE_Y(n) * QUARTER;
+                glow_for(r, id, cx, light_y(p, bottom), alpha);
+                // At night a glowing machine is lit by its own light: its art
+                // laid on again as light, so it shows through the dark.
+                if (night && p->glow) {
+                    palette = palette_of(x, y);
+                    draw_orient = station_map_decor_orient(x, y, DECOR_PROP);
+                    draw_add = 1;
+                    draw_alpha = NIGHT_LIT;
+                    draw_prop(r, id, cx, bottom, hash2(x, y) % 4000u);
+                    draw_add = 0;
+                    draw_alpha = 255;
+                    draw_orient = 0;
+                }
+            }
             int w = station_map_wall_prop(x, y);
             n = station_map_decor_nudge(x, y, DECOR_WALL);
             p = decor_prop(w);

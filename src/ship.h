@@ -11,7 +11,7 @@
 #define REPAIR_COST_PER_POINT 9
 
 // Baseline reach of the mining laser with no auxiliary support.
-#define MINING_RANGE_BASE   100.0f
+#define MINING_RANGE_BASE  1000.0f   // every mining beam's reach: size buys speed, not range
 
 /* Modules that occupy a hardpoint. */
 typedef enum {
@@ -67,7 +67,7 @@ typedef enum { SIZE_NONE, SIZE_S, SIZE_M, SIZE_L, SIZE_COUNT } PartSize;
 
 /* What a slot takes. Every hull has one power slot (its middle) and one
    thruster slot (its stern), both of the hull's core size. */
-typedef enum { SLOT_HARDPOINT, SLOT_AUX, SLOT_POWER, SLOT_THRUSTER, SLOT_CLASS_COUNT } SlotClass;
+typedef enum { SLOT_HARDPOINT, SLOT_AUX, SLOT_POWER, SLOT_THRUSTER, SLOT_COMPUTER, SLOT_CLASS_COUNT } SlotClass;
 
 // The one kind of part that goes in a power or thruster slot.
 #define CORE_PART 1
@@ -150,6 +150,11 @@ typedef struct {
     Fitted     aux[AUX_SLOT_MAX];
     Fitted     power;                     // the Power System, in the middle
     Fitted     thruster;                  // at the stern
+    /* The flight computer: on, it flies the momentum for you (Assisted);
+       off or missing, you fly it yourself (Newtonian). It sits in what was
+       the padding before `ammo`, so a ship is the size it was and older
+       saves still load (their ships get one on loading: ship_after_load). */
+    Fitted     computer;
     int        ammo;                      // cannon rounds in the magazine
     int        ordnance[3];               // launcher stores: ORDNANCE_*
     int        style;                     // whose design: SHIP_STYLE_* (its art)
@@ -234,6 +239,9 @@ void  ship_destroy(void);      // hull and everything mounted on it are gone
 
 /* Derived combat/mining stats, read by the space mode each frame. */
 float ship_mining_range(void);
+// How long the auto-miner takes over a cut, against the laser's own pace: a
+// bigger one cuts faster.
+float ship_auto_mine_pace(void);
 int   ship_mining_is_automatic(void);
 int   ship_has_module(ModuleType type);
 
@@ -251,6 +259,26 @@ int   ship_power_draw_of(const Ship* ship);
 // Thrust over mass: what one frame of full burn adds to the speed. 0 with no
 // thrusters running.
 float ship_acceleration(void);
+
+/* How quickly the hull comes round, as a share of the quickest there is:
+   the hull's own handling, a little more on bigger thrusters. The starter
+   Scout is a bit over half; a Fighter on its thrusters, the whole. */
+float ship_agility(void);
+
+// The core slots, then the guns and auxiliaries.
+#define SLOT_CORE_COUNT  3
+#define SLOT_POWER_AT    0
+#define SLOT_THRUSTER_AT 1
+#define SLOT_COMPUTER_AT 2
+
+/* Whether the flight computer is fitted and running: Assisted flight. Off,
+   or with none fitted, the ship flies Newtonian. */
+int  ship_flight_computer_on(void);
+int  ship_has_flight_computer(void);
+// Switches it on or off; 0 if there is none, or no power to spare for it.
+int  ship_toggle_flight_computer(void);
+// After a save is loaded: every ship gets the flight computer it came with.
+void ship_after_load(void);
 
 // Why this hull can't fly, or NULL if it can.
 const char* ship_flight_problem(void);
@@ -277,6 +305,9 @@ void  ship_update_shield(Uint32 now);
 
 // When the ship was last hit; 0 if it has never taken damage.
 Uint32 ship_last_damage_time(void);
+// When the shield, and the hull under it, last took a hit (0: never). For the edge flash.
+Uint32 ship_last_hull_hit(void);
+Uint32 ship_last_shield_hit(void);
 
 int   ship_repair_cost(void);   // credits to restore the hull fully, 0 if intact
 int   ship_repair(void);        // pays and repairs; returns points restored
@@ -323,6 +354,7 @@ int  ship_toggle(Ship* ship, int slot);
 int             ship_storage_count(void);
 const PartSpec* ship_storage_get(int index);
 int             ship_storage_has(PartSpec part);    // how many of this exact part
+int             ship_storage_take(PartSpec part);   // one out of storage, sold: 0 if there was none
 
 /* Parts in words, and their power. */
 const char* part_name(PartSpec part);              // "Shield (M)"

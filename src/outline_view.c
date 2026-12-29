@@ -41,12 +41,14 @@ static int off_shape(const HullShape* h, SDL_Rect b) {
 }
 
 // Corners kept clear for the title and status, and for the key hints.
-static const SDL_Rect KEEP_CLEAR[2] = { { 0, 0, 470, 150 }, { 0, VIEW_HEIGHT - 130, 620, 130 } };
+static SDL_Rect keep_clear(int i) {
+    return i == 0 ? (SDL_Rect){ 0, 0, 470, 150 } : (SDL_Rect){ 0, VIEW_HEIGHT - 130, 620, 130 };
+}
 
 static int clashes(SDL_Rect b, const SDL_Rect placed[], int count) {
     SDL_Rect grown = { b.x - GAP, b.y - GAP, b.w + 2 * GAP, b.h + 2 * GAP };
     for (int i = 0; i < count; i++) if (SDL_HasIntersection(&grown, &placed[i])) return 1;
-    for (int i = 0; i < 2; i++) if (SDL_HasIntersection(&b, &KEEP_CLEAR[i])) return 1;
+    for (int i = 0; i < 2; i++) { SDL_Rect k = keep_clear(i); if (SDL_HasIntersection(&b, &k)) return 1; }
     return b.x < 10 || b.y < 10 || b.x + b.w > VIEW_WIDTH - 10 || b.y + b.h > VIEW_HEIGHT - 10;
 }
 

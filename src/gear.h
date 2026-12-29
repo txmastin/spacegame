@@ -33,6 +33,19 @@ typedef enum {
     WEAPON_SERVO_ARMS,
     WEAPON_HYDRAULIC_CLAMP,
     WEAPON_AUTOGUN,
+    // Added later; at the end so saves keep their numbers.
+    WEAPON_COMBAT_KNIFE,
+    WEAPON_VIBRO_KNIFE,
+    WEAPON_WRENCH,
+    WEAPON_STUN_BATON,
+    WEAPON_SHOCK_MAUL,
+    WEAPON_MACHETE,
+    WEAPON_MONO_EDGE,
+    WEAPON_SLUG_PISTOL,
+    WEAPON_ION_PISTOL,
+    WEAPON_SMG,
+    WEAPON_SCATTERGUN,
+    WEAPON_RAIL_CARBINE,
     WEAPON_COUNT
 } Weapon;
 
@@ -45,6 +58,7 @@ typedef struct {
     int         price;          // 0: not sold
     int         knocks_out;     // drops people unconscious rather than dead
     const char* artifact;       // the artifact it is, by name; NULL for an ordinary one
+    float       weight;         // kg, against what you can carry
 } WeaponDef;
 
 typedef enum {
@@ -58,6 +72,11 @@ typedef enum {
     ARMOR_DIVERS_HELMET,
     ARMOR_PENITENTS_MAIL,
     ARMOR_RIOT_SHIELD,
+    // Added later, at the end as the weapons.
+    ARMOR_FLAK_JACKET,
+    ARMOR_BALLISTIC_WEAVE,
+    ARMOR_HARDSUIT,
+    ARMOR_EXO_FRAME,
     ARMOR_COUNT
 } Armor;
 
@@ -68,7 +87,87 @@ typedef struct {
     int         heavy;
     int         price;
     const char* artifact;     // as WeaponDef's
+    float       weight;       // kg
 } ArmorDef;
+
+/* How well a weapon or armor was made: one of five grades of every ordinary
+   piece. A grade scales what it does (damage, protection) and what it is
+   worth. Artifacts are one of a kind and count as Standard. */
+typedef enum {
+    GRADE_SCRAP,
+    GRADE_STANDARD,
+    GRADE_FINE,
+    GRADE_MILITARY,
+    GRADE_PROTOTYPE,
+    GRADE_COUNT
+} Grade;
+
+const char* grade_name(Grade g);        // "Scrap", "Standard", ...
+float grade_power(Grade g);             // times damage or protection
+float grade_value(Grade g);             // times price
+// "Fine shotgun"; a Standard piece goes by its own name.
+void  gear_item_name(int kind, int type, Grade g, char* out, int size);
+
+/* Salvage: the tech you strip from wrecks and machines, carried to sell. */
+typedef enum {
+    SALVAGE_FRAYED_WIRING,
+    SALVAGE_CRACKED_BOARD,
+    SALVAGE_SPENT_CELL,
+    SALVAGE_BENT_SERVO,
+    SALVAGE_CIRCUIT_BOARD,
+    SALVAGE_POWER_CELL,
+    SALVAGE_SERVO_MOTOR,
+    SALVAGE_OPTIC_LENS,
+    SALVAGE_SENSOR_CORE,
+    SALVAGE_DATA_SHARD,
+    SALVAGE_GYRO,
+    SALVAGE_FUSION_CAPACITOR,
+    SALVAGE_NAV_PROCESSOR,
+    SALVAGE_LATTICE_CHIP,
+    SALVAGE_REACTOR_COIL,
+    SALVAGE_COUNT
+} Salvage;
+
+typedef struct {
+    const char* name;
+    float       weight;   // kg each
+    int         value;    // credits each, what a buyer pays
+    int         tier;     // 1..5: how deep, or how dangerous, the place it comes from
+    const char* about;
+} SalvageDef;
+
+const SalvageDef* salvage_def(Salvage s);
+// A piece of the given tier or near it, for a drop or a find.
+Salvage salvage_roll(int tier);
+
+/* The bag: everything ordinary you carry, each kind and grade of thing one
+   entry with a count. Fists are always yours and never in it; artifacts go
+   by who holds them (artifact.h) and never in it either. */
+typedef enum { BAG_EMPTY, BAG_WEAPON, BAG_ARMOR, BAG_SALVAGE } BagKind;
+#define BAG_MAX 64
+typedef struct {
+    unsigned char kind;    // BagKind
+    unsigned char type;    // Weapon, Armor or Salvage
+    unsigned char grade;   // Grade (salvage: unused)
+    unsigned char count;
+} BagItem;
+
+int            bag_count(void);                 // entries, not pieces
+const BagItem* bag_item(int i);                 // NULL past the end
+int  bag_find(int kind, int type, Grade g);     // entry, or -1
+// Puts n in. 0 if the bag has no entry left for a new kind (it never refuses
+// for weight: being over is slow, not impossible).
+int  bag_add(int kind, int type, Grade g, int n);
+// Takes n out (fewer if there are fewer); unequips it if that was the last.
+int  bag_remove(int kind, int type, Grade g, int n);
+float bag_item_weight(const BagItem* it);       // one piece
+int   bag_item_value(const BagItem* it);        // one piece, what a buyer pays
+
+/* Weight against what you can carry. Over it you are slower in a fight;
+   far over (half again), barely able to move. */
+float gear_load(void);         // kg on you: bag, artifacts worn, food
+float gear_capacity(void);     // kg, from Athletics
+int   gear_overloaded(void);   // 0 within, 1 over, 2 far over
 
 /* Jewelry: two to wear at once, each with something to give. Simple pieces
    are sold at the armories; the artifact jewels are stronger, and rarer. */
@@ -129,13 +228,30 @@ int    gear_owns_weapon(Weapon w);
 int    gear_owns_armor(Armor a);
 Weapon gear_weapon(void);
 Armor  gear_armor(void);
+Grade  gear_weapon_grade(void);    // of the one in hand: Standard for fists, artifacts
+Grade  gear_armor_grade(void);
+// Takes up the best grade of it you have.
 void   gear_equip_weapon(Weapon w);
 void   gear_equip_armor(Armor a);
+// That grade of it exactly.
+void   gear_equip_weapon_graded(Weapon w, Grade g);
+void   gear_equip_armor_graded(Armor a, Grade g);
+// The damage a weapon of that grade does, low and high.
+void   gear_damage(Weapon w, Grade g, int* lo, int* hi);
+int    gear_armor_protection(Armor a, Grade g);
+// Its own price at that grade (what a shop asks; a buyer pays less).
+int    gear_price(int kind, int type, Grade g);
+// Fills in the new bag from what a save of an older version owned.
+void   gear_after_load(int old_version);
 Weapon gear_next_weapon(void);     // the next one you own, for switching in a fight
 
-// Spends credits; returns 1 if bought (and equips it).
+// Spends credits on a Standard one; returns 1 if bought (and equips it).
 int gear_buy_weapon(Weapon w);
 int gear_buy_armor(Armor a);
+// What a shop pays for one of a bag entry, and selling it (1 if sold).
+#define GEAR_SELL_SHARE 0.3f
+int gear_sell_value(const BagItem* it);
+int gear_sell(int bag_index);
 
 // Tiles per turn: 3, less in heavy armor you cannot wear, more with a gun you
 // handle well.

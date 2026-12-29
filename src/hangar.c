@@ -83,6 +83,7 @@ Icon hangar_part_icon(PartSpec part) {
         case SLOT_AUX:       return aux_icon((AuxType)part.type);
         case SLOT_POWER:     return ICON_LIGHTNING;
         case SLOT_THRUSTER:  return ICON_ROCKET;
+        case SLOT_COMPUTER:  return ICON_SETTINGS;
     }
     return ICON_NONE;
 }
@@ -307,7 +308,8 @@ HangarPreview hangar_row_preview(int index) {
             case SLOT_HARDPOINT: p.kind = 2; p.module = item->part.type; break;
             case SLOT_AUX:       p.kind = 3; p.aux = item->part.type;    break;
             case SLOT_POWER:     p.kind = 5; break;
-            default:             p.kind = 6; break;
+            case SLOT_THRUSTER:  p.kind = 6; break;
+            default:             p.kind = 0; break;   // the flight computer: nothing to show
         }
         if (item->kind == STORE_PART) p.size = item->part.size;
     }

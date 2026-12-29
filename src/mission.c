@@ -34,7 +34,7 @@ const char* mission_faction_blurb(MissionFaction faction) {
         case MFACTION_PORT_AUTHORITY:
             return "Bounty work. Keep the lanes clear of pirates.";
         case MFACTION_DEVELOPMENT:
-            return "Construction supply. Bulk ore, steady pay.";
+            return "Construction supply. Bulk ore for the port; no pay, but the port remembers who built it.";
         case MFACTION_HIGH_TECH:
             return "Precious metals only. We pay for what is hard to reach.";
         case MFACTION_BLACKMARKET:
@@ -130,6 +130,8 @@ static void generate_mission(Mission* m, MissionFaction faction, int port) {
             if (m->target < 5) m->target = 5;
 
             m->reward = m->target * ore_value(m->ore) * 3 + m->difficulty * 150;
+            // Port Development pays in standing, not credits: building the port.
+            if (faction == MFACTION_DEVELOPMENT) m->reward = 0;
             break;
         }
     }
@@ -141,10 +143,12 @@ void missions_init(void) {
     mission_board_generate();
 }
 
-// The counter where a faction posts its work.
+// The counter where a faction posts its work. Port Development has no
+// counter: its liaison in Kestrel Port's Hub hands out the work in person
+// (people_development_contact), so its board is that district's alone.
 static StationDest office_of(MissionFaction faction) {
     switch (faction) {
-        case MFACTION_DEVELOPMENT:    return DEST_TRADER;
+        case MFACTION_DEVELOPMENT:    return DEST_NONE;
         case MFACTION_PORT_AUTHORITY: return DEST_AUTHORITY;
         case MFACTION_HIGH_TECH:      return DEST_HELION;
         case MFACTION_BLACKMARKET:    return DEST_BACKROOM;
@@ -170,7 +174,9 @@ Mission* mission_board_get(int district, MissionFaction faction, int index) {
 int mission_board_count(int district, MissionFaction faction) {
     if (district < 0 || district >= GEO_DISTRICT_COUNT) return 0;
     if (faction < 0 || faction >= MFACTION_COUNT || !mission_faction_is_open(faction)) return 0;
-    if (!geo_district_has(district, office_of(faction))) return 0;
+    if (faction == MFACTION_DEVELOPMENT) {
+        if (district != DEVELOPMENT_DISTRICT) return 0;
+    } else if (!geo_district_has(district, office_of(faction))) return 0;
     return stock_board_size(district);
 }
 
@@ -190,6 +196,8 @@ int mission_accept(int district, MissionFaction faction, int index) {
         journal_add("Took a bounty from the %s: %s, last seen near %s. %d cr when it's done.",
                     mission_faction_name(faction), m->name, station_name(station_nearest(m->x, m->y)),
                     m->reward);
+    else if (faction == MFACTION_DEVELOPMENT)
+        journal_add("Took a contract from the %s: %s, for their good word.", mission_faction_name(faction), what);
     else
         journal_add("Took a contract from the %s: %s, for %d cr.", mission_faction_name(faction),
                     what, m->reward);
@@ -205,12 +213,28 @@ int mission_active_count(void) {
     return world.missions.active_count;
 }
 
+static int is_bounty_work(const Mission* m) {
+    return m->faction == MFACTION_PORT_AUTHORITY;
+}
+
+int mission_bounties_ready(int* reward) {
+    int count = 0, pay = 0;
+    for (int i = 0; i < world.missions.active_count; i++) {
+        const Mission* m = &world.missions.active[i];
+        if (!m->complete || !is_bounty_work(m)) continue;
+        count++;
+        pay += m->reward;
+    }
+    if (reward) *reward = pay;
+    return count;
+}
+
 int mission_turn_in_completed(void) {
     int paid = 0;
     int kept = 0;
 
     for (int i = 0; i < world.missions.active_count; i++) {
-        if (world.missions.active[i].complete) {
+        if (world.missions.active[i].complete && is_bounty_work(&world.missions.active[i])) {
             char what[96];
             mission_describe(&world.missions.active[i], what, sizeof(what));
             journal_add("Paid %d cr for the %s contract: %s.", world.missions.active[i].reward,
@@ -263,7 +287,7 @@ static void report_progress(MissionType type, OreType ore, int amount) {
             m->progress = m->target;
             m->complete = 1;  // reward is paid at the station, not here
             if (type == MISSION_KILL)
-                journal_add("That's the last of the %d pirates for the %s. The pay waits at any port.",
+                journal_add("That's the last of the %d pirates for the %s. Turn it in at any Port Authority desk.",
                             m->target, mission_faction_name(m->faction));
         }
     }
@@ -280,7 +304,7 @@ void mission_report_bounty(unsigned id) {
         if (m->type != MISSION_BOUNTY || m->id != id || m->complete) continue;
         m->progress = m->target;
         m->complete = 1;   // paid at the station, like the rest
-        journal_add("%s is dead. The bounty waits at any port.", m->name);
+        journal_add("%s is dead. Turn the bounty in at any Port Authority desk.", m->name);
     }
 }
 
@@ -313,10 +337,18 @@ int mission_deliver(int index) {
     // Finishing at the counter pays on the spot: the goods are already handed
     // over, so there is nothing left to carry home.
     if (m->progress >= m->target) {
-        credits_add(m->reward);
-        reputation_add(m->faction, reputation_award_for(m->difficulty));
-        journal_add("Handed over the last of the %s for the %s, and took %d cr.", ore_name(m->ore),
-                    mission_faction_name(m->faction), m->reward);
+        // Port Development's pay is its good word (contracts taken before it
+        // stopped paying credits included).
+        int pay = m->faction == MFACTION_DEVELOPMENT ? 0 : m->reward;
+        int standing = reputation_award_for(m->difficulty);
+        credits_add(pay);
+        reputation_add(m->faction, standing);
+        if (pay > 0)
+            journal_add("Handed over the last of the %s for the %s, and took %d cr.", ore_name(m->ore),
+                        mission_faction_name(m->faction), pay);
+        else
+            journal_add("Handed over the last of the %s for the %s. They won't forget it (+%d standing).",
+                        ore_name(m->ore), mission_faction_name(m->faction), standing);
         journal_contract_closed(m, 0);
         retire_mission(index);
     }
@@ -353,7 +385,7 @@ int mission_checklist(const Mission* m, int finished, char lines[][MISSION_STEP_
             snprintf(lines[n], MISSION_STEP_TEXT, "Shoot down %d pirates (%d of %d)", m->target,
                      met ? m->target : m->progress, m->target);
             done[n++] = met;
-            snprintf(lines[n], MISSION_STEP_TEXT, "Collect the pay at any port");
+            snprintf(lines[n], MISSION_STEP_TEXT, "Turn it in at any Port Authority desk");
             done[n++] = finished;
             break;
         case MISSION_BOUNTY: {
@@ -364,7 +396,7 @@ int mission_checklist(const Mission* m, int finished, char lines[][MISSION_STEP_
             else
                 snprintf(lines[n], MISSION_STEP_TEXT, "Hunt down %s, last seen near %s", m->name, near);
             done[n++] = met;
-            snprintf(lines[n], MISSION_STEP_TEXT, "Collect the bounty at any port");
+            snprintf(lines[n], MISSION_STEP_TEXT, "Turn the bounty in at any Port Authority desk");
             done[n++] = finished;
             break;
         }
@@ -372,8 +404,12 @@ int mission_checklist(const Mission* m, int finished, char lines[][MISSION_STEP_
             snprintf(lines[n], MISSION_STEP_TEXT, "Mine %d %s (%d in the hold)", m->target, ore_name(m->ore),
                      cargo_get(m->ore));
             done[n++] = finished || cargo_get(m->ore) >= m->target - m->progress;
-            snprintf(lines[n], MISSION_STEP_TEXT, "Hand it over at a %s office (%d of %d delivered)", who,
-                     finished ? m->target : m->progress, m->target);
+            if (m->faction == MFACTION_DEVELOPMENT)
+                snprintf(lines[n], MISSION_STEP_TEXT, "Hand it to the %s liaison in Kestrel Port's Hub (%d of %d delivered)",
+                         who, finished ? m->target : m->progress, m->target);
+            else
+                snprintf(lines[n], MISSION_STEP_TEXT, "Hand it over at a %s office (%d of %d delivered)", who,
+                         finished ? m->target : m->progress, m->target);
             done[n++] = finished;
             break;
     }

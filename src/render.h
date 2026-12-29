@@ -22,6 +22,8 @@ void render_shutdown(void);
 
 // How far the open pass will turn the world, in radians. Zero when unpinned.
 float world_pass_turn(void);
+// The chase view's turn, which sprites that stand up on screen undo (view3d.c).
+void render_set_view_turn(int on, float turn);
 
 // How far the prow juts past the front of the hull box. Only the fallback
 // wireframe uses it; the sprite has a nose of its own.
@@ -65,6 +67,27 @@ void draw_player_status(SDL_Renderer* renderer, const PlayerShip* player, Uint32
 void draw_asteroids(SDL_Renderer* renderer, Asteroid asteroids[], int count);
 void draw_fragments(SDL_Renderer* renderer, const Fragment fragments[], int count, Uint32 now);
 void draw_rovers(SDL_Renderer* renderer, const Rover rovers[], int count, int active);
+
+/* One object at a time, for the 3D view, which draws each into a cell of
+   its own and then sets them out in depth. */
+void draw_fragment(SDL_Renderer* renderer, const Fragment fragments[], int i, Uint32 now);
+void track_rovers(const Rover rovers[], int count, int active);   // once a frame, before draw_rover
+void draw_rover(SDL_Renderer* renderer, const Rover rovers[], int i);
+void draw_station_one(SDL_Renderer* renderer, const PlayerShip* player, int s);
+/* Port `s`'s picture straight on the screen, for when it is too far off for
+   its own cell: centred on (x, y), its hull `radius` across, turned with the
+   view. 0 if it has none. */
+int  render_station_mark(SDL_Renderer* r, int s, float x, float y, float radius, float turn, Uint8 alpha);
+// The hollow asteroid (which < 0), or the hideout of active mission `which`.
+void draw_cave_site_one(SDL_Renderer* renderer, const PlayerShip* player, int which);
+// Your mining and weapon beams, each end through the chase camera.
+#define NPC_BEAM_REACH 400.0f   // the furthest a miner's beam shows, past its rock's face
+// One prospector's beam, for drawing it at its own depth among the rest.
+void draw_npc_beam_projected(SDL_Renderer* r, const NpcMiner* m, const Asteroid asteroids[], int acount);
+void draw_npc_beams_projected(SDL_Renderer* r, const NpcMiner miners[], int count,
+                              const Asteroid asteroids[], int acount);
+void draw_beams_projected(SDL_Renderer* renderer, const PlayerShip* player, int mining,
+                          const Asteroid asteroids[], int acount, const Enemy enemies[], int ecount);
 void draw_projectiles(SDL_Renderer* renderer, const Projectile projectiles[], int count);
 void draw_enemy(SDL_Renderer* renderer, const Enemy* enemy);
 void draw_enemies(SDL_Renderer* renderer, const Enemy enemies[], int ecount);
@@ -76,6 +99,14 @@ void draw_mining_beam(SDL_Renderer* renderer, const PlayerShip* player,
 void draw_weapon_beam(SDL_Renderer* renderer, const PlayerShip* player,
                       const Asteroid asteroids[], int acount,
                       const Enemy enemies[], int ecount);
+
+// A soft additive glow, `radius` screen pixels round (x, y), and an ore's colour.
+void render_glow(SDL_Renderer* r, float x, float y, float radius, SDL_Color c, float strength);
+SDL_Color render_ore_color(int ore);
+
+// Which way drone i is flying: its heading across the old plane, and `dir`
+// the whole way round. track_rovers keeps them, once a frame.
+float rover_heading(int i, Vec3* dir);
 
 #endif
 

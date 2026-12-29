@@ -1,4 +1,6 @@
 #include "arms.h"
+#include "heat.h"
+#include "cockpit.h"
 #include "ship.h"
 #include "vfx.h"
 #include "sprite.h"
@@ -6,6 +8,7 @@
 #include "ui.h"
 #include "ore.h"
 #include "projectile.h"
+#include "anim.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,21 +39,26 @@ typedef struct {
     float reach[4];
 } Weapon;
 
+/* Every ballistic shot you aim yourself leaves at the one speed,
+   BALLISTIC_SPEED, so one lead fits them all; how long each lasts keeps the
+   reach it had. What steers itself (seekers, torpedoes) can afford to be
+   slower, and a bomb is dropped to wait; the energy weapons keep their own. */
+#define BALLISTIC_SPEED 8.0f
 static const Weapon WEAPONS[MODULE_COUNT] = {
-    [MODULE_CANNON]     = { SHOT_ROUND,   AMMO_ROUNDS, 1, {0,34,50,75},   {0,150,175,210},  3.0f,   0, 0.0f },
-    [MODULE_AUTOCANNON] = { SHOT_TRACER,  AMMO_ROUNDS, 1, {0,12,17,24},   {0,75,75,80},     4.4f,  70, 0.06f },
-    [MODULE_FLAK]       = { SHOT_FLAK,    AMMO_ROUNDS, 1, {0,9,12,16},    {0,600,620,650},  3.6f,  46, 0.32f },
+    [MODULE_CANNON]     = { SHOT_ROUND,   AMMO_ROUNDS, 1, {0,34,50,75},   {0,150,175,210},  BALLISTIC_SPEED,   0, 0.0f },
+    [MODULE_AUTOCANNON] = { SHOT_TRACER,  AMMO_ROUNDS, 1, {0,12,17,24},   {0,75,75,80},     BALLISTIC_SPEED, 116, 0.06f },
+    [MODULE_FLAK]       = { SHOT_FLAK,    AMMO_ROUNDS, 1, {0,9,12,16},    {0,600,620,650},  BALLISTIC_SPEED,  62, 0.32f },
     [MODULE_RAILGUN]    = { -1,           AMMO_ROUNDS, 2, {0,90,130,180}, {0,1300,1350,1400}, 0, 0, 0 },
-    [MODULE_PLASMA]     = { SHOT_PLASMA,  AMMO_ROUNDS, 1, {0,45,65,90},   {0,420,440,460},  2.6f, 150, 0.0f,
+    [MODULE_PLASMA]     = { SHOT_PLASMA,  AMMO_ROUNDS, 1, {0,45,65,90},   {0,420,440,460},  5.2f, 225, 0.0f,
                             {0,22,28,34} },
-    [MODULE_SPINNER]    = { SHOT_SPINNER, AMMO_ROUNDS, 1, {0,22,30,42},   {0,190,200,210},  3.8f, 110, 0.02f,
+    [MODULE_SPINNER]    = { SHOT_SPINNER, AMMO_ROUNDS, 1, {0,22,30,42},   {0,190,200,210},  BALLISTIC_SPEED, 157, 0.02f,
                             {0}, {0,1,2,3} },
-    [MODULE_WAVE]       = { SHOT_WAVE,    AMMO_NONE,   0, {0,30,42,60},   {0,1000,1050,1100}, 1.9f, 120, 0.0f,
+    [MODULE_WAVE]       = { SHOT_WAVE,    AMMO_NONE,   0, {0,30,42,60},   {0,1000,1050,1100}, 3.8f, 180, 0.0f,
                             {0}, {0,-1,-1,-1}, {0}, {0,10,16,22} },
-    [MODULE_ION]        = { SHOT_ION,     AMMO_NONE,   0, {0,8,12,16},    {0,800,800,850},  2.4f, 120, 0.0f,
+    [MODULE_ION]        = { SHOT_ION,     AMMO_NONE,   0, {0,8,12,16},    {0,800,800,850},  4.8f, 180, 0.0f,
                             {0}, {0}, {0,1500,2200,3000}, {0,4,6,8} },
     [MODULE_ARC]        = { -1,           AMMO_NONE,   0, {0,30,40,55},   {0,900,900,950},  0, 0, 0 },
-    [MODULE_ROCKET_POD] = { SHOT_ROCKET,  ORDNANCE_ROCKET, 0, {0,55,75,100}, {0,300,300,320}, 2.0f, 110, 0.03f,
+    [MODULE_ROCKET_POD] = { SHOT_ROCKET,  ORDNANCE_ROCKET, 0, {0,55,75,100}, {0,300,300,320}, BALLISTIC_SPEED, 69, 0.03f,
                             {0,36,42,48} },
     [MODULE_SEEKER]     = { SHOT_SEEKER,  ORDNANCE_ROCKET, 0, {0,50,70,95},  {0,800,800,850}, 3.2f, 220, 0.0f,
                             {0,32,36,40} },
@@ -65,7 +73,7 @@ static const Weapon WEAPONS[MODULE_COUNT] = {
 #define ARC_JUMP       170.0f
 #define HOMING_REACH   650.0f
 #define BOMB_FUSE      60.0f    // px from a hull that sets a bomb off
-#define HIT_RADIUS     (16.0f * PIXEL_SCALE)   // ENEMY_HIT_RADIUS
+#define HIT_RADIUS     ENEMY_HIT_RADIUS
 
 /* What each shot looks like: a sheet from the hull packs (nose-up, like every
    round), or a looping effect from the effects pack. */
@@ -119,7 +127,6 @@ static const Uint32 LASTS_MS[AUX_COUNT][4] = {
 static const float EMP_RADIUS[4]    = { 0, 220, 300, 380 };
 static const float BLINK_DIST[4]    = { 0, 260, 360, 460 };
 static const float SENSOR_RANGE[4]  = { 0, 1400, 2000, 2800 };   // hostiles shown this far out
-#define SENSOR_PING_MS 7000   // the sweep it shows now and then, to say it is running
 static const Uint32 PD_GAP_MS[4]    = { 0, 700, 500, 350 };
 static const float PD_RANGE[4]      = { 0, 130, 170, 210 };
 #define OVERDRIVE_RATE 0.6f      // gaps between shots shrink to this
@@ -134,8 +141,7 @@ static Uint32 ready_at[AUX_SLOT_MAX];
 static const Ship* armed_ship = NULL;
 static Uint32 last_fire;
 static Uint32 cloak_until, decoy_until, chaff_until, overdrive_until, barrier_until;
-static Uint32 ping_next;
-static float  decoy_x, decoy_y, decoy_angle;
+static float  decoy_x, decoy_y, decoy_z, decoy_angle;
 static Uint32 pd_next, smoke_next;
 
 static ArmsStrike strikes[32];
@@ -146,7 +152,6 @@ void arms_reset(void) {
     memset(ready_at, 0, sizeof(ready_at));
     last_fire = 0;
     cloak_until = decoy_until = chaff_until = overdrive_until = barrier_until = 0;
-    ping_next = 0;
     strike_count = 0;
     armed_ship = ship_get();
 }
@@ -157,9 +162,9 @@ Uint32 arms_last_fire(void) { return last_fire; }
 void   arms_fired(void)      { last_fire = SDL_GetTicks(); cloak_until = 0; }
 int    arms_cloaked(void)   { return active(cloak_until); }
 
-static void strike(int target, int damage, Uint32 stun_ms) {
+static void strike(int target, int damage, Uint32 stun_ms, int energy) {
     if (strike_count >= (int)(sizeof(strikes) / sizeof(strikes[0]))) return;
-    strikes[strike_count++] = (ArmsStrike){ target, damage, stun_ms };
+    strikes[strike_count++] = (ArmsStrike){ target, damage, stun_ms, energy };
 }
 
 int arms_take_strike(ArmsStrike* out) {
@@ -168,87 +173,97 @@ int arms_take_strike(ArmsStrike* out) {
     return 1;
 }
 
-static float wrap_angle(float a) {
-    while (a > PI) a -= 2 * PI;
-    while (a < -PI) a += 2 * PI;
-    return a;
-}
-
 static float frand(float lo, float hi) { return lo + (hi - lo) * (float)(rand() % 1000) / 999.0f; }
 
 /* ---------- firing ---------- */
 
-// The nearest live enemy ahead of (x, y) along `angle`, within `reach` and `cone`.
-static int nearest_ahead(const Enemy enemies[], int ecount, float x, float y, float angle,
+// The nearest live enemy ahead of `from` along `dir`, within `reach` and `cone`.
+static int nearest_ahead(const Enemy enemies[], int ecount, Vec3 from, Vec3 dir,
                          float reach, float cone, const int* skip, int nskip) {
     int best = -1;
     float best_d = reach;
+    float cos_cone = cosf(cone);
     for (int j = 0; j < ecount; j++) {
         if (!enemies[j].alive) continue;
         int skipped = 0;
         for (int k = 0; k < nskip; k++) if (skip[k] == j) skipped = 1;
         if (skipped) continue;
-        float dx = enemies[j].x - x, dy = enemies[j].y - y;
-        float d = sqrtf(dx * dx + dy * dy);
-        if (d >= best_d) continue;
-        if (cone < PI && fabsf(wrap_angle(atan2f(dy, dx) - angle)) > cone) continue;
+        Vec3 d = v3sub(v3(enemies[j].x, enemies[j].y, enemies[j].z), from);
+        float dist = v3len(d);
+        if (dist >= best_d) continue;
+        if (cone < PI && dist > 0.01f && v3dot(d, dir) / dist < cos_cone) continue;
         best = j;
-        best_d = d;
+        best_d = dist;
     }
     return best;
 }
 
-static void fire_railgun(float mx, float my, float angle, int size,
+// How far a point is down a line from `o` along unit `u`, and how far off it.
+static void along_line(Vec3 o, Vec3 u, float x, float y, float z, float* t, float* off) {
+    Vec3 l = v3sub(v3(x, y, z), o);
+    *t = v3dot(l, u);
+    *off = v3len(v3sub(l, v3scale(u, *t)));
+}
+
+static void fire_railgun(Vec3 m, Vec3 u, int size,
                          Enemy enemies[], int ecount, NpcMiner miners[], int ncount) {
-    float ux = cosf(angle), uy = sinf(angle);
+    float angle = atan2f(u.y, u.x);
     // The streak, laid end to end out to its full reach.
-    for (float along = 0.0f; along < RAIL_RANGE; along += 300.0f)
-        vfx_spawn(VFX_SPACE, VFX_RAILGUN, mx + ux * along, my + uy * along, angle, 0.95f, 0);
+    for (float along = 150.0f; along < RAIL_RANGE; along += 300.0f) {   // from clear of the canopy
+        vfx_height(m.z + u.z * along, 0.0f);
+        vfx_spawn(VFX_SPACE, VFX_RAILGUN, m.x + u.x * along, m.y + u.y * along, angle, 0.95f, 0);
+    }
     // Through everything in line.
     for (int j = 0; j < ecount; j++) {
         if (!enemies[j].alive) continue;
-        float lx = enemies[j].x - mx, ly = enemies[j].y - my;
-        float t = lx * ux + ly * uy, off = fabsf(lx * -uy + ly * ux);
+        float t, off;
+        along_line(m, u, enemies[j].x, enemies[j].y, enemies[j].z, &t, &off);
         if (t < 0 || t > RAIL_RANGE || off > HIT_RADIUS + 4) continue;
-        strike(j, WEAPONS[MODULE_RAILGUN].damage[size], 0);
+        strike(j, WEAPONS[MODULE_RAILGUN].damage[size], 0, 0);
+        vfx_height(enemies[j].z, 0.0f);
         vfx_spawn(VFX_SPACE, VFX_SHOCKWAVE, enemies[j].x, enemies[j].y, 0.0f, 0.7f, 0);
     }
     for (int j = 0; j < ncount; j++) {
         if (!miners[j].alive) continue;
-        float lx = miners[j].x - mx, ly = miners[j].y - my;
-        float t = lx * ux + ly * uy, off = fabsf(lx * -uy + ly * ux);
+        float t, off;
+        along_line(m, u, miners[j].x, miners[j].y, miners[j].z, &t, &off);
         if (t < 0 || t > RAIL_RANGE || off > HIT_RADIUS + 4) continue;
-        strike(-(j + 1), WEAPONS[MODULE_RAILGUN].damage[size], 0);
+        strike(-(j + 1), WEAPONS[MODULE_RAILGUN].damage[size], 0, 0);
+        vfx_height(miners[j].z, 0.0f);
         vfx_spawn(VFX_SPACE, VFX_SHOCKWAVE, miners[j].x, miners[j].y, 0.0f, 0.7f, 0);
     }
 }
 
-// Lightning from (x0, y0) to (x1, y1): the art reaches 340px at full size.
-static void bolt(float x0, float y0, float x1, float y1) {
-    float dx = x1 - x0, dy = y1 - y0, d = sqrtf(dx * dx + dy * dy);
-    float k = d / 340.0f;
+// Lightning from a to b: the art reaches 340px at full size.
+static void bolt(Vec3 a, Vec3 b) {
+    Vec3 d = v3sub(b, a);
+    float k = v3len(d) / 340.0f;
     if (k < 0.3f) k = 0.3f;
-    vfx_spawn(VFX_SPACE, VFX_CHAIN_LIGHTNING, x0, y0, atan2f(dy, dx), k, 0);
+    vfx_height(a.z, 0.0f);
+    vfx_spawn(VFX_SPACE, VFX_CHAIN_LIGHTNING, a.x, a.y, atan2f(d.y, d.x), k, 0);
 }
 
-static void fire_arc(float mx, float my, float angle, int size, Enemy enemies[], int ecount) {
+static void fire_arc(Vec3 m, Vec3 u, int size, Enemy enemies[], int ecount) {
     int hit[4], n = 0, links = size + 1;
-    float x = mx, y = my;
-    int first = nearest_ahead(enemies, ecount, mx, my, angle, ARC_RANGE, 0.5f, NULL, 0);
+    Vec3 at = m;
+    int first = nearest_ahead(enemies, ecount, m, u, ARC_RANGE, 0.5f, NULL, 0);
     if (first < 0) {   // nothing there: it crackles out into the dark
-        bolt(mx, my, mx + cosf(angle) * 150.0f, my + sinf(angle) * 150.0f);
+        bolt(m, v3add(m, v3scale(u, 150.0f)));
         return;
     }
     int j = first;
     while (j >= 0 && n < links && n < 4) {
-        bolt(x, y, enemies[j].x, enemies[j].y);
-        vfx_spawn(VFX_SPACE, VFX_LIGHTNING_HIT, enemies[j].x, enemies[j].y, 0.0f, 0.6f, 0);
-        strike(j, WEAPONS[MODULE_ARC].damage[size], 0);
+        Vec3 e = v3(enemies[j].x, enemies[j].y, enemies[j].z);
+        bolt(at, e);
+        vfx_height(e.z, 0.0f);
+        vfx_spawn(VFX_SPACE, VFX_LIGHTNING_HIT, e.x, e.y, 0.0f, 0.6f, 0);
+        strike(j, WEAPONS[MODULE_ARC].damage[size], 0, 1);
         hit[n++] = j;
-        x = enemies[j].x; y = enemies[j].y;
-        j = nearest_ahead(enemies, ecount, x, y, 0.0f, ARC_JUMP, PI, hit, n);
+        at = e;
+        j = nearest_ahead(enemies, ecount, at, u, ARC_JUMP, PI, hit, n);
     }
-    vfx_spawn(VFX_SPACE, VFX_LIGHTNING_BLAST, x, y, 0.0f, 0.45f, 0);
+    vfx_height(at.z, 0.0f);
+    vfx_spawn(VFX_SPACE, VFX_LIGHTNING_BLAST, at.x, at.y, 0.0f, 0.45f, 0);
 }
 
 static int pay_for(const Weapon* w) {
@@ -261,19 +276,46 @@ static int pay_for(const Weapon* w) {
     return ship_use_ordnance(w->ammo);
 }
 
-static void launch(const Weapon* w, int size, float mx, float my, float angle,
-                   const PlayerShip* player, Projectile projectiles[], int pcount,
-                   Enemy enemies[], int ecount) {
+static float rand01(void) { return (float)(rand() % 10000) / 10000.0f; }
+
+// Plasma, ion and waves are energy; rounds, rockets and bombs ballistic.
+static int shot_is_energy(int shot) {
+    return shot == SHOT_PLASMA || shot == SHOT_ION || shot == SHOT_WAVE;
+}
+
+// How much one shot of an energy weapon heats the bar (0: a ballistic one).
+static float shot_heat(int module) {
+    switch (module) {
+        case MODULE_PLASMA: return HEAT_PLASMA_SHOT;
+        case MODULE_ION:    return HEAT_ION_SHOT;
+        case MODULE_WAVE:   return HEAT_WAVE_SHOT;
+        case MODULE_ARC:    return HEAT_ARC_SHOT;
+        default:            return 0.0f;
+    }
+}
+
+static void launch(const Weapon* w, int size, Vec3 m, const PlayerShip* player,
+                   Projectile projectiles[], int pcount, Enemy enemies[], int ecount) {
+    Vec3 fwd = player->fwd, right = player_right(player);
+    float angle = atan2f(fwd.y, fwd.x);
     int pellets = w->shot == SHOT_FLAK ? 4 + size : 1;
     for (int k = 0; k < pellets; k++) {
-        float a = angle + (pellets > 1 ? w->spread * (2.0f * k / (pellets - 1) - 1.0f) * frand(0.8f, 1.0f)
-                                       : frand(-w->spread, w->spread));
-        Projectile* p = spawn_projectile(projectiles, mx, my, a, player->vx, player->vy, 0, 0);
+        Vec3 dir;
+        if (pellets > 1) {   // a fan across the hull's beam, a little ragged
+            float o = w->spread * (2.0f * k / (pellets - 1) - 1.0f) * frand(0.8f, 1.0f);
+            dir = v3add(v3scale(fwd, cosf(o)), v3scale(right, sinf(o)));
+            dir = v3scatter(dir, w->spread * 0.2f, rand01(), rand01());
+        } else {
+            dir = w->spread > 0.0f ? v3scatter(fwd, w->spread, rand01(), rand01()) : fwd;
+        }
+        Projectile* p = spawn_projectile(projectiles, m.x, m.y, m.z, dir,
+                                         player->vx, player->vy, player->vz, 0, 0);
         if (!p) return;
         (void)pcount;
         float speed = w->speed * (pellets > 1 ? frand(0.85f, 1.1f) : 1.0f);
-        p->vx = player->vx + cosf(a) * speed;
-        p->vy = player->vy + sinf(a) * speed;
+        p->vx = player->vx + dir.x * speed;
+        p->vy = player->vy + dir.y * speed;
+        p->vz = player->vz + dir.z * speed;
         p->kind = w->shot;
         p->size = size;
         p->art = size;
@@ -283,16 +325,20 @@ static void launch(const Weapon* w, int size, float mx, float my, float angle,
         p->pierce = w->pierce[size];
         p->stun_ms = w->stun_ms[size];
         p->reach = w->reach[size];
+        p->energy = shot_is_energy(w->shot);
         if (w->shot == SHOT_SEEKER || w->shot == SHOT_TORPEDO)
-            p->target = nearest_ahead(enemies, ecount, mx, my, a, HOMING_REACH, 1.0f, NULL, 0);
+            p->target = nearest_ahead(enemies, ecount, m, dir, HOMING_REACH, 1.0f, NULL, 0);
     }
     // Smoke off the heavy launchers; the flak and the cannon kick it out too.
+    vfx_height(m.z, 0.0f);
     if (w->shot == SHOT_TORPEDO || w->shot == SHOT_BOMB)
-        vfx_spawn(VFX_SPACE, VFX_SOOT_BURST, mx, my, angle + PI, 0.5f, 0);
+        vfx_spawn(VFX_SPACE, VFX_SOOT_BURST, m.x, m.y, angle + PI, 0.5f, 0);
     else if (w->shot == SHOT_FLAK)
-        vfx_spawn(VFX_SPACE, VFX_GUN_SMOKE, mx, my, angle, 0.6f, 0);
+        vfx_spawn(VFX_SPACE, VFX_GUN_SMOKE, m.x, m.y, angle, 0.6f, 0);
     else if (w->shot == SHOT_ION)
-        vfx_spawn(VFX_SPACE, VFX_BALL_LIGHTNING, mx, my, angle, 0.5f, 0);
+        vfx_spawn(VFX_SPACE, VFX_BALL_LIGHTNING, m.x, m.y, angle, 0.5f, 0);
+    else
+        vfx_height(0.0f, 0.0f);
 }
 
 /* ---------- abilities ---------- */
@@ -307,6 +353,10 @@ static int ability_slot(const Ship* ship, int key) {
     return -1;
 }
 
+static Vec3 hull_middle(const PlayerShip* player) {
+    return v3(player->x + player->width / 2.0f, player->y + player->height / 2.0f, player->z);
+}
+
 static void use_ability(int slot, PlayerShip* player, Projectile projectiles[], int pcount,
                         Enemy enemies[], int ecount) {
     const Ship* ship = ship_get();
@@ -314,51 +364,61 @@ static void use_ability(int slot, PlayerShip* player, Projectile projectiles[], 
     Uint32 now = SDL_GetTicks();
     if (!f->on || now < ready_at[slot]) return;
     int z = f->size & 3;
-    float cx = player->x + player->width / 2.0f, cy = player->y + player->height / 2.0f;
+    Vec3 c = hull_middle(player);
+    float cx = c.x, cy = c.y;
     Uint32 lasts = LASTS_MS[f->type][z];
 
     switch (f->type) {
         case AUX_EMP: {
+            vfx_height(c.z, 0.0f);
             vfx_spawn(VFX_SPACE, VFX_EMP_PULSE, cx, cy, 0.0f, EMP_RADIUS[z] / 120.0f, 0);
             float r2 = EMP_RADIUS[z] * EMP_RADIUS[z];
             for (int j = 0; j < ecount; j++) {
                 if (!enemies[j].alive) continue;
-                float dx = enemies[j].x - cx, dy = enemies[j].y - cy;
-                if (dx * dx + dy * dy > r2) continue;
+                if (dist2_3(enemies[j].x, enemies[j].y, enemies[j].z, c.x, c.y, c.z) > r2) continue;
                 enemies[j].stun_until = now + lasts;
+                vfx_height(enemies[j].z, 0.0f);
                 vfx_spawn(VFX_SPACE, VFX_EMP_RING, enemies[j].x, enemies[j].y, 0.0f, 0.7f, 120);
             }
             for (int i = 0; i < pcount; i++) {   // and their rounds in the air die
                 if (!projectiles[i].alive || projectiles[i].owner == 0) continue;
-                float dx = projectiles[i].x - cx, dy = projectiles[i].y - cy;
-                if (dx * dx + dy * dy < r2) projectiles[i].alive = 0;
+                if (dist2_3(projectiles[i].x, projectiles[i].y, projectiles[i].z, c.x, c.y, c.z) < r2)
+                    projectiles[i].alive = 0;
             }
             break;
         }
         case AUX_CLOAK:
             cloak_until = now + lasts;
+            vfx_height(c.z, 0.0f);
             vfx_spawn(VFX_SPACE, VFX_TELEPORT, cx, cy, 0.0f, 0.8f, 0);
             break;
         case AUX_BLINK: {
             float d = BLINK_DIST[z];
+            Vec3 n = v3add(c, v3scale(player->fwd, d));   // straight down the nose
+            vfx_height(c.z, 0.0f);
             vfx_spawn(VFX_SPACE, VFX_TELEPORT, cx, cy, 0.0f, 1.0f, 0);
-            player->x += cosf(player->angle) * d;
-            player->y += sinf(player->angle) * d;
-            float nx = cx + cosf(player->angle) * d, ny = cy + sinf(player->angle) * d;
-            vfx_spawn(VFX_SPACE, VFX_TELEPORT, nx, ny, 0.0f, 1.0f, 60);
-            vfx_spawn(VFX_SPACE, VFX_SHOCKWAVE, nx, ny, 0.0f, 0.9f, 120);
+            player->x += n.x - c.x;
+            player->y += n.y - c.y;
+            player->z += n.z - c.z;
+            vfx_height(n.z, 0.0f);
+            vfx_spawn(VFX_SPACE, VFX_TELEPORT, n.x, n.y, 0.0f, 1.0f, 60);
+            vfx_height(n.z, 0.0f);
+            vfx_spawn(VFX_SPACE, VFX_SHOCKWAVE, n.x, n.y, 0.0f, 0.9f, 120);
             break;
         }
         case AUX_DECOY:
             decoy_until = now + lasts;
-            decoy_x = cx; decoy_y = cy; decoy_angle = player->angle;
+            decoy_x = cx; decoy_y = cy; decoy_z = c.z; decoy_angle = player->angle;
+            vfx_height(c.z, 0.0f);
             vfx_spawn(VFX_SPACE, VFX_TELEPORT, cx, cy, 0.0f, 0.8f, 0);
             break;
         case AUX_CHAFF:
             chaff_until = now + lasts;
-            for (int k = 0; k < 3; k++)
-                vfx_spawn(VFX_SPACE, VFX_SMOKE_SCREEN, cx - cosf(player->angle) * 30 * k,
-                          cy - sinf(player->angle) * 30 * k, 0.0f, 0.9f, (Uint32)k * 500);
+            for (int k = 0; k < 3; k++) {   // a trail of it, back along the way you came
+                Vec3 at = v3sub(c, v3scale(player->fwd, 30.0f * k));
+                vfx_height(at.z, 0.0f);
+                vfx_spawn(VFX_SPACE, VFX_SMOKE_SCREEN, at.x, at.y, 0.0f, 0.9f, (Uint32)k * 500);
+            }
             break;
         case AUX_OVERDRIVE:
             overdrive_until = now + lasts;
@@ -378,7 +438,7 @@ void arms_fire(PlayerShip* player, const InputState* input, Projectile projectil
     if (ship != armed_ship) arms_reset();   // a different hull: nothing carries over
     if (!ship_is_owned() || player->destroyed) return;
     Uint32 now = SDL_GetTicks();
-    float cx = player->x + player->width / 2.0f, cy = player->y + player->height / 2.0f;
+    Vec3 c = hull_middle(player);
     float rate = active(overdrive_until) ? OVERDRIVE_RATE : 1.0f;
 
     for (int i = 0; i < ship->hardpoint_count; i++) {
@@ -389,20 +449,22 @@ void arms_fire(PlayerShip* player, const InputState* input, Projectile projectil
         int size = f->size & 3;
         if (!size) size = 1;
         if (now - last_shot[i] < (Uint32)(w->gap_ms[size] * rate)) continue;
+        float hot = shot_heat(f->type);
+        if (hot > 0.0f && heat_locked()) continue;   // the energy weapons are venting
         if (!pay_for(w)) continue;
+        heat_add(hot);
         last_shot[i] = now;
         last_fire = now;
         cloak_until = 0;   // firing gives you away
 
-        float a = player->angle;
-        float mx = cx + cosf(a) * player->width, my = cy + sinf(a) * player->width;
+        Vec3 u = player->fwd;
+        Vec3 m = v3add(c, v3scale(u, (float)player->width));   // the muzzle, out past the nose
         if (f->type == MODULE_RAILGUN) {
-            fire_railgun(mx, my, a, size, enemies, ecount, miners, ncount);
-            vfx_spawn(VFX_SPACE, VFX_MUZZLE, mx, my, a, 1.0f, 0);
+            fire_railgun(m, u, size, enemies, ecount, miners, ncount);
         } else if (f->type == MODULE_ARC) {
-            fire_arc(mx, my, a, size, enemies, ecount);
+            fire_arc(m, u, size, enemies, ecount);
         } else {
-            launch(w, size, mx, my, a, player, projectiles, pcount, enemies, ecount);
+            launch(w, size, m, player, projectiles, pcount, enemies, ecount);
         }
     }
 
@@ -415,28 +477,39 @@ void arms_fire(PlayerShip* player, const InputState* input, Projectile projectil
 
 /* ---------- shots in flight ---------- */
 
+// Turns unit `d` toward unit `want` by at most `step` radians.
+static Vec3 steer(Vec3 d, Vec3 want, float step) {
+    float c = v3dot(d, want);
+    if (c > cosf(step)) return want;
+    Vec3 side = v3sub(want, v3scale(d, c));
+    if (v3len(side) < 1e-4f) side = v3perp(d);   // dead astern: any way round
+    side = v3norm(side);
+    return v3norm(v3add(v3scale(d, cosf(step)), v3scale(side, sinf(step))));
+}
+
 void arms_update(PlayerShip* player, Projectile projectiles[], int pcount, Enemy enemies[], int ecount) {
     Uint32 now = SDL_GetTicks();
     for (int i = 0; i < pcount; i++) {
         Projectile* p = &projectiles[i];
         if (!p->alive || p->owner != 0 || p->kind == SHOT_ROUND) continue;
-        float speed = sqrtf(p->vx * p->vx + p->vy * p->vy);
+        Vec3 vel = v3(p->vx, p->vy, p->vz);
+        float speed = v3len(vel);
+        Vec3 dir = speed > 0.001f ? v3scale(vel, 1.0f / speed) : heading_dir(p->angle, 0.0f);
+        Vec3 at = v3(p->x, p->y, p->z);
 
         switch (p->kind) {
-            case SHOT_ROCKET:      // burns harder as it goes
-                if (speed < 5.5f) speed += 0.12f;
+            case SHOT_ROCKET:      // at the ballistic speed from the rail
                 break;
-            case SHOT_TORPEDO:
+            case SHOT_TORPEDO:   // works up to its speed, steering all the way
                 if (speed < 3.6f) speed += 0.05f;
                 /* fall through */
             case SHOT_SEEKER: {
                 if (p->target < 0 || p->target >= ecount || !enemies[p->target].alive)
-                    p->target = nearest_ahead(enemies, ecount, p->x, p->y, p->angle, HOMING_REACH, 1.2f, NULL, 0);
+                    p->target = nearest_ahead(enemies, ecount, at, dir, HOMING_REACH, 1.2f, NULL, 0);
                 if (p->target >= 0) {
-                    float want = atan2f(enemies[p->target].y - p->y, enemies[p->target].x - p->x);
-                    float turn = p->kind == SHOT_SEEKER ? 0.07f : 0.025f;
-                    float d = wrap_angle(want - p->angle);
-                    p->angle += d > turn ? turn : d < -turn ? -turn : d;
+                    const Enemy* e = &enemies[p->target];
+                    Vec3 want = v3norm(v3sub(v3(e->x, e->y, e->z), at));
+                    dir = steer(dir, want, p->kind == SHOT_SEEKER ? 0.07f : 0.025f);
                 }
                 break;
             }
@@ -444,21 +517,18 @@ void arms_update(PlayerShip* player, Projectile projectiles[], int pcount, Enemy
                 speed *= 0.985f;
                 for (int j = 0; j < ecount; j++) {
                     if (!enemies[j].alive) continue;
-                    float dx = enemies[j].x - p->x, dy = enemies[j].y - p->y;
-                    if (dx * dx + dy * dy < BOMB_FUSE * BOMB_FUSE) p->detonate = 1;
+                    if (dist2_3(enemies[j].x, enemies[j].y, enemies[j].z, p->x, p->y, p->z) <
+                        BOMB_FUSE * BOMB_FUSE) p->detonate = 1;
                 }
                 break;
             default:
                 break;
         }
         if (p->kind == SHOT_ROCKET || p->kind == SHOT_TORPEDO || p->kind == SHOT_SEEKER || p->kind == SHOT_BOMB) {
-            if (p->kind != SHOT_BOMB) {
-                p->vx = cosf(p->angle) * speed;
-                p->vy = sinf(p->angle) * speed;
-            } else {
-                float s = sqrtf(p->vx * p->vx + p->vy * p->vy);
-                if (s > 0.001f) { p->vx *= speed / s; p->vy *= speed / s; }
-            }
+            p->vx = dir.x * speed;
+            p->vy = dir.y * speed;
+            p->vz = dir.z * speed;
+            if (p->kind != SHOT_BOMB) p->angle = atan2f(dir.y, dir.x);
         }
 
         if (p->life > 0 && --p->life == 0) {
@@ -467,28 +537,25 @@ void arms_update(PlayerShip* player, Projectile projectiles[], int pcount, Enemy
         }
     }
 
-    /* The sensor's sweep, faint, every few seconds while it runs. */
-    if (ship_aux_level(AUX_SCANNER) > 0 && !player->destroyed && now >= ping_next) {
-        ping_next = now + SENSOR_PING_MS;
-        vfx_spawn_tinted(VFX_SPACE, VFX_SCANNER, player->x + player->width / 2.0f,
-                         player->y + player->height / 2.0f, 0.0f, 1.3f, 0, (SDL_Color){ 255, 255, 255, 90 });
-    }
+    Vec3 c = hull_middle(player);
+    float cx = c.x, cy = c.y;
 
     /* Point defence: one round picked out of the air at a time. */
     int pd = ship_aux_level(AUX_POINT_DEFENSE);
-    float cx = player->x + player->width / 2.0f, cy = player->y + player->height / 2.0f;
     if (pd > 0 && !player->destroyed && now >= pd_next) {
         int best = -1;
         float best_d = PD_RANGE[pd];
         for (int i = 0; i < pcount; i++) {
             if (!projectiles[i].alive || projectiles[i].owner == 0) continue;
-            float dx = projectiles[i].x - cx, dy = projectiles[i].y - cy, d = sqrtf(dx * dx + dy * dy);
+            float d = dist3(projectiles[i].x, projectiles[i].y, projectiles[i].z, c.x, c.y, c.z);
             if (d < best_d) { best = i; best_d = d; }
         }
         if (best >= 0) {
             Projectile* p = &projectiles[best];
             float a = atan2f(p->y - cy, p->x - cx);
+            vfx_height(c.z, 0.0f);
             vfx_spawn_for(VFX_SPACE, VFX_LASER_BEAM, cx, cy, a, best_d / 232.0f, 140);
+            vfx_height(p->z, 0.0f);
             vfx_spawn(VFX_SPACE, VFX_HIT_SPARK, p->x, p->y, a, 0.6f, 0);
             p->alive = 0;
             pd_next = now + PD_GAP_MS[pd];
@@ -497,18 +564,23 @@ void arms_update(PlayerShip* player, Projectile projectiles[], int pcount, Enemy
 
     /* Smoke off a hull that has taken a beating: yours, and any hostile gone
        out of control. Each puff hangs where it was let out, so a moving ship
-       leaves a trail of them; worse damage, thicker and more often. */
+       leaves a trail of them; worse damage, thicker and more often. Your own
+       is let out behind you, where it does not fill the canopy. */
     if (now >= smoke_next) {
         smoke_next = now + 110;
         if (!player->destroyed && ship_max_hull() > 0) {
             float h = (float)ship_hull() / ship_max_hull();
             int odds = h < 0.25f ? 1 : h < 0.5f ? 3 : 0;   // every tick, or one in three
-            if (odds && rand() % odds == 0)
-                vfx_spawn(VFX_SPACE, VFX_DAMAGE_SMOKE, cx + frand(-8, 8), cy + frand(-8, 8), 0.0f,
+            if (odds && rand() % odds == 0) {
+                Vec3 at = v3sub(c, v3scale(player->fwd, 40.0f));
+                vfx_height(at.z + frand(-8, 8), 0.0f);
+                vfx_spawn(VFX_SPACE, VFX_DAMAGE_SMOKE, at.x + frand(-8, 8), at.y + frand(-8, 8), 0.0f,
                           h < 0.25f ? frand(0.4f, 0.55f) : frand(0.3f, 0.4f), 0);
+            }
         }
         for (int j = 0; j < ecount; j++) {
             if (!enemies[j].alive || enemies[j].type != ENEMY_CRIPPLED || rand() % 2) continue;
+            vfx_height(enemies[j].z + frand(-6, 6), 0.0f);
             vfx_spawn(VFX_SPACE, VFX_DAMAGE_SMOKE, enemies[j].x + frand(-6, 6), enemies[j].y + frand(-6, 6),
                       0.0f, frand(0.3f, 0.45f), 0);
         }
@@ -517,6 +589,7 @@ void arms_update(PlayerShip* player, Projectile projectiles[], int pcount, Enemy
 
 void arms_shot_burst(const Projectile* p, float x, float y) {
     float a = p->angle;
+    vfx_height(p->z, 0.0f);
     switch (p->kind) {
         case SHOT_TRACER:  vfx_spawn(VFX_SPACE, VFX_BULLET_HIT, x, y, a, 0.6f, 0); break;
         case SHOT_FLAK:    vfx_spawn(VFX_SPACE, VFX_SHRAPNEL, x, y, 0.0f, 0.22f, 0); break;
@@ -528,6 +601,7 @@ void arms_shot_burst(const Projectile* p, float x, float y) {
         case SHOT_SEEKER:  vfx_spawn(VFX_SPACE, VFX_BARREL_BLAST, x, y, 0.0f, 0.5f, 0); break;
         case SHOT_TORPEDO:
             vfx_spawn(VFX_SPACE, VFX_IMPLOSION, x, y, 0.0f, 1.0f, 0);
+            vfx_height(p->z, 0.0f);
             vfx_blast(VFX_SPACE, x, y, 0.0f, 0.0f, 0.8f);
             break;
         case SHOT_BOMB:    vfx_spawn(VFX_SPACE, VFX_CLUSTER_BOMB, x, y, 0.0f, 0.7f, 0); break;
@@ -537,11 +611,12 @@ void arms_shot_burst(const Projectile* p, float x, float y) {
 
 /* ---------- what the hostiles see ---------- */
 
-int arms_enemy_target(const PlayerShip* player, float* x, float* y) {
+int arms_enemy_target(const PlayerShip* player, float* x, float* y, float* z) {
     if (active(cloak_until)) return 0;
-    if (active(decoy_until)) { *x = decoy_x; *y = decoy_y; return 1; }
+    if (active(decoy_until)) { *x = decoy_x; *y = decoy_y; *z = decoy_z; return 1; }
     *x = player->x + player->width / 2.0f;
     *y = player->y + player->height / 2.0f;
+    *z = player->z;
     return 1;
 }
 
@@ -588,35 +663,37 @@ int arms_draw_shot(SDL_Renderer* r, const Projectile* p, float sx, float sy, Uin
     return 1;
 }
 
-static void bracket(SDL_Renderer* r, float x, float y, float half, SDL_Color c) {
-    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a);
-    float l = half * 0.45f;
-    for (int sx = -1; sx <= 1; sx += 2)
-        for (int sy = -1; sy <= 1; sy += 2) {
-            float cx = x + sx * half, cy = y + sy * half;
-            SDL_RenderDrawLineF(r, cx, cy, cx - sx * l, cy);
-            SDL_RenderDrawLineF(r, cx, cy, cx, cy - sy * l);
-        }
-}
-
 void arms_draw_world(SDL_Renderer* r, const PlayerShip* player, const Enemy enemies[], int ecount,
                      int boosting) {
+    for (int j = 0; j < ecount; j++) arms_draw_enemy_fx(r, &enemies[j], j);
+    arms_draw_decoy(r);
+    arms_draw_player_fx(r, player, boosting);
+}
+
+// Stalled hostiles crackle; ones out of control throw sparks.
+void arms_draw_enemy_fx(SDL_Renderer* r, const Enemy* e, int j) {
+    if (!e->alive) return;
+    Uint32 now = SDL_GetTicks();
+    SDL_Color white = { 255, 255, 255, 255 };
+    float ex = e->x - camera_x(), ey = e->y - camera_y();
+    if (e->stun_until && now < e->stun_until)
+        vfx_draw_at(r, VFX_STORM_FIELD, ex, ey, 0.0f, 0.35f, now + (Uint32)j * 97, white);
+    if (e->type == ENEMY_CRIPPLED)
+        vfx_draw_at(r, VFX_WIRE_SPARKS, ex, ey, 0.0f, 0.7f, now + (Uint32)j * 131, white);
+}
+
+int arms_decoy_at(float* x, float* y, float* z) {
+    if (!active(decoy_until)) return 0;
+    *x = decoy_x;
+    *y = decoy_y;
+    *z = decoy_z;
+    return 1;
+}
+
+void arms_draw_decoy(SDL_Renderer* r) {
     Uint32 now = SDL_GetTicks();
     float ox = camera_x(), oy = camera_y();
-    float cx = player->x + player->width / 2.0f - ox, cy = player->y + player->height / 2.0f - oy;
     SDL_Color white = { 255, 255, 255, 255 };
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-
-    // Stalled hostiles crackle; ones out of control throw sparks.
-    for (int j = 0; j < ecount; j++) {
-        if (!enemies[j].alive) continue;
-        float ex = enemies[j].x - ox, ey = enemies[j].y - oy;
-        if (enemies[j].stun_until && now < enemies[j].stun_until)
-            vfx_draw_at(r, VFX_STORM_FIELD, ex, ey, 0.0f, 0.35f, now + (Uint32)j * 97, white);
-        if (enemies[j].type == ENEMY_CRIPPLED)
-            vfx_draw_at(r, VFX_WIRE_SPARKS, ex, ey, 0.0f, 0.7f, now + (Uint32)j * 131, white);
-    }
-
     // The decoy: your own hull, flickering, wrapped in the hologram.
     if (active(decoy_until)) {
         const SpriteSheet* hull = ship_look_hull(ship_look_of(ship_get()));
@@ -626,7 +703,14 @@ void arms_draw_world(SDL_Renderer* r, const PlayerShip* player, const Enemy enem
                                  PIXEL_SCALE, decoy_angle, (SDL_Color){ 140, 220, 255, alpha });
         vfx_draw_at(r, VFX_HOLOGRAM, decoy_x - ox, decoy_y - oy, 0.0f, 1.0f, now, white);
     }
+}
 
+// What is wrapped round your own hull: speed lines, cloak, overcharge, barrier.
+void arms_draw_player_fx(SDL_Renderer* r, const PlayerShip* player, int boosting) {
+    Uint32 now = SDL_GetTicks();
+    float cx = player->x + player->width / 2.0f - camera_x(), cy = player->y + player->height / 2.0f - camera_y();
+    SDL_Color white = { 255, 255, 255, 255 };
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     if (player->destroyed) return;
 
     if (boosting && player->vx * player->vx + player->vy * player->vy > 4.0f)
@@ -641,44 +725,68 @@ void arms_draw_world(SDL_Renderer* r, const PlayerShip* player, const Enemy enem
 }
 
 /* The ability bar: one box a key, along the bottom of the screen. */
+/* The fitted abilities, as keys on the dash's lip: two under each readout.
+   A key's cap glows when it is ready; charging, a bar creeps along its foot. */
+static TTF_Font* key_font(void) {
+    static TTF_Font* f = NULL;
+    static int tried = 0;
+    if (!tried) { tried = 1; f = TTF_OpenFont("assets/fonts/VCR_OSD_MONO_1.001.ttf", 15); }
+    return f;
+}
+
+static void key_fill(SDL_Renderer* r, int x, int y, int w, int h, Uint8 R, Uint8 G, Uint8 B, Uint8 A) {
+    SDL_SetRenderDrawColor(r, R, G, B, A);
+    SDL_Rect q = { x, y, w, h };
+    SDL_RenderFillRect(r, &q);
+}
+
 void arms_draw_bar(SDL_Renderer* r, TTF_Font* font) {
+    (void)font;
     if (!ship_is_owned()) return;
     const Ship* ship = ship_get();
-    int n = 0, slots[ABILITY_KEYS];
-    for (int k = 0; k < ABILITY_KEYS; k++) if ((slots[k] = ability_slot(ship, k)) >= 0) n = k + 1;
-    if (!n) return;
+    int slots[ABILITY_KEYS];
+    for (int k = 0; k < ABILITY_KEYS; k++) slots[k] = ability_slot(ship, k);
 
     static const char* const PAD[ABILITY_KEYS] = { "A", "B", "X", "Y" };
     static const char* const KEYS[ABILITY_KEYS] = { "1", "2", "3", "4" };
-    const int w = 230, h = 44, gap = 10;
-    int x = VIEW_WIDTH / 2 - (n * w + (n - 1) * gap) / 2, y = VIEW_HEIGHT - h - 18;
+    // Under the readouts (cockpit.c: 320 wide at x 500, and mirrored).
+    const int w = 152, h = 30, y = VIEW_HEIGHT - 40;
+    const int xs[ABILITY_KEYS] = { 500, 500 + 168, VIEW_WIDTH - 500 - 320, VIEW_WIDTH - 500 - 152 };
+    TTF_Font* f = key_font();
     Uint32 now = SDL_GetTicks();
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
 
-    for (int k = 0; k < n; k++, x += w + gap) {
+    for (int k = 0; k < ABILITY_KEYS; k++) {
         if (slots[k] < 0) continue;
-        const Fitted* f = &ship->aux[slots[k]];
-        int z = f->size & 3;
-        Uint32 cd = COOLDOWN_MS[f->type][z];
+        const Fitted* fd = &ship->aux[slots[k]];
+        int z = fd->size & 3;
+        Uint32 cd = COOLDOWN_MS[fd->type][z];
         float charge = (now >= ready_at[slots[k]] || !cd) ? 1.0f
                      : 1.0f - (float)(ready_at[slots[k]] - now) / (float)cd;
-        int ready = charge >= 1.0f && f->on;
+        int ready = charge >= 1.0f && fd->on;
+        int x = xs[k];
 
-        SDL_Rect box = { x, y, w, h };
-        SDL_SetRenderDrawColor(r, 10, 14, 22, 200);
-        SDL_RenderFillRect(r, &box);
-        SDL_Rect fill = { x, y + h - 5, (int)(w * charge), 5 };
-        SDL_SetRenderDrawColor(r, ready ? 120 : 80, ready ? 220 : 120, ready ? 255 : 160, 230);
-        SDL_RenderFillRect(r, &fill);
-        SDL_SetRenderDrawColor(r, ready ? 150 : 70, ready ? 210 : 90, ready ? 240 : 110, 255);
-        SDL_RenderDrawRect(r, &box);
+        // The key: its well, its cap, lit or dark.
+        key_fill(r, x - 3, y - 3, w + 6, h + 6, 8, 6, 8, 255);
+        if (ready) key_fill(r, x, y, w, h, 24, 92, 100, 255);
+        else       key_fill(r, x, y, w, h, 22, 28, 34, 255);
+        key_fill(r, x, y, w, 3, ready ? 120 : 52, ready ? 230 : 64, ready ? 230 : 72, 255);   // its lit top edge
+        key_fill(r, x, y + h - 4, (int)(w * charge), 4, ready ? 140 : 70, ready ? 240 : 110, ready ? 255 : 140, 255);
+        if (!f) continue;
 
-        char label[48];
-        PartSpec part = { SLOT_AUX, f->type, f->size };
-        snprintf(label, sizeof(label), "[%s] %s", input_controller_connected() ? PAD[k] : KEYS[k],
-                 part_base_name(part));
-        SDL_Color c = ready ? (SDL_Color){ 235, 245, 255, 255 } : (SDL_Color){ 140, 150, 165, 255 };
-        draw_text(r, font, label, x + 10, y + 6, c, 0);
+        // The key it answers to in a little cap of its own, then what it is.
+        const char* key = input_controller_connected() ? PAD[k] : KEYS[k];
+        key_fill(r, x + 4, y + 5, 20, h - 12, 6, 10, 12, 255);
+        int tw = 0, th = 0;
+        TTF_SizeText(f, key, &tw, &th);
+        SDL_Color kc = ready ? (SDL_Color){ 200, 255, 250, 255 } : (SDL_Color){ 110, 130, 140, 255 };
+        draw_text(r, f, key, x + 14 - tw / 2, y + (h - th) / 2 - 1, kc, 0);
+        PartSpec part = { SLOT_AUX, fd->type, fd->size };
+        char name[32];
+        snprintf(name, sizeof(name), "%s", part_base_name(part));
+        while (strlen(name) > 1 && ui_text_width(f, name) > w - 34) name[strlen(name) - 1] = 0;
+        SDL_Color c = ready ? (SDL_Color){ 225, 250, 250, 255 } : (SDL_Color){ 120, 135, 150, 255 };
+        draw_text(r, f, name, x + 30, y + (h - th) / 2 - 1, c, 0);
     }
 }
 
@@ -750,50 +858,74 @@ int arms_draw_preview(SDL_Renderer* r, SDL_Rect box, int slot_class, int type, i
 
 /* ---------- the sensor's contacts ---------- */
 
+float arms_sensor_range(void) {
+    int z = ship_aux_level(AUX_SCANNER);
+    return z > 0 ? SENSOR_RANGE[z & 3] : 0.0f;
+}
+
 /* Every hostile in the sensor's reach, on the HUD: brackets and a hull bar on
    the ones in view, an arrow at the edge of the screen for the rest, bigger the
    closer they are. Pirates red, police blue, a prospector fighting back amber.
    Named pirates are left to their own markers. */
+/* Every hostile in space, marked red the way a port is gold: a bracket on it
+   in the view, or off it an arrow on the edge with its range. A Sensor adds
+   each one's hull bar. */
+#define DASH_TOP 790.0f   // where the cockpit's dashboard starts, down the view
+
 void arms_draw_sensors(SDL_Renderer* r, TTF_Font* font, const PlayerShip* player,
                        const Enemy enemies[], int ecount) {
+    if (player->destroyed) return;
     int z = ship_aux_level(AUX_SCANNER);
-    if (z <= 0 || player->destroyed) return;
-    float reach = SENSOR_RANGE[z & 3];
-    float px = player->x + player->width / 2.0f, py = player->y + player->height / 2.0f;
-    const float edge = 46.0f, cx = VIEW_WIDTH / 2.0f, cy = VIEW_HEIGHT / 2.0f;
+    float px = player->x + player->width / 2.0f, py = player->y + player->height / 2.0f, pz = player->z;
+    const float edge = 60.0f, cx = VIEW_WIDTH / 2.0f, cy = VIEW_HEIGHT / 2.0f;
+    const float floor_y = DASH_TOP - 30.0f;   // the dashboard covers what is below
+    const SDL_Color c = { 255, 70, 60, 235 };
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    int shown = 0;
-    float nearest = reach + 1.0f, near_x = 0, near_y = 0;
 
     for (int j = 0; j < ecount; j++) {
         const Enemy* e = &enemies[j];
-        if (!e->alive || e->bounty_id) continue;
-        float dx = e->x - px, dy = e->y - py, d = sqrtf(dx * dx + dy * dy);
-        if (d > reach) continue;
-        SDL_Color c = e->faction == FACTION_POLICE   ? (SDL_Color){ 110, 160, 255, 230 }
-                    : e->faction == FACTION_CIVILIAN ? (SDL_Color){ 240, 180, 70, 230 }
-                    :                                  (SDL_Color){ 255, 85, 75, 230 };
+        if (!e->alive || e->bounty_id) continue;   // a named pirate has its contract's marker
+        float d = dist3(e->x, e->y, e->z, px, py, pz);
         float sx, sy;
-        camera_world_to_screen(player->angle, e->x, e->y, &sx, &sy);
-        if (sx > edge && sx < VIEW_WIDTH - edge && sy > edge && sy < VIEW_HEIGHT - edge) {
-            bracket(r, sx, sy, 24, c);
-            float frac = e->max_health > 0 ? (float)e->health / e->max_health : 0;
-            SDL_FRect bg = { sx - 20, sy + 28, 40, 3 }, fg = bg;
-            fg.w *= frac < 0 ? 0 : frac;
-            SDL_SetRenderDrawColor(r, 30, 30, 30, 200);
-            SDL_RenderFillRectF(r, &bg);
-            SDL_SetRenderDrawColor(r, c.r, c.g, c.b, 230);
-            SDL_RenderFillRectF(r, &fg);
+        camera_world_to_screen(e->x, e->y, e->z, &sx, &sy);
+        if (sx > edge && sx < VIEW_WIDTH - edge && sy > edge && sy < floor_y) {
+            // In sight: just what it is, in red over it. The lock has its own box.
+            const char* name = e->faction == FACTION_POLICE   ? "Police"
+                             : e->faction == FACTION_CIVILIAN ? "Prospector" : "Pirate";
+            if (font) {
+                int tw = 0, th = 0;
+                TTF_SizeText(font, name, &tw, &th);
+                draw_text(r, font, name, (int)sx - tw / 2 + 2, (int)sy - 34 - th + 2, (SDL_Color){ 0, 0, 0, 150 }, 0);
+                draw_text(r, font, name, (int)sx - tw / 2, (int)sy - 34 - th, c, 0);
+            }
+            if (e->shield_seen && e->max_shield > 0) {   // its shield, once you have found it out
+                float sf = (float)e->shield / e->max_shield;
+                SDL_FRect bg = { sx - 20, sy - 25, 40, 3 }, fg = bg;
+                fg.w *= sf < 0 ? 0 : sf;
+                SDL_SetRenderDrawColor(r, 30, 30, 30, 200);
+                SDL_RenderFillRectF(r, &bg);
+                SDL_SetRenderDrawColor(r, 110, 190, 255, 230);
+                SDL_RenderFillRectF(r, &fg);
+            }
+            if (z > 0 && d <= SENSOR_RANGE[z & 3]) {   // a Sensor reads its hull, under the name
+                float frac = e->max_health > 0 ? (float)e->health / e->max_health : 0;
+                SDL_FRect bg = { sx - 20, sy - 30, 40, 3 }, fg = bg;
+                fg.w *= frac < 0 ? 0 : frac;
+                SDL_SetRenderDrawColor(r, 30, 30, 30, 200);
+                SDL_RenderFillRectF(r, &bg);
+                SDL_SetRenderDrawColor(r, c.r, c.g, c.b, 230);
+                SDL_RenderFillRectF(r, &fg);
+            }
             continue;
         }
-        // Off screen: a filled arrow on the border, pointing at it.
+        // Off screen: an arrow on the border pointing at it, its range beside.
         float a = atan2f(sy - cy, sx - cx);
         float ax = cx + cosf(a) * (cx - edge), ay = cy + sinf(a) * (cy - edge);
         if (ax < edge) ax = edge;
         if (ax > VIEW_WIDTH - edge) ax = VIEW_WIDTH - edge;
         if (ay < edge) ay = edge;
-        if (ay > VIEW_HEIGHT - edge) ay = VIEW_HEIGHT - edge;
-        float size = 7.0f + 7.0f * (1.0f - d / reach);
+        if (ay > floor_y) ay = floor_y;
+        const float size = 14.0f;
         SDL_Vertex v[3];
         float ang[3] = { 0.0f, 2.5f, -2.5f };
         for (int k = 0; k < 3; k++) {
@@ -803,18 +935,37 @@ void arms_draw_sensors(SDL_Renderer* r, TTF_Font* font, const PlayerShip* player
             v[k].tex_coord.x = v[k].tex_coord.y = 0;
         }
         SDL_RenderGeometry(r, NULL, v, 3, NULL, 0);
-        shown++;
-        if (d < nearest) { nearest = d; near_x = ax; near_y = ay; }
+        if (font) {
+            char label[32];
+            snprintf(label, sizeof(label), "%dm", (int)d);
+            int tw = 0, th = 0;
+            TTF_SizeText(font, label, &tw, &th);
+            int lx = (int)ax - tw / 2, ly = ay > cy ? (int)ay - 20 - th : (int)ay + 18;
+            if (lx < 8) lx = 8;
+            if (lx > VIEW_WIDTH - 8 - tw) lx = VIEW_WIDTH - 8 - tw;
+            draw_text(r, font, label, lx, ly, (SDL_Color){ 255, 140, 130, 230 }, 0);
+        }
     }
-    // The range to the nearest of those out of sight.
-    if (shown > 0 && font) {
-        char label[32];
-        snprintf(label, sizeof(label), "%dm", (int)nearest);
-        int tw = 0, th = 0;
-        TTF_SizeText(font, label, &tw, &th);
-        int lx = (int)near_x - tw / 2, ly = near_y > cy ? (int)near_y - 22 - th : (int)near_y + 20;
-        if (lx < 8) lx = 8;
-        if (lx > VIEW_WIDTH - 8 - tw) lx = VIEW_WIDTH - 8 - tw;
-        draw_text(r, font, label, lx, ly, (SDL_Color){ 255, 140, 130, 230 }, 0);
+}
+
+int arms_lead_gun(float* speed, float* range) {
+    const Ship* ship = ship_get();
+    if (!ship_is_owned()) return 0;
+    /* The gun the lead is worked out for: one on the triggers' bank first,
+       then any; a round that flies straight, not a seeker, beam or rail. */
+    int bank = input_trigger_bank();
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < ship->hardpoint_count; i++) {
+            if (pass == 0 && i / 2 != bank) continue;
+            const Fitted* f = &ship->hardpoint[i];
+            if (!f->on || f->type >= MODULE_COUNT) continue;
+            const Weapon* w = &WEAPONS[f->type];
+            if (!w->damage[1] || w->speed <= 0.0f) continue;
+            if (w->shot == SHOT_SEEKER || w->shot == SHOT_TORPEDO || w->shot == SHOT_BOMB) continue;
+            *speed = w->speed;
+            *range = w->life ? w->speed * (float)w->life : 2400.0f;
+            return 1;
+        }
     }
+    return 0;
 }

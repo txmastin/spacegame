@@ -282,7 +282,24 @@ static void generate_district(int station, int district) {
     }
 }
 
+/* Port Development's liaison, who hands out its ore contracts in person:
+   one of the Hub's own, who keeps their day spot by the contracts board. */
+#define DEVELOPMENT_CONTACT "Sol Dunmore"
+static int development_contact = -1;
+int people_development_contact(void) {
+    return development_contact >= 0 && world.people[development_contact].alive ? development_contact : -1;
+}
+
 void people_apply_layout(void) {
+    development_contact = -1;
+    for (int i = 0; i < world.people_count; i++) {
+        Person* p = &world.people[i];
+        if (p->station == 0 && strcmp(p->name, DEVELOPMENT_CONTACT) == 0) {
+            development_contact = i;
+            snprintf(p->title, sizeof(p->title), "Development liaison");
+            p->faction = FACTION_PORT_DEVELOPMENT;
+        }
+    }
     for (int i = 0; i < world.people_count; i++) {
         Person* p = &world.people[i];
         int x, y;
@@ -471,7 +488,7 @@ static int stroll_target(int i, int ax, int ay, int* tx, int* ty) {
         for (int x = ax - STROLL_REACH; x <= ax + STROLL_REACH; x++) {
             int d = abs(x - ax) + abs(y - ay);
             if (d < 1 || d > STROLL_REACH || n >= 64) continue;
-            if (station_map_kind(x, y) != TILE_FLOOR || station_map_keep_clear(x, y)) continue;
+            if (station_map_kind(x, y) != TILE_FLOOR || !station_map_passable(x, y) || station_map_keep_clear(x, y)) continue;
             if (station_map_building_at(x, y) != building) continue;
             // Open floor all round, so nobody is ever in the way for long.
             int open = 0;
@@ -885,7 +902,7 @@ int people_travel_to(int index, int station) {
         if (!is_traveller_spot(station, index, bd->bed_x[k], bd->bed_y[k])) { nx = bd->bed_x[k]; ny = bd->bed_y[k]; }
     for (int y = bd->y0 + 1; y < bd->y1 && dx < 0; y++)
         for (int x = bd->x0 + 1; x < bd->x1 && dx < 0; x++)
-            if (station_map_building_at_in(station, x, y) == b && station_map_kind_in(station, x, y) == TILE_FLOOR &&
+            if (station_map_building_at_in(station, x, y) == b && station_map_kind_in(station, x, y) == TILE_FLOOR && station_map_passable_in(station, x, y) &&
                 abs(x - bd->door_x) + abs(y - bd->door_y) > 2 && !is_traveller_spot(station, index, x, y) &&
                 (x + y) % 2 == 0) { dx = x; dy = y; }   // every other tile, so they never stand shoulder to shoulder
     if (nx < 0 || dx < 0) return 0;

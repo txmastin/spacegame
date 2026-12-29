@@ -1,5 +1,11 @@
 #include "save.h"
+#include "ship.h"
 #include "world.h"
+#include "gear.h"
+#include "scrap.h"
+#include "home.h"
+#include <stddef.h>
+#include <stdlib.h>
 #include "clock.h"
 #include "cave.h"
 
@@ -43,13 +49,20 @@ static int read_header(int s, SaveHeader* h) {
     return ok;
 }
 
+static size_t v35_gap(void);   // below, with the reading
+static size_t v36_size(void);
+static size_t v37_size(void);
+
 void save_list(SaveInfo out[SAVE_SLOTS]) {
     for (int s = 0; s < SAVE_SLOTS; s++) {
         SaveHeader h;
         memset(&out[s], 0, sizeof(out[s]));
         if (!read_header(s, &h)) continue;
         out[s].used = 1;
-        out[s].compatible = h.version == WORLD_VERSION && h.size == sizeof(World);
+        out[s].compatible = (h.version == WORLD_VERSION && h.size == sizeof(World)) ||
+                            (h.version == 37 && h.size == v37_size()) ||
+                            (h.version == 36 && h.size == v36_size()) ||
+                            (h.version == 35 && v35_gap() && h.size == v36_size() - v35_gap());
         snprintf(out[s].name, sizeof(out[s].name), "%s", h.name[0] ? h.name : "Nameless");
         out[s].day = h.day;
         out[s].station = h.station;
@@ -107,6 +120,59 @@ int save_write(void) {
     return 1;
 }
 
+/* Version 35 ended the player record at its food; 36 added the bag block
+   after it. The old record's size is where that block starts, rounded up as
+   the compiler rounds the record. */
+static size_t player_v35_size(void) {
+    struct probe { char c; PlayerRecord p; };
+    size_t align = offsetof(struct probe, p);
+    size_t end = offsetof(PlayerRecord, gear_version);
+    return (end + align - 1) / align * align;
+}
+
+// How much bigger the world got: 0 if it cannot be carried over cleanly.
+static size_t v35_gap(void) {
+    size_t gap = sizeof(PlayerRecord) - player_v35_size();
+    return gap % 8 == 0 ? gap : 0;   // a multiple of 8 keeps everything after in place
+}
+
+/* Version 37 added the scrap piles at the very end of the world, so a
+   version-36 world is the new one cut short where they begin (rounded as the
+   compiler rounds the whole). */
+static size_t v36_size(void) {
+    struct probe { char c; World w; };
+    size_t align = offsetof(struct probe, w);
+    return (offsetof(World, scrap) + align - 1) / align * align;
+}
+
+// Version 38 added the homes after them, the same way.
+static size_t v37_size(void) {
+    struct probe { char c; World w; };
+    size_t align = offsetof(struct probe, w);
+    return (offsetof(World, homes) + align - 1) / align * align;
+}
+
+// Reads a version-35 world and opens the gap for the bag, left empty.
+static int read_v35(FILE* f, size_t old_size, World* out) {
+    size_t gap = v35_gap();
+    if (!gap) return 0;
+    unsigned char* old = malloc(old_size);
+    if (!old) return 0;
+    int ok = fread(old, old_size, 1, f) == 1;
+    if (ok) {
+        size_t cut = offsetof(World, player) + player_v35_size();
+        unsigned char* dst = (unsigned char*)out;
+        memcpy(dst, old, cut);
+        memcpy(dst + cut + gap, old + cut, old_size - cut);
+        // The new fields, and whatever padding sat before them, start empty.
+        size_t from = offsetof(World, player) + offsetof(PlayerRecord, gear_version);
+        memset(dst + from, 0, offsetof(World, player) + sizeof(PlayerRecord) - from);
+        SDL_Log("save: carried a version-35 save forward");
+    }
+    free(old);
+    return ok;
+}
+
 int save_load(void) {
     const char* path = save_path();
     FILE* f = fopen(path, "rb");
@@ -116,17 +182,36 @@ int save_load(void) {
     int ok = fread(&header, sizeof(header), 1, f) == 1 &&
              memcmp(header.magic, SAVE_MAGIC, sizeof(SAVE_MAGIC)) == 0;
 
-    if (ok && (header.version != WORLD_VERSION || header.size != sizeof(World))) {
+    // One version back can be carried forward; anything older is retired.
+    int from = WORLD_VERSION;
+    if (ok && header.version == 37 && header.size == v37_size()) from = 37;
+    else if (ok && header.version == 36 && header.size == v36_size()) from = 36;
+    else if (ok && header.version == 35 && v35_gap() && header.size == v36_size() - v35_gap()) from = 35;
+    else if (ok && (header.version != WORLD_VERSION || header.size != sizeof(World))) {
         SDL_Log("save: %s is from another version of the game", path);
         ok = 0;
     }
 
     // Read into a scratch copy so a short file cannot leave `world` half-loaded.
     static World loaded;
-    if (ok) ok = fread(&loaded, sizeof(loaded), 1, f) == 1;
+    if (ok && from == WORLD_VERSION) ok = fread(&loaded, sizeof(loaded), 1, f) == 1;
+    else if (ok && (from == 37 || from == 36)) ok = fread(&loaded, header.size, 1, f) == 1;
+    else if (ok) ok = read_v35(f, header.size, &loaded);
     fclose(f);
+    // Older than the scrap piles: none yet (laid out below).
+    if (ok && from < 37) memset(&loaded.scrap, 0, sizeof(loaded.scrap));
+    // Older than the homes: everything after the scrap piles starts empty
+    // (home_sync, below, hands over the starter quarters).
+    if (ok && from < 38) {
+        size_t end = offsetof(World, scrap) + sizeof(loaded.scrap);
+        memset((unsigned char*)&loaded + end, 0, sizeof(loaded) - end);
+    }
 
     if (!ok) return 0;
     world = loaded;
+    ship_after_load();   // ships from before the flight computer get theirs
+    gear_after_load(from);   // and gear from before the bag, its bag
+    scrap_generate();   // which containers hold salvage, from where they stand now
+    home_sync();        // your homes' furniture, over the maps
     return 1;
 }

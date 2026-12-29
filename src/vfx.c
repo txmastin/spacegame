@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VFX_MAX        384
+// VFX_MAX is in vfx.h
 #define VFX_COLUMNS    8          // every grid sheet in the pack
 #define VFX_BASE_SCALE 2.0f       // art pixels to screen pixels
 
@@ -34,6 +34,7 @@ static const VfxDef DEFS[VFX_COUNT] = {
     [VFX_METAL_CLANG]     = { "impacts/metal-clang",      58,  44, 13, 60, 0,  24, 26, 1, 1.0f },
     [VFX_EXPLOSION]       = { "explosions/big-explosion",128, 128, 18, 70, 0,  64, 82, 0, 1.0f },
     [VFX_EXPLOSION_SMALL] = { "explosions/small-explosion",64, 64, 14, 60, 0,  32, 40, 0, 1.0f },
+    [VFX_SPACE_BLAST]     = { "explosions/implosion",      96, 96, 28, 50, 0,  48, 48, 0, 1.4f },
     [VFX_MECH_EXPLOSION]  = { "scifi/mech-explosion",    120, 128, 19, 70, 0,  60, 96, 0, 1.0f },
     [VFX_ROCK_SHATTER]    = { "impacts/rock-shatter",     64,  56, 18, 60, 0,  30, 34, 0, 1.0f },
     [VFX_MINING_CHIP]     = { "crafting/mining-chip",     48,  44, 14, 60, 0,  24, 30, 0, 1.0f },
@@ -83,6 +84,8 @@ static const VfxDef DEFS[VFX_COUNT] = {
     [VFX_ENERGY_SHIELD]   = { "scifi/energy-shield",       88,  64, 16, 75, 1,  44, 34, 0, 1.0f },
     [VFX_CLOAK]           = { "scifi/cloak-shimmer",       48,  72, 24, 70, 1,  24, 38, 0, 1.0f },
     [VFX_TELEPORT]        = { "scifi/teleport-beam",       48,  72, 13, 60, 0,  24, 40, 0, 1.0f },
+    // The warp's second half only: the flash and its ring, without the figure.
+    [VFX_DOCK_FLASH]      = { "scifi/warp-jump",           64,  96, 13, 70, 0,  32, 62, 0, 2.2f, 6 },
     [VFX_SCANNER]         = { "scifi/scanner-sweep",      104,  64, 24, 70, 1,  52, 30, 0, 1.0f },
     [VFX_HOLOGRAM]        = { "scifi/hologram-glitch",     48,  64, 16, 75, 1,  24, 34, 0, 1.0f },
     [VFX_LASER_BEAM]      = { "scifi/laser-beam",         128,  24,  8, 40, 1,  12, 12, 1, 1.0f },
@@ -112,6 +115,7 @@ typedef struct {
     int      live;
     Vfx      kind;
     float    x, y, vx, vy, angle, scale;
+    float    z, vz;           // height in space (deck effects stay at 0)
     int      life_ms;         // a loop's end, else 0 to play once (or forever)
     Uint32   start;
     SDL_Color tint;
@@ -125,6 +129,9 @@ static float native_facing(Vfx kind) {
 }
 
 static Instance pool[VFX_LAYER_COUNT][VFX_MAX];
+static float pending_z = 0.0f, pending_vz = 0.0f;
+
+void vfx_height(float z, float vz) { pending_z = z; pending_vz = vz; }
 static SDL_Texture* sheets[VFX_COUNT];
 static int tried[VFX_COUNT];
 static SDL_Renderer* owner = NULL;
@@ -169,6 +176,8 @@ static Instance* place(VfxLayer layer, Vfx kind, float x, float y, float angle,
     slot->kind = kind;
     slot->x = x; slot->y = y;
     slot->vx = slot->vy = 0.0f;
+    slot->z = pending_z; slot->vz = pending_vz;
+    pending_z = pending_vz = 0.0f;   // one spawn's worth
     slot->life_ms = 0;
     slot->angle = angle;
     slot->scale = scale > 0.0f ? scale : 1.0f;
@@ -206,13 +215,30 @@ Uint32 vfx_spawn_bolt(VfxLayer layer, Vfx kind, float x0, float y0, float x1, fl
 }
 
 void vfx_blast(VfxLayer layer, float x, float y, float vx, float vy, float size) {
+    float z = pending_z, vz = pending_vz;
+    if (layer == VFX_SPACE) {
+        /* Out in space a blast goes every way at once: the round one, and a
+           couple of smaller ones going off just after, round about it. */
+        vfx_spawn_moving(layer, VFX_SPACE_BLAST, x, y, vx, vy, 0.0f, size);
+        for (int i = 0; i < 2; i++) {
+            float a = (float)(rand() % 628) / 100.0f, d = (16.0f + rand() % 18) * size;
+            vfx_height(z + ((rand() % 21) - 10) * size, vz);
+            Instance* in = place(layer, VFX_SPACE_BLAST, x + cosf(a) * d, y + sinf(a) * d,
+                                 0.0f, 0.5f * size, 160 + (Uint32)(i * 180), WHITE);
+            if (in) { in->vx = vx; in->vy = vy; }
+        }
+        pending_z = pending_vz = 0.0f;
+        return;
+    }
     vfx_spawn_moving(layer, VFX_EXPLOSION, x, y, vx, vy, 0.0f, size);
     for (int i = 0; i < 3; i++) {
         float a = (float)(rand() % 628) / 100.0f, d = (18.0f + rand() % 20) * size;
+        vfx_height(z + ((rand() % 21) - 10) * size, vz);
         Instance* in = place(layer, VFX_EXPLOSION_SMALL, x + cosf(a) * d, y + sinf(a) * d,
                              0.0f, 0.6f * size, 120 + (Uint32)(i * 140), WHITE);
         if (in) { in->vx = vx; in->vy = vy; }
     }
+    pending_z = pending_vz = 0.0f;
 }
 
 void vfx_spawn_moving(VfxLayer layer, Vfx kind, float x, float y, float vx, float vy,
@@ -259,18 +285,22 @@ static void draw_cell(SDL_Renderer* r, Vfx kind, int frame, float sx, float sy,
 
 void vfx_draw(SDL_Renderer* r, VfxLayer layer, float ox, float oy, float unit, float turn) {
     if (layer < 0 || layer >= VFX_LAYER_COUNT) return;
-    Uint32 now = SDL_GetTicks();
+    for (int i = 0; i < VFX_MAX; i++) vfx_draw_one(r, layer, i, ox, oy, unit, turn);
+}
 
-    for (int i = 0; i < VFX_MAX; i++) {
+void vfx_draw_one(SDL_Renderer* r, VfxLayer layer, int i, float ox, float oy, float unit, float turn) {
+    if (layer < 0 || layer >= VFX_LAYER_COUNT || i < 0 || i >= VFX_MAX) return;
+    Uint32 now = SDL_GetTicks();
+    {
         Instance* in = &pool[layer][i];
-        if (!in->live) continue;
+        if (!in->live) return;
         int elapsed = (int)(now - in->start);
-        if (elapsed < 0) continue;                    // not yet
+        if (elapsed < 0) return;                      // not yet
         const VfxDef* d = &DEFS[in->kind];
-        if (in->life_ms > 0 && elapsed >= in->life_ms) { in->live = 0; continue; }
+        if (in->life_ms > 0 && elapsed >= in->life_ms) { in->live = 0; return; }
         int frame = d->first + elapsed / d->frame_ms;
         if (frame >= d->frames) {
-            if (!d->loop) { in->live = 0; continue; }
+            if (!d->loop) { in->live = 0; return; }
             frame = d->first + (frame - d->first) % (d->frames - d->first);
         }
         // Directed effects keep their heading; the rest stand up on screen.
@@ -280,6 +310,29 @@ void vfx_draw(SDL_Renderer* r, VfxLayer layer, float ox, float oy, float unit, f
         draw_cell(r, in->kind, frame, (x - ox) * unit, (y - oy) * unit,
                   angle, in->scale, in->tint);
     }
+}
+
+int vfx_heading(VfxLayer layer, int i, float* angle) {
+    if (layer < 0 || layer >= VFX_LAYER_COUNT || i < 0 || i >= VFX_MAX) return 0;
+    const Instance* in = &pool[layer][i];
+    if (!in->live || !DEFS[in->kind].directed) return 0;
+    *angle = in->angle;   // drawn turned so its art points this way
+    return 1;
+}
+
+int vfx_where(VfxLayer layer, int i, float* x, float* y, float* z, float* reach) {
+    if (layer < 0 || layer >= VFX_LAYER_COUNT || i < 0 || i >= VFX_MAX) return 0;
+    const Instance* in = &pool[layer][i];
+    if (!in->live) return 0;
+    int elapsed = (int)(SDL_GetTicks() - in->start);
+    if (elapsed < 0) return 0;
+    const VfxDef* d = &DEFS[in->kind];
+    *x = in->x + in->vx * elapsed / 1000.0f;
+    *y = in->y + in->vy * elapsed / 1000.0f;
+    *z = in->z + in->vz * elapsed / 1000.0f;
+    float side = (float)(d->w > d->h ? d->w : d->h) * d->scale * in->scale;
+    *reach = side * 0.75f + 4.0f;
+    return 1;
 }
 
 void vfx_draw_loop(SDL_Renderer* r, Vfx kind, float sx, float sy, float scale, Uint32 phase_ms) {

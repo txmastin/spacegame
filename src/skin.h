@@ -8,8 +8,8 @@
    packs, copied into assets/ui). Loaded on first use. Missing art is not an
    error: every call falls back to the plain boxes the game drew before. */
 
-// The hologram teal the panels glow in, for titles and anything chosen.
-#define SKIN_ACCENT ((SDL_Color){ 120, 240, 220, 255 })
+// The UI's blue-white, for titles and anything chosen (it was the hologram teal).
+#define SKIN_ACCENT ((SDL_Color){ 220, 232, 255, 255 })
 
 typedef enum {
     SKIN_CARD,    // an opaque glass card, for screens and menus

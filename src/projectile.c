@@ -3,22 +3,19 @@
 #include "vfx.h"
 #include <math.h>
 
-Projectile* spawn_projectile(Projectile projectiles[], float x, float y, float angle,
-                             float base_vx, float base_vy, int owner, int fleet) {
+Projectile* spawn_projectile(Projectile projectiles[], float x, float y, float z, Vec3 dir,
+                             float base_vx, float base_vy, float base_vz, int owner, int fleet) {
+    dir = v3norm(dir);
+    float angle = atan2f(dir.y, dir.x);
     for (int i = 0; i < MAX_PROJECTILES; i++) {
         if (!projectiles[i].alive) {
             projectiles[i].x = x;
             projectiles[i].y = y;
-            if (owner == 0) { 
-                projectiles[i].vx = cosf(angle) * 3.0f;
-                projectiles[i].vy = sinf(angle) * 3.0f;
-            }
-            else {
-                projectiles[i].vx = cosf(angle) * 1.8f;
-                projectiles[i].vy = sinf(angle) * 1.8f;
-            }
-            projectiles[i].vx += base_vx;
-            projectiles[i].vy += base_vy;
+            projectiles[i].z = z;
+            float speed = owner == 0 ? 3.0f : 1.8f;
+            projectiles[i].vx = dir.x * speed + base_vx;
+            projectiles[i].vy = dir.y * speed + base_vy;
+            projectiles[i].vz = dir.z * speed + base_vz;
             projectiles[i].angle = angle;
             projectiles[i].alive = 1;
             projectiles[i].owner = owner;
@@ -36,12 +33,15 @@ Projectile* spawn_projectile(Projectile projectiles[], float x, float y, float a
             projectiles[i].reach = 0.0f;
             projectiles[i].stun_ms = 0;
             projectiles[i].detonate = 0;
-            /* A flash at the muzzle that keeps up with the gun. Yours spawn at
-               the muzzle already; everyone else fires from mid-hull. */
-            float ahead = owner == 0 ? 0.0f : 16.0f;
-            vfx_spawn_moving(VFX_SPACE, VFX_MUZZLE, x + cosf(angle) * ahead, y + sinf(angle) * ahead,
-                             base_vx * VFX_PER_FRAME, base_vy * VFX_PER_FRAME,
-                             angle, owner == 0 ? 0.8f : 0.6f);
+            /* A flash at the muzzle that keeps up with the gun, out of mid-hull.
+               Your own guns are under the dash, out of sight of the seat: a
+               flash there would only fill the canopy. */
+            if (owner != 0) {
+                const float ahead = 16.0f;
+                vfx_height(z + dir.z * ahead, base_vz * VFX_PER_FRAME);
+                vfx_spawn_moving(VFX_SPACE, VFX_MUZZLE, x + dir.x * ahead, y + dir.y * ahead,
+                                 base_vx * VFX_PER_FRAME, base_vy * VFX_PER_FRAME, angle, 0.6f);
+            }
             return &projectiles[i];
         }
     }
@@ -49,15 +49,16 @@ Projectile* spawn_projectile(Projectile projectiles[], float x, float y, float a
 }
 
 
-void update_projectiles(Projectile projectiles[], int count, float focus_x, float focus_y) {
+void update_projectiles(Projectile projectiles[], int count, float focus_x, float focus_y, float focus_z) {
     for (int i = 0; i < count; i++) {
         if (!projectiles[i].alive) continue;
 
         projectiles[i].x += projectiles[i].vx;
         projectiles[i].y += projectiles[i].vy;
+        projectiles[i].z += projectiles[i].vz;
 
         // Kill offscreen projectiles
-        if (out_of_range(projectiles[i].x, projectiles[i].y, focus_x, focus_y,
+        if (out_of_range(projectiles[i].x, projectiles[i].y, projectiles[i].z, focus_x, focus_y, focus_z,
                          DESPAWN_PROJECTILE_RADIUS)) {
             projectiles[i].alive = 0;
         }

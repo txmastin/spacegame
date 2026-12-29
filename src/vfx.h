@@ -22,6 +22,7 @@ typedef enum {
     VFX_METAL_CLANG,
     VFX_EXPLOSION,
     VFX_EXPLOSION_SMALL,
+    VFX_SPACE_BLAST,     // a blast in open space: a flash, a ring and debris, all round
     VFX_MECH_EXPLOSION,
     VFX_ROCK_SHATTER,
     VFX_ROCK_SHARDS,     // a ring of shards flying out: for a top-down view
@@ -92,6 +93,7 @@ typedef enum {
     VFX_SPEED_LINES,       // along the angle (loops)
     VFX_SHOCKWAVE,
     VFX_WIRE_SPARKS,       // loops
+    VFX_DOCK_FLASH,        // a ship blinking into or out of a port's traffic: the warp's flash and ring
     VFX_COUNT
 } Vfx;
 
@@ -139,6 +141,16 @@ void vfx_blast(VfxLayer layer, float x, float y, float vx, float vy, float size)
    `turn` is how far the view has turned the layer; effects that should stand
    upright on screen are turned back by it. */
 void vfx_draw(SDL_Renderer* r, VfxLayer layer, float ox, float oy, float unit, float turn);
+#define VFX_MAX 384    // live effects per layer
+// One effect of a layer, and where it is and how far it can spread (3D view).
+void vfx_draw_one(SDL_Renderer* r, VfxLayer layer, int i, float ox, float oy, float unit, float turn);
+int  vfx_where(VfxLayer layer, int i, float* x, float* y, float* z, float* reach);
+// 1 if the effect points a way (a muzzle flash, a bolt), which it puts in `angle`.
+int  vfx_heading(VfxLayer layer, int i, float* angle);
+/* Space is 3D: the height (and climb, units a second) the next effect spawned
+   starts at. Used up by that one spawn (a blast's whole cluster), so anything
+   that does not set it is at 0. */
+void vfx_height(float z, float vz);
 
 // One frame of a looping effect, straight to the screen, for something that
 // lasts as long as a state does (stunned, say). `phase_ms` staggers copies.

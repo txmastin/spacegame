@@ -1,10 +1,11 @@
 #include "rover.h"
+#include "fragment.h"
 #include "cargo.h"
 
 #include <math.h>
 #include <string.h>
 
-#define ROVER_SPEED        2.6f
+#define ROVER_SPEED        3.4f
 #define ROVER_GRAB_RADIUS  9.0f
 #define ROVER_DOCK_RADIUS 18.0f
 
@@ -27,15 +28,17 @@ static int already_claimed(const Rover rovers[], int count, int self, int fragme
 }
 
 // Moves at a fixed speed toward a point; returns the distance that remained.
-static float fly_toward(Rover* drone, float tx, float ty) {
+static float fly_toward(Rover* drone, float tx, float ty, float tz) {
     float dx = tx - drone->x;
     float dy = ty - drone->y;
-    float dist = sqrtf(dx * dx + dy * dy);
+    float dz = tz - drone->z;
+    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
     if (dist < 0.001f) return dist;
 
     float step = (dist < ROVER_SPEED) ? dist : ROVER_SPEED;
     drone->x += (dx / dist) * step;
     drone->y += (dy / dist) * step;
+    drone->z += (dz / dist) * step;
     return dist;
 }
 
@@ -44,6 +47,7 @@ void rovers_update(Rover rovers[], int count, int active,
                     float range) {
     float px = player->x + player->width / 2.0f;
     float py = player->y + player->height / 2.0f;
+    float pz = player->z;
 
     for (int i = 0; i < count; i++) {
         Rover* drone = &rovers[i];
@@ -55,6 +59,7 @@ void rovers_update(Rover rovers[], int count, int active,
             drone->cargo_amount = 0;
             drone->x = px;
             drone->y = py;
+            drone->z = pz;
             continue;
         }
 
@@ -62,6 +67,7 @@ void rovers_update(Rover rovers[], int count, int active,
             case ROVER_IDLE: {
                 drone->x = px;   // rides along until it has somewhere to be
                 drone->y = py;
+                drone->z = pz;
 
                 int best = -1;
                 float best_dist = range;
@@ -71,7 +77,8 @@ void rovers_update(Rover rovers[], int count, int active,
 
                     float dx = fragments[f].x - px;
                     float dy = fragments[f].y - py;
-                    float dist = sqrtf(dx * dx + dy * dy);
+                    float dz = fragments[f].z - pz;
+                    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
                     if (dist > best_dist) continue;
 
                     best_dist = dist;
@@ -95,7 +102,7 @@ void rovers_update(Rover rovers[], int count, int active,
                 }
 
                 Fragment* ore = &fragments[drone->target];
-                if (fly_toward(drone, ore->x, ore->y) <= ROVER_GRAB_RADIUS) {
+                if (fly_toward(drone, ore->x, ore->y, ore->z) <= ROVER_GRAB_RADIUS) {
                     drone->cargo_ore = ore->ore;
                     drone->cargo_amount = ore->amount;
                     ore->alive = 0;
@@ -106,9 +113,10 @@ void rovers_update(Rover rovers[], int count, int active,
             }
 
             case ROVER_RETURNING: {
-                if (fly_toward(drone, px, py) <= ROVER_DOCK_RADIUS) {
+                if (fly_toward(drone, px, py, pz) <= ROVER_DOCK_RADIUS) {
                     if (drone->cargo_amount > 0) {
                         cargo_add_raw(drone->cargo_ore, drone->cargo_amount);
+                        fragments_note_pickup(drone->cargo_ore, drone->cargo_amount, 1);
                         drone->cargo_amount = 0;
                     }
                     drone->state = ROVER_IDLE;

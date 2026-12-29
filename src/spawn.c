@@ -65,15 +65,27 @@ static int threat_here(float x, float y) {
     return difficulty_level_at(station_range_from(x, y));
 }
 
+/* A random direction, every way equally likely: an even height, an even
+   turn about it. */
+void spawn_direction(float* dx, float* dy, float* dz) {
+    float h = frand() * 2.0f - 1.0f, ring = sqrtf(1.0f - h * h);
+    float a = frand() * 2.0f * (float)M_PI;
+    *dx = cosf(a) * ring;
+    *dy = sinf(a) * ring;
+    *dz = h;
+}
+
 // Fills in the size, shape and drift shared by every rock.
 static void init_asteroid_body(Asteroid* a) {
     a->radius = 20 + rand() % 30;
     generate_asteroid_outline(a);
 
-    float angle = frand() * 2.0f * (float)M_PI;
+    float dx, dy, dz;
+    spawn_direction(&dx, &dy, &dz);
     float speed = 0.2f + (rand() % (70 - (int)(a->radius))) / 100.0f;
-    a->vx = cosf(angle) * speed;
-    a->vy = sinf(angle) * speed;
+    a->vx = dx * speed;
+    a->vy = dy * speed;
+    a->vz = dz * speed;
 
     a->dominant_ore = ore_roll_composition(a->composition, threat_here(a->x, a->y));
 
@@ -92,70 +104,93 @@ static void init_asteroid_body(Asteroid* a) {
     a->spin = (frand() - 0.5f) * ASTEROID_MAX_SPIN;
 }
 
-void spawn_asteroid(Asteroid* a, float px, float py, float vx, float vy) {
-    float angle;
-    float speed = sqrtf(vx * vx + vy * vy);
+/* The field is a ball about the ship, seen from the cockpit out to its fog. */
+float spawn_field_radius(void)  { return ASTEROID_FIELD_RADIUS; }
+float spawn_rock_min(void)      { return ASTEROID_SPAWN_MIN; }
+float spawn_rock_despawn(void)  { return DESPAWN_ASTEROID_RADIUS; }
+float spawn_enemy_despawn(void) { return DESPAWN_ENEMY_RADIUS; }
+float spawn_ship_ring(void)     { return 7000.0f + frand() * 450.0f; }   // past the fog
+int   spawn_rock_target(void)   { return ASTEROID_TARGET; }
 
-    // Most new rock appears in the hemisphere the ship is heading into, so the
-    // field stays ahead of it. The rest fills in around and behind.
+void spawn_asteroid(Asteroid* a, float px, float py, float pz, float vx, float vy, float vz) {
+    float dx, dy, dz;
+    spawn_direction(&dx, &dy, &dz);
+
+    // Most new rock appears in the half of the sky the ship is heading into, so
+    // the field stays ahead of it. The rest fills in around and behind.
+    float speed = sqrtf(vx * vx + vy * vy + vz * vz);
     if (speed > 0.25f && frand() < 0.75f) {
-        float heading = atan2f(vy, vx);
-        angle = heading + (frand() - 0.5f) * (float)M_PI;
-    } else {
-        angle = frand() * 2.0f * (float)M_PI;
+        float along = (dx * vx + dy * vy + dz * vz) / speed;
+        if (along < 0.0f) { dx = -dx; dy = -dy; dz = -dz; }
     }
 
-    float distance = ASTEROID_SPAWN_MIN +
-                     frand() * (ASTEROID_FIELD_RADIUS - ASTEROID_SPAWN_MIN);
+    float distance = spawn_rock_min() + frand() * (spawn_field_radius() - spawn_rock_min());
 
-    a->x = px + cosf(angle) * distance;
-    a->y = py + sinf(angle) * distance;
+    a->x = px + dx * distance;
+    a->y = py + dy * distance;
+    a->z = pz + dz * distance;
     init_asteroid_body(a);
 }
 
-void spawn_asteroids(Asteroid asteroids[], int count, float px, float py) {
+void spawn_asteroids(Asteroid asteroids[], int count, float px, float py, float pz) {
     srand((unsigned int)time(NULL));
 
     for (int i = 0; i < count; i++) {
-        // Even coverage of the disc needs sqrt-distributed radii; a flat random
-        // radius would bunch everything around the ship.
-        float angle = frand() * 2.0f * (float)M_PI;
+        // Even coverage of the ball needs cube-root-distributed radii; a flat
+        // random radius would bunch everything around the ship.
+        float dx, dy, dz;
+        spawn_direction(&dx, &dy, &dz);
         float distance = ASTEROID_CLEAR_RADIUS +
-                         sqrtf(frand()) * (ASTEROID_FIELD_RADIUS - ASTEROID_CLEAR_RADIUS);
+                         cbrtf(frand()) * (spawn_field_radius() - ASTEROID_CLEAR_RADIUS);
 
-        asteroids[i].x = px + cosf(angle) * distance;
-        asteroids[i].y = py + sinf(angle) * distance;
+        asteroids[i].x = px + dx * distance;
+        asteroids[i].y = py + dy * distance;
+        asteroids[i].z = pz + dz * distance;
         init_asteroid_body(&asteroids[i]);
     }
 }
 
-void spawn_enemy(Enemy* e) {
-    int side = rand() % 4; // 0 = top, 1 = right, 2 = bottom, 3 = left
-    e->vx = 0;
-    e->vy = 0;
-    switch (side) {
-        case 0: // Top edge
-            e->x = camera_x() + rand() % VIEW_WIDTH;
-            e->y = camera_y() - SPAWN_MARGIN;
-            e->vy = 0.4;
-            break;
-        case 1: // Right edge
-            e->x = camera_x() + VIEW_WIDTH + SPAWN_MARGIN;
-            e->y = camera_y() + rand() % VIEW_HEIGHT;
-            e->vx = -0.4;
-            break;
-        case 2: // Bottom edge
-            e->x = camera_x() + rand() % VIEW_WIDTH;
-            e->y = camera_y() + VIEW_HEIGHT + SPAWN_MARGIN;
-            e->vy = -0.4;
-            break;
-        case 3: // Left edge
-            e->x = camera_x() - SPAWN_MARGIN;
-            e->y = camera_y() + rand() % VIEW_HEIGHT;
-            e->vx = 0.4;
-            break;
-    } 
-    e->angle = 0.0f;
+static const PirateRank RANKS[PIRATE_RANK_MAX] = {
+    //  hull  shield  dmg  fire  handling  pay
+    { 1.0f, 0.40f, 14, 700, 0.00f, 1.0f },
+    { 1.5f, 0.55f, 19, 620, 0.10f, 1.5f },
+    { 2.1f, 0.70f, 25, 540, 0.20f, 2.2f },
+    { 2.8f, 0.85f, 32, 470, 0.30f, 3.0f },
+    { 3.5f, 1.00f, 40, 400, 0.40f, 4.0f },
+};
+
+const PirateRank* pirate_rank(int rank) {
+    if (rank < 1) rank = 1;
+    if (rank > PIRATE_RANK_MAX) rank = PIRATE_RANK_MAX;
+    return &RANKS[rank - 1];
+}
+
+/* Centred on a rank that climbs from 1 at the first threat level to 5 at the
+   last, give or take one: near the port nearly all are 1s, a few 2s; out at
+   the edge, 5s with some 4s. */
+int pirate_rank_roll(int threat_level) {
+    if (threat_level < 1) threat_level = 1;
+    if (threat_level > DIFFICULTY_MAX_LEVEL) threat_level = DIFFICULTY_MAX_LEVEL;
+    float centre = 1.0f + (float)(threat_level - 1) * (PIRATE_RANK_MAX - 1) / (DIFFICULTY_MAX_LEVEL - 1);
+    float spread = (frand() + frand() - 1.0f) * 1.2f;
+    int rank = (int)floorf(centre + spread + 0.5f);
+    if (rank < 1) rank = 1;
+    if (rank > PIRATE_RANK_MAX) rank = PIRATE_RANK_MAX;
+    return rank;
+}
+
+void spawn_enemy(Enemy* e, float px, float py, float pz) {
+    // In from past the fog, any way round, drifting in toward you.
+    float dx, dy, dz, d = spawn_ship_ring();
+    spawn_direction(&dx, &dy, &dz);
+    e->x = px + dx * d;
+    e->y = py + dy * d;
+    e->z = pz + dz * d;
+    e->vx = -dx * 0.4f;
+    e->vy = -dy * 0.4f;
+    e->vz = -dz * 0.4f;
+    e->angle = atan2f(-dy, -dx);
+    e->pitch = asinf(-dz);
     e->speed = 0.2f + ((float)(rand() % 100) / 100.0f);
     e->last_shot_time = SDL_GetTicks();
     e->alive = 1;
@@ -166,8 +201,14 @@ void spawn_enemy(Enemy* e) {
     e->bounty_id = 0;
     int heavy = rand() % 4 == 0;
 
-    e->max_health = heavy ? ENEMY_HEAVY_HEALTH : ENEMY_BASIC_HEALTH;
+    // How dangerous: likelier worse the further out it works.
+    e->rank = pirate_rank_roll(difficulty_level());
+    const PirateRank* rk = pirate_rank(e->rank);
+    e->speed += rk->handling;
+    e->max_health = (int)((heavy ? ENEMY_HEAVY_HEALTH : ENEMY_BASIC_HEALTH) * rk->hull);
     e->health = e->max_health;
+    e->max_shield = e->shield = (int)(e->max_health * rk->shield_share);
+    e->shield_seen = 0;
     e->faction = FACTION_PIRATE;
     e->color = (SDL_Color){ 255, 60, 60, 255 };
 
@@ -190,6 +231,12 @@ void spawn_bounty(Enemy* e, const Mission* m) {
     e->type = ENEMY_BASIC;
     e->max_health = BOUNTY_HEALTH_BASE + m->threat * BOUNTY_HEALTH_PER_THREAT;
     e->health = e->max_health;
+    // A wanted name ranks a step above the crews it works among.
+    e->rank = pirate_rank_roll(m->threat) + 1;
+    if (e->rank > PIRATE_RANK_MAX) e->rank = PIRATE_RANK_MAX;
+    e->speed += pirate_rank(e->rank)->handling;
+    e->max_shield = e->shield = (int)(e->max_health * pirate_rank(e->rank)->shield_share);
+    e->shield_seen = 0;
     e->faction = FACTION_PIRATE;
     e->color = (SDL_Color){ 255, 60, 60, 255 };
     e->fleet = fleet_pick_line();
@@ -198,7 +245,7 @@ void spawn_bounty(Enemy* e, const Mission* m) {
     e->bounty_id = m->id;
 }
 
-void spawn_police(Enemy* e, float px, float py) {
+void spawn_police(Enemy* e, float px, float py, float pz) {
     memset(e, 0, sizeof(*e));
 
     // They set out from the nearest port. If the player is far from it, they
@@ -207,16 +254,19 @@ void spawn_police(Enemy* e, float px, float py) {
     if (home < 0) home = 0;
     float dx = station_x(home) - px;
     float dy = station_y(home) - py;
-    float distance = sqrtf(dx * dx + dy * dy);
-    if (distance < 1.0f) { dx = 0.0f; dy = -1.0f; distance = 1.0f; }
+    float dz = 0.0f - pz;                  // ports sit at height 0
+    float distance = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (distance < 1.0f) { dx = 0.0f; dy = -1.0f; dz = 0.0f; distance = 1.0f; }
 
-    float approach = VIEW_WIDTH * 0.6f + SPAWN_MARGIN;
+    float approach = spawn_ship_ring();
     if (distance < approach) approach = distance;
 
     e->x = px + (dx / distance) * approach;
     e->y = py + (dy / distance) * approach;
+    e->z = pz + (dz / distance) * approach;
 
-    e->angle = atan2f(py - e->y, px - e->x);
+    e->angle = atan2f(-dy, -dx);
+    e->pitch = asinf(-dz / distance);
     e->speed = 0.5f + (float)(rand() % 70) / 100.0f;   // in line with pirate hulls
     e->last_shot_time = SDL_GetTicks();
     e->alive = 1;
@@ -224,6 +274,8 @@ void spawn_police(Enemy* e, float px, float py) {
     e->type = ENEMY_BASIC;
     e->max_health = ENEMY_HEAVY_HEALTH;
     e->health = e->max_health;
+    e->max_shield = e->shield = (int)(e->max_health * POLICE_SHIELD_SHARE);
+    e->shield_seen = 0;
     e->faction = FACTION_POLICE;
     // Each station's patrol flies one design in its own colour, so it's
     // recognisable on sight, and whose it is.
@@ -233,21 +285,5 @@ void spawn_police(Enemy* e, float px, float py) {
     e->art = fleet_hull_named(look->fleet, look->hull);
 }
 
-
-void spawn_enemies(Enemy enemies[], int count) {
-    for (int i = 0; i < count; i++) {
-        enemies[i].x = rand() % 1800 + 60;
-        enemies[i].y = rand() % 1000 + 40;
-        enemies[i].vx = 0;
-        enemies[i].vy = 0;
-        enemies[i].speed = 1.5f;
-        enemies[i].last_shot_time = SDL_GetTicks();
-        enemies[i].alive = 1;
-        enemies[i].jitter_angle = (float)(rand() % 628) / 100.0f;
-        enemies[i].max_health = ENEMY_BASIC_HEALTH;
-        enemies[i].health = enemies[i].max_health;
-        enemies[i].bounty_id = 0;
-    }
-}
 
 

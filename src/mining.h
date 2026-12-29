@@ -18,7 +18,7 @@ typedef struct {
     int         hit;        // something blocks the beam
     BeamHitKind kind;
     int         index;      // into asteroids[], enemies[], or the ports, per `kind`
-    float       end_x, end_y;  // impact point, or the far end of the beam's reach
+    float       end_x, end_y, end_z;  // impact point, or the far end of the beam's reach
 } MiningBeam;
 
 // The hand-aimed beam: a ray along the ship's facing that cuts rock and pirates

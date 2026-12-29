@@ -14,9 +14,12 @@ typedef enum {
 
 void init_space_mode(PlayerShip* player);
 void start_space_mode(void);
-SpaceAction update_space_mode(PlayerShip* player, SDL_Renderer* renderer,
-                              const InputState* input, TTF_Font* font);
+SpaceAction update_space_mode(PlayerShip* player, const InputState* input);
+// The frame as update_space_mode left it. Can be drawn more than once a frame.
+void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font);
 int space_mode_is_paused(void);
+// A hostile ship is close, or was a moment ago: there's a fight on (for the music).
+int space_mode_in_combat(void);
 // The scene with your ship gone, while it finishes blowing up.
 void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font);
 

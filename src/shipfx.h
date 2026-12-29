@@ -15,9 +15,13 @@ int  shipfx_draw_firing(SDL_Renderer* r, const char* hull_path, int flashy,
                         SDL_Color tint);
 
 /* A hull breaking up where it died, drifting on at (vx, vy) px a frame. */
-void shipfx_wreck(const char* hull_path, int flashy, float x, float y,
-                  float vx, float vy, float angle);
+void shipfx_wreck(const char* hull_path, int flashy, float x, float y, float z,
+                  float vx, float vy, float vz, float angle);
 void shipfx_draw_wrecks(SDL_Renderer* r, float ox, float oy);
+// One wreck, and where it is (3D view). WRECKS_MAX of them, live or not.
+#define SHIPFX_WRECKS_MAX 24
+int  shipfx_wreck_where(int i, float* x, float* y, float* z, float* reach);
+void shipfx_draw_wreck(SDL_Renderer* r, int i, float ox, float oy);
 void shipfx_clear(void);
 
 #endif

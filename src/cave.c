@@ -6,6 +6,7 @@
 #include "combat.h"
 #include "mission.h"
 #include "world.h"
+#include "scrap.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -224,6 +225,7 @@ static void populate(void) {
 static void clear_foes(void) {
     combat_end();
     foes_remove_station(STATION_MAP_CAVE);
+    scrap_remove_station(STATION_MAP_CAVE);   // its junk goes with it
 }
 
 // Deeper out, every kill pays more: a fifth again per threat level.
@@ -234,6 +236,7 @@ void cave_enter(void) {
     set_pay();
     station_map_generate_cave(world.cave.seed, world.cave.cursed);
     populate();
+    scrap_place_cave(world.cave.seed, world.cave.threat, world.cave.bounty_id != 0);
     world.cave.inside = 1;
     world.cave.spent = 1;
 }

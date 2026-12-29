@@ -283,7 +283,7 @@ static const ThemeDef THEMES[THEME_COUNT] = {
         "pipe_h pipe_h_rust pipe_v pipe_v_rust pipe_elbow wall_pipes fuse_box gauge_panel sign_exit sign_deck_1 "
         "sign_deck_2 sign_deck_3",
         "oil_stain cable_floor warning_strip",
-        "" }, 30 },
+        "" }, 15 },   // half what it was: room to get past
     [THEME_BAY] = { {
         "fuel_pump loader_mech drone_cargo hand_cart barrel_fuel gas_blue gas_red gas_yellow gas_green cargo_net "
         "container pallet crate_long crate_large turret_dormant robot_arm railing console_wide console_wide_on "

@@ -63,6 +63,12 @@ typedef struct {
 
 const FoeDef* foe_def(FoeKind kind);
 
+/* What this one fights with and in: people pick from what their kind carries,
+   at a grade their tier runs to; machines use their own parts (armor none).
+   The same every time for the same foe, so what it fought with is what it
+   drops. */
+void foe_gear(int index, Weapon* weapon, Grade* weapon_grade, Armor* armor, Grade* armor_grade);
+
 void foes_generate(void);     // needs station_map_init()
 int  foe_count(void);
 Foe* foe_get(int i);

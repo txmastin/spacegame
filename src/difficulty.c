@@ -1,4 +1,5 @@
 #include "difficulty.h"
+#include <math.h>
 #include "spawn.h"
 
 #define SPAWN_INTERVAL_BASE_MS  15000   /* a very quiet field near the port */
@@ -8,6 +9,10 @@
 /* The belt: sparse near the port, thickest in the mid ring where the mining is
    easy but the ore is ordinary, then thinning into deep space where rock is
    scarce, rich, and well defended. */
+/* All of it, against the table: the field was thin enough to read as stars;
+   this makes the belt feel like a belt (at most 0.25 * 2.5 of the target, well
+   inside ASTEROID_COUNT). */
+#define ASTEROID_PLENTY 2.5f
 static const float ASTEROID_DENSITY[DIFFICULTY_MAX_LEVEL + 1] = {
     0.12f,          /* 0  home space: quiet, sparse, nothing precious */
     0.2f,
@@ -70,7 +75,7 @@ Uint32 difficulty_spawn_interval_ms(void) {
 float difficulty_asteroid_density_at(int level) {
     if (level < DIFFICULTY_MIN_LEVEL) level = DIFFICULTY_MIN_LEVEL;
     if (level > DIFFICULTY_MAX_LEVEL) level = DIFFICULTY_MAX_LEVEL;
-    return ASTEROID_DENSITY[level];
+    return ASTEROID_DENSITY[level] * ASTEROID_PLENTY;
 }
 
 float difficulty_asteroid_density(void) {

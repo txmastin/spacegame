@@ -46,5 +46,8 @@ void talk_end(void);
 // After a choice: they offered to teach you to fight (a mercenary). Reading
 // it clears it; the station opens their training then.
 int talk_take_training(void);
+// After a choice: Port Development's liaison is showing you its contracts.
+// Reading it clears it; the station opens that list then.
+int talk_take_contracts(void);
 
 #endif // TALK_H

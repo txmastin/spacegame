@@ -1,4 +1,5 @@
 #include "tap.h"
+#include "view.h"
 
 #define TAP_MAX 64
 
@@ -14,6 +15,8 @@ typedef struct {
 static TapFrame building, shown;
 
 void tap_group(int selected, TapNav nav, int columns, int first_selects) {
+    // In split screen only the view with the mouse (view.h) is pointed at.
+    if (!view_takes_pointer()) return;
     // A later group is drawn over an earlier one: it alone takes presses.
     building.count = 0;
     building.selected = selected;
@@ -24,7 +27,7 @@ void tap_group(int selected, TapNav nav, int columns, int first_selects) {
 }
 
 void tap_item(SDL_Rect rect, int index) {
-    if (!building.open || building.count >= TAP_MAX) return;
+    if (!view_takes_pointer() || !building.open || building.count >= TAP_MAX) return;
     building.rect[building.count] = rect;
     building.index[building.count] = index;
     building.count++;

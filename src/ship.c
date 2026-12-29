@@ -185,9 +185,9 @@ static const int   SHIELD_CAPACITY[SIZE_COUNT]      = { 0, 20, 45, 80 };
 static const int   SHIELD_REGEN_PER_SEC[SIZE_COUNT] = { 0,  6, 10, 15 };
 #define SHIELD_RECHARGE_DELAY_MS 3500
 
-// Reach of the mining laser per auto-miner size.
-static const float AUTO_MINER_RANGE[SIZE_COUNT] = { MINING_RANGE_BASE, 140.0f, 190.0f, 250.0f };
-static const float ROVER_RANGE[SIZE_COUNT]      = { 0.0f, 260.0f, 420.0f, 560.0f };
+// Share of the laser's own cutting time the auto-miner takes, by its size.
+static const float AUTO_MINER_PACE[SIZE_COUNT] = { 1.0f, 1.0f, 0.8f, 0.62f };
+static const float ROVER_RANGE[SIZE_COUNT]      = { 0.0f, 900.0f, 1100.0f, 1300.0f };   // out to where the beam reaches, and past
 static const int   ROVER_DRONES[SIZE_COUNT]     = { 0, 1, 2, 3 };
 
 // Kilowatts. A Power System gives; everything else takes.
@@ -226,6 +226,7 @@ static const int AUX_DRAW[AUX_COUNT][SIZE_COUNT] = {
     [AUX_BARRIER]    = { 0, 4, 6, 8 },
 };
 static const int THRUSTER_DRAW[SIZE_COUNT] = { 0, 2, 4, 7 };
+#define FLIGHT_COMPUTER_DRAW 1   // kW, whatever the hull
 
 /* Thruster push, divided by the hull's mass for its acceleration. A Scout on
    small thrusters handles as every ship did before thrusters were parts. */
@@ -292,6 +293,7 @@ const char* part_base_name(PartSpec part) {
         case SLOT_AUX:       return aux_base_name((AuxType)part.type);
         case SLOT_POWER:     return "Power System";
         case SLOT_THRUSTER:  return "Thrusters";
+        case SLOT_COMPUTER:  return "Flight Computer";
     }
     return "?";
 }
@@ -311,6 +313,7 @@ const char* slot_class_name(SlotClass cls) {
         case SLOT_AUX:       return "Auxiliary";
         case SLOT_POWER:     return "Power";
         case SLOT_THRUSTER:  return "Thrusters";
+        case SLOT_COMPUTER:  return "Flight Computer";
         default:             return "?";
     }
 }
@@ -324,6 +327,7 @@ int part_power_draw(PartSpec part) {
         case SLOT_HARDPOINT: return part.type < MODULE_COUNT ? MODULE_DRAW[part.type][z] : 0;
         case SLOT_AUX:       return part.type < AUX_COUNT ? AUX_DRAW[part.type][z] : 0;
         case SLOT_THRUSTER:  return THRUSTER_DRAW[z];
+        case SLOT_COMPUTER:  return FLIGHT_COMPUTER_DRAW;
         default:             return 0;
     }
 }
@@ -439,6 +443,16 @@ int ship_storage_has(PartSpec part) {
     return n;
 }
 
+static PartSpec take_stored(int index);
+static int stored_index(PartSpec part);
+
+int ship_storage_take(PartSpec part) {
+    int i = stored_index(part);
+    if (i < 0) return 0;
+    take_stored(i);
+    return 1;
+}
+
 static int store_part(PartSpec part) {
     if (part.type == 0) return 1;
     if (world.ships.stored_count >= STORAGE_MAX) return 0;
@@ -462,18 +476,20 @@ static int stored_index(PartSpec part) {
 /* ---------- slots ---------- */
 
 int ship_slot_count(const Ship* ship) {
-    return ship && ship->owned ? 2 + ship->hardpoint_count + ship->aux_slot_count : 0;
+    return ship && ship->owned ? SLOT_CORE_COUNT + ship->hardpoint_count + ship->aux_slot_count : 0;
 }
 
 SlotClass ship_slot_class(const Ship* ship, int slot) {
-    if (slot == 0) return SLOT_POWER;
-    if (slot == 1) return SLOT_THRUSTER;
-    return slot - 2 < ship->hardpoint_count ? SLOT_HARDPOINT : SLOT_AUX;
+    if (slot == SLOT_POWER_AT)    return SLOT_POWER;
+    if (slot == SLOT_THRUSTER_AT) return SLOT_THRUSTER;
+    if (slot == SLOT_COMPUTER_AT) return SLOT_COMPUTER;
+    return slot - SLOT_CORE_COUNT < ship->hardpoint_count ? SLOT_HARDPOINT : SLOT_AUX;
 }
 
 int ship_slot_index(const Ship* ship, int slot) {
-    if (slot < 2) return 0;
-    return slot - 2 < ship->hardpoint_count ? slot - 2 : slot - 2 - ship->hardpoint_count;
+    if (slot < SLOT_CORE_COUNT) return 0;
+    int s = slot - SLOT_CORE_COUNT;
+    return s < ship->hardpoint_count ? s : s - ship->hardpoint_count;
 }
 
 int ship_slot_size(const Ship* ship, int slot) {
@@ -492,6 +508,7 @@ Fitted* ship_slot(Ship* ship, int slot) {
     switch (ship_slot_class(ship, slot)) {
         case SLOT_POWER:     return &ship->power;
         case SLOT_THRUSTER:  return &ship->thruster;
+        case SLOT_COMPUTER:  return &ship->computer;
         case SLOT_HARDPOINT: return &ship->hardpoint[i];
         default:             return &ship->aux[i];
     }
@@ -604,7 +621,7 @@ static int ship_has_aux_type(const Ship* ship, int type) {
 /* A new hull takes spare parts from storage: guns first, the biggest that
    fit, then one of each auxiliary it hasn't got. */
 static void refit_from_storage(Ship* ship) {
-    for (int s = 2; s < ship_slot_count(ship); s++) {
+    for (int s = SLOT_CORE_COUNT; s < ship_slot_count(ship); s++) {
         if (ship_slot_part(ship, s).type) continue;
         int best = -1;
         for (int i = 0; i < world.ships.stored_count; i++) {
@@ -638,6 +655,7 @@ static int commission(ShipClass cls, int style) {
     // Every hull leaves the yard able to fly: a Power System and thrusters of its size.
     ship->power    = (Fitted){ CORE_PART, def->core_size, 1 };
     ship->thruster = (Fitted){ CORE_PART, def->core_size, 1 };
+    ship->computer = (Fitted){ CORE_PART, SIZE_S, 1 };   // and on: Assisted, to start
 
     refit_from_storage(ship);
     world.ships.active = slot;
@@ -698,6 +716,25 @@ int ship_aux_level(AuxType type) {
     return best;
 }
 
+/* Handling by hull: the Fighter is built to turn, the starter Scout is not,
+   and the heavies come round slowly. */
+static const float AGILITY[SHIP_CLASS_COUNT] = {
+    [SHIP_CLASS_SCOUT] = 0.55f,   [SHIP_CLASS_FIGHTER] = 1.0f,
+    [SHIP_CLASS_BOMBER] = 0.70f,  [SHIP_CLASS_TORPEDO] = 0.62f,
+    [SHIP_CLASS_FRIGATE] = 0.50f, [SHIP_CLASS_SUPPORT] = 0.48f,
+    [SHIP_CLASS_BATTLECRUISER] = 0.38f, [SHIP_CLASS_DREADNOUGHT] = 0.32f,
+};
+static const float THRUSTER_AGILITY[SIZE_COUNT] = { 1.0f, 1.0f, 1.12f, 1.25f };
+
+float ship_agility(void) {
+    if (!ship_is_owned()) return AGILITY[SHIP_CLASS_SCOUT];
+    const Ship* ship = ship_get();
+    int cls = ship->ship_class >= 0 && ship->ship_class < SHIP_CLASS_COUNT ? ship->ship_class : 0;
+    float a = AGILITY[cls];
+    if (ship->thruster.type) a *= THRUSTER_AGILITY[clamp_size(ship_slot_part(ship, 1).size)];
+    return a > 1.0f ? 1.0f : a;
+}
+
 float ship_acceleration(void) {
     if (!ship_is_owned()) return 0.0f;
     const Ship* ship = ship_get();
@@ -715,9 +752,38 @@ const char* ship_flight_problem(void) {
     return NULL;
 }
 
+int ship_has_flight_computer(void) {
+    return ship_is_owned() && ship_get()->computer.type != 0;
+}
+
+int ship_flight_computer_on(void) {
+    return ship_has_flight_computer() && ship_get()->computer.on;
+}
+
+int ship_toggle_flight_computer(void) {
+    if (!ship_has_flight_computer()) return 0;
+    return ship_toggle(&world.ships.fleet[world.ships.active], SLOT_COMPUTER_AT);
+}
+
+void ship_after_load(void) {
+    // Saves from before the flight computer: give each ship the one it would have
+    // left the yard with -- unless there is one in storage already.
+    for (int i = 0; i < world.ships.stored_count; i++)
+        if (world.ships.stored[i].cls == SLOT_COMPUTER) return;
+    for (int i = 0; i < FLEET_MAX; i++) {
+        Ship* ship = &world.ships.fleet[i];
+        if (!ship->owned) continue;
+        if (ship->computer.type != 0 && ship->computer.type != CORE_PART) ship->computer = (Fitted){ 0, 0, 0 };
+        if (ship->computer.type == 0) ship->computer = (Fitted){ CORE_PART, SIZE_S, 1 };
+    }
+}
+
 float ship_mining_range(void) {
     if (!ship_has_module(MODULE_MINING_LASER)) return 0.0f;
-    return AUTO_MINER_RANGE[clamp_size(ship_aux_level(AUX_AUTO_MINER))];
+    return MINING_RANGE_BASE;
+}
+float ship_auto_mine_pace(void) {
+    return AUTO_MINER_PACE[clamp_size(ship_aux_level(AUX_AUTO_MINER))];
 }
 int ship_mining_is_automatic(void) {
     return ship_has_module(MODULE_MINING_LASER) && ship_aux_level(AUX_AUTO_MINER) > 0;
@@ -727,6 +793,9 @@ int   ship_rover_drones(void) { return ROVER_DRONES[clamp_size(ship_aux_level(AU
 int   ship_fabricator_level(void) { return ship_aux_level(AUX_AMMO_FAB); }
 
 Uint32 ship_last_damage_time(void) { return last_damage_time; }
+static Uint32 last_hull_hit = 0, last_shield_hit = 0;
+Uint32 ship_last_hull_hit(void)   { return last_hull_hit; }
+Uint32 ship_last_shield_hit(void) { return last_shield_hit; }
 
 int ship_hull(void)     { return ship_is_owned() ? ship_get()->hull : 0; }
 int ship_max_hull(void) { return ship_is_owned() ? ship_get()->max_hull : 0; }
@@ -745,6 +814,8 @@ int ship_take_damage(int amount, Uint32 now) {
     int absorbed = (ship->shield < amount) ? ship->shield : amount;
     ship->shield -= absorbed;
     amount -= absorbed;
+    if (absorbed > 0) last_shield_hit = now ? now : 1;
+    if (amount > 0)   last_hull_hit = now ? now : 1;
 
     ship->hull -= amount;
     if (ship->hull <= 0) { ship->hull = 0; return 1; }
@@ -866,6 +937,7 @@ typedef struct { unsigned char cls, type; int price; } PartLine;
 static const PartLine LINES[] = {
     { SLOT_POWER,     CORE_PART,           2000 },
     { SLOT_THRUSTER,  CORE_PART,           1200 },
+    { SLOT_COMPUTER,  CORE_PART,            900 },   // one size: any hull takes it
     { SLOT_HARDPOINT, MODULE_MINING_LASER,  600 },
     { SLOT_HARDPOINT, MODULE_CANNON,       1500 },
     { SLOT_HARDPOINT, MODULE_BEAM_LASER,   2400 },
@@ -917,7 +989,8 @@ static void build_store(void) {
     if (store_size) return;
     static const float FACTOR[SIZE_COUNT] = { 0, 1.0f, 2.5f, 6.0f };
     for (int l = 0; l < LINE_COUNT; l++) {
-        for (int z = SIZE_S; z <= SIZE_L; z++) {
+        int top = LINES[l].cls == SLOT_COMPUTER ? SIZE_S : SIZE_L;
+        for (int z = SIZE_S; z <= top; z++) {
             StoreItem* it = &store[store_size++];
             memset(it, 0, sizeof(*it));
             it->kind = STORE_PART;
@@ -978,8 +1051,8 @@ int ship_store_buy(int index) {
 /* After buying: an empty slot it fits, or for a core part the core slot,
    swapping out what is there. */
 static int install_slot(const Ship* ship, PartSpec part) {
-    if (part.cls == SLOT_POWER || part.cls == SLOT_THRUSTER) {
-        int s = part.cls == SLOT_POWER ? 0 : 1;
+    if (part.cls == SLOT_POWER || part.cls == SLOT_THRUSTER || part.cls == SLOT_COMPUTER) {
+        int s = part.cls == SLOT_POWER ? SLOT_POWER_AT : part.cls == SLOT_THRUSTER ? SLOT_THRUSTER_AT : SLOT_COMPUTER_AT;
         return ship_part_fits(ship, s, part) ? s : -1;
     }
     return empty_slot_for(ship, part);

@@ -1,4 +1,5 @@
 #include "station_draw.h"
+#include "home.h"
 #include "story.h"
 #include "emote.h"
 #include "decor.h"
@@ -23,11 +24,12 @@
 #include "sprite.h"
 #include "deck_art.h"
 #include "skin.h"
+#include "retro.h"
 #include <math.h>
 
 #include <stdio.h>
 
-static const SDL_Color ACCENT = { 120, 240, 220, 255 };   // SKIN_ACCENT
+static const SDL_Color ACCENT = { 220, 232, 255, 255 };   // SKIN_ACCENT
 static const SDL_Color DIM    = { 150, 150, 160, 255 };
 static const SDL_Color WHITE  = { 255, 255, 255, 255 };
 
@@ -182,6 +184,14 @@ typedef struct {
 static Sign signs[SIGN_MAX];
 static int sign_count = 0;
 static int signs_station = -1;
+static int signs_owned = -1;   // homes owned here when they were made: buying one changes its sign
+
+static int homes_owned_here(void) {
+    int n = 0;
+    for (int i = 0; i < home_count(); i++)
+        if (home_get(i)->station == station_map_current() && home_get(i)->owned) n++;
+    return n;
+}
 
 // Just outside the door: past the doorway's rows through a wall's front.
 static void door_front(const Building* bd, float* x, float* y) {
@@ -195,15 +205,21 @@ static void door_front(const Building* bd, float* x, float* y) {
 static void build_signs(void) {
     sign_count = 0;
     signs_station = station_map_current();
+    signs_owned = homes_owned_here();
     for (int b = 0; b < station_map_building_count() && sign_count < SIGN_MAX; b++) {
         const Building* bd = station_map_building(b);
         Sign* sg = &signs[sign_count];
         if (bd->kind == BUILDING_SHOP)          { sg->text = geo_place_name(bd->district, bd->dest); sg->dest = bd->dest; }
-        else if (bd->kind == BUILDING_FOR_SALE) { sg->text = "For Sale"; sg->dest = DEST_NONE; }
+        else if (bd->kind == BUILDING_FOR_SALE || bd->kind == BUILDING_HOME) {
+            const Home* hm = home_get(home_of_building(station_map_current(), b));
+            sg->text = hm && hm->owned ? "Home" : "For Sale";
+            sg->dest = DEST_NONE;
+        }
         else if (bd->kind == BUILDING_HOSTEL)   { sg->text = "Hostel";   sg->dest = DEST_NONE; }
         else continue;
         sg->placard = 1;
         sg->icon = icon_for_dest(sg->dest);
+        if (!strcmp(sg->text, "Home")) sg->icon = ICON_HEART;   // yours
 
         // Beside the door, on the outside: on the wall's front where the door
         // goes through one, else on the wall's top.
@@ -247,7 +263,7 @@ static SDL_Color sign_color(const Sign* sg) {
 }
 
 static void draw_placards(SDL_Renderer* r) {
-    if (signs_station != station_map_current()) build_signs();
+    if (signs_station != station_map_current() || signs_owned != homes_owned_here()) build_signs();
     for (int i = 0; i < sign_count; i++) {
         if (!signs[i].placard) continue;
         int sx = signs[i].px * TILE_SCREEN - cam_x, sy = signs[i].py * TILE_SCREEN - cam_y;
@@ -493,6 +509,9 @@ static void draw_popups(SDL_Renderer* r, TTF_Font* font, float px, float py) {
     }
 }
 
+static int player_in_bed = 0;
+void station_draw_player_in_bed(int in_bed) { player_in_bed = in_bed; }
+
 void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     update_camera(player);
 
@@ -535,7 +554,8 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
 
     // One row further down, so tall things standing below the view still
     // reach up into it.
-    for (int y = y0; y <= y1 + 1; y++) {
+    // From one row up, too: a bed lying at the top of the view is drawn with its head row.
+    for (int y = y0 - 1; y <= y1 + 1; y++) {
         deck_art_props_on_row(r, y, x0, x1, cam_x, cam_y);
         for (int i = 0; i < people_count(); i++) {
             const Person* p = people_get(i);
@@ -562,10 +582,17 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
         }
         draw_foes_on_row(r, y);
         if (player && !player_drawn && py <= (float)y) {
-            int ex, ey, ew, eh;
-            emote_pose(EMOTE_YOU, &ex, &ey, &ew, &eh);
-            deck_art_character_posed(r, (int)(px * TILE_SCREEN) - cam_x + ex, (int)(py * TILE_SCREEN) - cam_y,
-                                     &world.player.look, player->facing, player->moving, 0, PLAIN, -ey, ew, eh);
+            if (player_in_bed) {
+                // In the bed, wherever it's nudged to, as anyone sleeps.
+                int n = station_map_decor_nudge(player->x, player->y, DECOR_PROP);
+                deck_art_sleeper(r, player->x * TILE_SCREEN - cam_x + NUDGE_X(n) * TILE_SCREEN / 4,
+                                 player->y * TILE_SCREEN - cam_y + NUDGE_Y(n) * TILE_SCREEN / 4, &world.player.look);
+            } else {
+                int ex, ey, ew, eh;
+                emote_pose(EMOTE_YOU, &ex, &ey, &ew, &eh);
+                deck_art_character_posed(r, (int)(px * TILE_SCREEN) - cam_x + ex, (int)(py * TILE_SCREEN) - cam_y,
+                                         &world.player.look, player->facing, player->moving, 0, PLAIN, -ey, ew, eh);
+            }
             player_drawn = 1;
         }
         deck_art_door_fronts_on_row(r, y, x0, x1, cam_x, cam_y);
@@ -578,12 +605,18 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
         if (station_map_cave_cursed()) SDL_SetRenderDrawColor(r, 14, 0, 12, 110);
         else                           SDL_SetRenderDrawColor(r, 4, 2, 0, 150);
         SDL_RenderFillRect(r, &all);
+        retro_veil(r);
         deck_art_cave_light(r, (int)(px * TILE_SCREEN) - cam_x + TILE_SCREEN / 2,
                             (int)(py * TILE_SCREEN) - cam_y + TILE_SCREEN / 2);
     } else if (clock_is_night()) {
         SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
-        SDL_SetRenderDrawColor(r, 0, 0, 30, 110);
+        // Night: down to a deep indigo, so the lights are what you see.
+        SDL_SetRenderDrawColor(r, 8, 4, 34, 175);
         SDL_RenderFillRect(r, &all);
+        retro_veil(r);
+        retro_scene(RETRO_DECK_NIGHT);
+    } else {
+        retro_scene(RETRO_DECK_DAY);
     }
     deck_art_glows(r, x0, y0, x1, y1, cam_x, cam_y);
     deck_art_air(r, x0, y0, x1, y1, cam_x, cam_y);
@@ -608,7 +641,8 @@ static void draw_backing(SDL_Renderer* r, int x, int y, int w, int h) {
 
 void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location) {
     int pitch = TTF_FontHeight(font);
-    draw_backing(r, 0, 24, VIEW_WIDTH, pitch + 32);
+    // Two lines in a narrow view: the place and time go under the readings.
+    draw_backing(r, 0, 24, VIEW_WIDTH, pitch + 32 + (VIEW_WIDTH < UI_NARROW_BELOW ? pitch + 6 : 0));
 
     // Each reading behind its icon, left to right.
     char hp[32], cr[32], hold[48];
@@ -619,7 +653,7 @@ void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location)
     snprintf(hp, sizeof(hp), "%d/%d", health_now, health_max);
     snprintf(cr, sizeof(cr), "%d cr", credits_get());
     snprintf(hold, sizeof(hold), "%du (%d cr)", cargo_units(), cargo_value());
-    int x = STATION_COLUMN_X, icon = pitch, gap = 10;
+    int x = VIEW_WIDTH < UI_NARROW_BELOW ? STATION_PAD : STATION_COLUMN_X, icon = pitch, gap = 10;
     SDL_Color credit = { 255, 220, 120, 255 };
 
     skin_icon(r, ICON_HEART, x, 40, icon, (SDL_Color){ 235, 100, 110, 255 });
@@ -657,7 +691,9 @@ void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location)
     clock_format(when, sizeof(when));
     snprintf(right, sizeof(right), "%s    %s", location, when);
     TTF_SizeText(font, right, &tw, &th);
-    draw_text(r, font, right, VIEW_WIDTH - STATION_COLUMN_X - tw, 40, DIM, 0);
+    // A narrow view (split screen) has no room beside the readings: a line under them.
+    if (VIEW_WIDTH < UI_NARROW_BELOW) draw_text(r, font, right, VIEW_WIDTH - STATION_PAD - tw, 40 + pitch + 6, DIM, 0);
+    else draw_text(r, font, right, VIEW_WIDTH - STATION_COLUMN_X - tw, 40, DIM, 0);
 }
 
 void station_draw_prompt(SDL_Renderer* r, TTF_Font* font, const char* text, int y) {
@@ -677,4 +713,5 @@ void station_draw_dim(SDL_Renderer* r) {
     SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
     SDL_SetRenderDrawColor(r, 10, 10, 16, 225);
     SDL_RenderFillRect(r, &all);
+    retro_veil(r);   // the words behind a menu go dim with it
 }

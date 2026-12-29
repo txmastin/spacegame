@@ -1,14 +1,35 @@
 #include "input.h"
 #include "tap.h"
+#include "binds.h"
 
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define STICK_DEADZONE    8000    // of 32767
 #define TRIGGER_THRESHOLD 8000
 
-static SDL_GameController* pad = NULL;
-static InputState state;
+/* Every controller attached, read together: a gamepad and a HOTAS at once,
+   say. A stick reads whichever is pushed furthest, a button any that holds it;
+   a lever (a throttle) reads the controller that last moved that axis. */
+#define PAD_MAX 4
+static SDL_GameController* pads[PAD_MAX];
+static int pad_count = 0;
+#define pad (pad_count > 0)   // whether any controller is attached
+/* Split screen: each player reads only their own devices. Player 1 has the
+   keyboard and mouse, and every controller nobody else has claimed; player 2
+   claims one (input_claim_pad). With one player, that is everything. */
+static int pad_owner[PAD_MAX];
+static int player_count = 1;
+// Who last moved each axis, among each player's own controllers.
+static SDL_GameController* lever_pad[INPUT_PLAYERS][SDL_CONTROLLER_AXIS_MAX];
+static int join_held[PAD_MAX], join_pressed[PAD_MAX];   // A or Start, for claiming
+/* An axis counts once it has moved from where it sat when its controller
+   connected: some (a HOTAS in one of its modes) report a control they do not
+   have pinned at one end, which would otherwise hold the ship in a turn. */
+static int axis_start[PAD_MAX][SDL_CONTROLLER_AXIS_MAX];
+static unsigned char axis_live[PAD_MAX][SDL_CONTROLLER_AXIS_MAX];
+#define AXIS_WAKE 6000
 
 // Held state of each edge-triggered action on the previous frame.
 typedef enum {
@@ -32,7 +53,20 @@ typedef enum {
     EDGE_COUNT
 } EdgeAction;
 
-static int prev_held[EDGE_COUNT];
+/* What one player's devices add up to this frame, and what is kept from
+   frame to frame to tell what was newly pressed. */
+typedef struct {
+    InputState state;
+    int prev_held[EDGE_COUNT];
+    int flying;            // at the controls in space, not paused (input_set_flying)
+    int bank;              // which pair of hardpoints a pad's triggers fire
+    int target_was;
+    int last_mouse_x, last_mouse_y;
+} PlayerInput;
+static PlayerInput players[INPUT_PLAYERS];
+
+void input_set_flying(int on) { input_set_flying_for(0, on); }
+void input_set_flying_for(int who, int on) { players[who].flying = on; }
 
 /* Pointing (see tap.h): a press waiting to be handled, and the item the
    cursor is being stepped toward. */
@@ -41,35 +75,63 @@ static int hover_pending = 0, hover_x, hover_y;
 static int steer_target = -1, steer_confirm = 0, steer_frames = 0;
 #define STEER_GIVE_UP 40   // frames: the cursor never got there
 
-// Opens the first attached controller, if we do not already hold one.
-static void open_first_controller(void) {
-    if (pad) return;
+static int holding(SDL_JoystickID id) {
+    for (int p = 0; p < pad_count; p++)
+        if (SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[p])) == id) return p;
+    return -1;
+}
 
-    for (int i = 0; i < SDL_NumJoysticks(); i++) {
-        if (!SDL_IsGameController(i)) continue;
-        pad = SDL_GameControllerOpen(i);
-        if (pad) {
-            SDL_Log("Controller connected: %s", SDL_GameControllerName(pad));
-            return;
+// Opens every attached controller we do not hold yet.
+static void open_controllers(void) {
+    for (int i = 0; i < SDL_NumJoysticks() && pad_count < PAD_MAX; i++) {
+        if (!SDL_IsGameController(i) || holding(SDL_JoystickGetDeviceInstanceID(i)) >= 0) continue;
+        SDL_GameController* gc = SDL_GameControllerOpen(i);
+        if (!gc) continue;
+        SDL_GameControllerUpdate();
+        for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
+            axis_start[pad_count][a] = SDL_GameControllerGetAxis(gc, (SDL_GameControllerAxis)a);
+            axis_live[pad_count][a] = 0;
         }
+        pad_owner[pad_count] = 0;   // player 1's, until someone claims it
+        join_held[pad_count] = join_pressed[pad_count] = 0;
+        pads[pad_count++] = gc;
+        SDL_Log("Controller connected: %s", SDL_GameControllerName(gc));
     }
+}
+
+static void close_controller(int p) {
+    for (int w = 0; w < INPUT_PLAYERS; w++)
+        for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) if (lever_pad[w][a] == pads[p]) lever_pad[w][a] = NULL;
+    if (pad_owner[p] != 0) SDL_Log("Player %d's controller is gone", pad_owner[p] + 1);
+    SDL_GameControllerClose(pads[p]);
+    --pad_count;
+    pads[p] = pads[pad_count];
+    pad_owner[p] = pad_owner[pad_count];
+    join_held[p] = join_held[pad_count];
+    join_pressed[p] = join_pressed[pad_count];
+    memcpy(axis_start[p], axis_start[pad_count], sizeof(axis_start[p]));
+    memcpy(axis_live[p], axis_live[pad_count], sizeof(axis_live[p]));
 }
 
 void input_init(void) {
-    memset(&state, 0, sizeof(state));
-    memset(prev_held, 0, sizeof(prev_held));
-    state.aim_source = AIM_SOURCE_MOUSE;
-    open_first_controller();
+    memset(players, 0, sizeof(players));
+    for (int w = 0; w < INPUT_PLAYERS; w++) {
+        players[w].state.aim_source = w == 0 ? AIM_SOURCE_MOUSE : AIM_SOURCE_STICK;
+        players[w].last_mouse_x = players[w].last_mouse_y = -1;
+    }
+    binds_init();
+    open_controllers();
 }
 
 void input_shutdown(void) {
-    if (pad) {
-        SDL_GameControllerClose(pad);
-        pad = NULL;
-    }
+    while (pad_count > 0) close_controller(pad_count - 1);
 }
 
 void input_handle_event(const SDL_Event* event) {
+    if (binds_capturing()) {   // the next press is being bound, not acted on
+        binds_handle_event(event);
+        return;
+    }
     if (event->type == SDL_MOUSEBUTTONDOWN) {
         if (event->button.button == SDL_BUTTON_LEFT) {
             press_pending = 1;
@@ -84,26 +146,40 @@ void input_handle_event(const SDL_Event* event) {
         hover_x = event->motion.x;
         hover_y = event->motion.y;
     } else if (event->type == SDL_CONTROLLERDEVICEADDED) {
-        open_first_controller();
+        open_controllers();
     } else if (event->type == SDL_CONTROLLERDEVICEREMOVED) {
-        if (pad && event->cdevice.which ==
-            SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))) {
-            SDL_GameControllerClose(pad);
-            pad = NULL;
-            open_first_controller();   // fall back to another pad if one is left
-        }
+        int p = holding(event->cdevice.which);
+        if (p >= 0) close_controller(p);
+    } else if (event->type == SDL_CONTROLLERAXISMOTION && event->caxis.axis < SDL_CONTROLLER_AXIS_MAX) {
+        int p = holding(event->caxis.which), a = event->caxis.axis;
+        if (p >= 0 && !axis_live[p][a] && abs(event->caxis.value - axis_start[p][a]) > AXIS_WAKE) axis_live[p][a] = 1;
+        if (p >= 0 && axis_live[p][a]) lever_pad[pad_owner[p]][a] = pads[p];
     }
 }
 
-int input_controller_connected(void) {
-    return pad != NULL;
+int input_controller_connected(void) { return input_controller_connected_for(0); }
+
+int input_controller_connected_for(int who) {
+    for (int p = 0; p < pad_count; p++) if (pad_owner[p] == who) return 1;
+    return 0;
+}
+
+// The axis on whichever controller has it furthest from centre.
+static int axis_raw(int who, SDL_GameControllerAxis axis) {
+    int best = 0;
+    for (int p = 0; p < pad_count; p++) {
+        if (pad_owner[p] != who || !axis_live[p][axis]) continue;
+        int v = SDL_GameControllerGetAxis(pads[p], axis);
+        if (abs(v) > abs(best)) best = v;
+    }
+    return best;
 }
 
 // Reads an axis as -1..1, flattening anything inside the deadzone to zero.
-static float axis_value(SDL_GameControllerAxis axis) {
+static float axis_value(int who, SDL_GameControllerAxis axis) {
     if (!pad) return 0.0f;
 
-    int raw = SDL_GameControllerGetAxis(pad, axis);
+    int raw = axis_raw(who, axis);
     if (raw > -STICK_DEADZONE && raw < STICK_DEADZONE) return 0.0f;
 
     // Rescale so motion starts at zero just outside the deadzone.
@@ -113,17 +189,49 @@ static float axis_value(SDL_GameControllerAxis axis) {
     return sign * magnitude;
 }
 
-static int button_down(SDL_GameControllerButton button) {
-    return pad && SDL_GameControllerGetButton(pad, button);
+static int button_down(int who, SDL_GameControllerButton button) {
+    for (int p = 0; p < pad_count; p++)
+        if (pad_owner[p] == who && SDL_GameControllerGetButton(pads[p], button)) return 1;
+    return 0;
 }
 
-static int trigger_down(SDL_GameControllerAxis axis) {
-    return pad && SDL_GameControllerGetAxis(pad, axis) > TRIGGER_THRESHOLD;
+/* How hard a flight binding is held, 0..1: a key or button all or nothing,
+   a stick by how far it is pushed that way past the deadzone, a trigger as
+   pulled once past its threshold. */
+static float bind_value(int who, Bind b, const Uint8* keys, Uint32 mouse) {
+    switch (b.kind) {
+        case BIND_KEY:        return keys[b.code] ? 1.0f : 0.0f;
+        case BIND_MOUSE:      return (mouse & SDL_BUTTON(b.code)) ? 1.0f : 0.0f;
+        case BIND_PAD_BUTTON: return button_down(who, (SDL_GameControllerButton)b.code) ? 1.0f : 0.0f;
+        case BIND_PAD_AXIS: {
+            if (!pad) return 0.0f;   // no controller: a lever counts as shut, not halfway
+            if (b.dir == 2 || b.dir == -2) {
+                // The whole axis as a lever: 0 at one end, 1 at the other.
+                // The controller that last moved it (a throttle that has not moved
+                // since the game started counts as shut, not wherever it sits).
+                SDL_GameController* from = lever_pad[who][b.code];
+                if (!from) return 0.0f;
+                float raw = SDL_GameControllerGetAxis(from, (SDL_GameControllerAxis)b.code) / 32767.0f;
+                int trigger = b.code == SDL_CONTROLLER_AXIS_TRIGGERLEFT || b.code == SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
+                float v = trigger ? raw : (raw + 1.0f) * 0.5f;
+                if (b.dir < 0) v = 1.0f - v;
+                if (v < 0.03f) v = 0.0f;   // a little give at each end
+                if (v > 0.97f) v = 1.0f;
+                return v;
+            }
+            if (b.code == SDL_CONTROLLER_AXIS_TRIGGERLEFT || b.code == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+                return axis_raw(who, (SDL_GameControllerAxis)b.code) > TRIGGER_THRESHOLD ? 1.0f : 0.0f;
+            float v = axis_value(who, (SDL_GameControllerAxis)b.code) * (float)b.dir;
+            return v > 0.0f ? v : 0.0f;
+        }
+        default: return 0.0f;
+    }
 }
 
 /* Turns a press on a menu item into menu input, one step a frame, watching
    the cursor the screen last drew until it sits on the item. */
 static void update_pointing(void) {
+#define state (players[0].state)   // the pointer and the mouse: player 1's
     state.pointed = 0;
     state.clicked = 0;
     state.menu_jump = 0;
@@ -180,11 +288,21 @@ static void update_pointing(void) {
     // Menus read the menu edges; grids and tile cursors read the steps.
     if (dy) { state.menu_down = dy > 0; state.menu_up = dy < 0; state.step_y = dy; }
     if (dx) { state.menu_right = dx > 0; state.menu_left = dx < 0; state.step_x = dx; }
+#undef state
 }
 
-void input_update(void) {
-    const Uint8* keys = SDL_GetKeyboardState(NULL);
-    Uint32 buttons = SDL_GetMouseState(&state.mouse_x, &state.mouse_y);
+/* One player's frame, from their devices: player 1 the keyboard and mouse
+   and their controllers, player 2 their controller alone. */
+static void update_player(int who) {
+    PlayerInput* pi = &players[who];
+    InputState* st = &pi->state;
+    static const Uint8 no_keys[SDL_NUM_SCANCODES];
+    const Uint8* keys = who == 0 ? SDL_GetKeyboardState(NULL) : no_keys;
+    Uint32 buttons = 0;
+    if (who == 0) buttons = SDL_GetMouseState(&st->mouse_x, &st->mouse_y);
+    int* prev_held = pi->prev_held;
+    int flying = pi->flying;
+#define state (*st)
 
     /* ---- thrust ---- */
     float kx = 0.0f, ky = 0.0f;
@@ -193,8 +311,8 @@ void input_update(void) {
     if (keys[SDL_SCANCODE_W]) ky -= 1.0f;
     if (keys[SDL_SCANCODE_S]) ky += 1.0f;
 
-    float sx = axis_value(SDL_CONTROLLER_AXIS_LEFTX);
-    float sy = axis_value(SDL_CONTROLLER_AXIS_LEFTY);
+    float sx = axis_value(who, SDL_CONTROLLER_AXIS_LEFTX);
+    float sy = axis_value(who, SDL_CONTROLLER_AXIS_LEFTY);
 
     // Keyboard wins when held, so the two never cancel each other out.
     state.move_x = (kx != 0.0f) ? kx : sx;
@@ -202,54 +320,78 @@ void input_update(void) {
 
     // The D-pad is kept apart from thrust: on foot it walks, in flight it
     // only steers menus.
-    state.dpad_x = button_down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) -
-                   button_down(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
-    state.dpad_y = button_down(SDL_CONTROLLER_BUTTON_DPAD_DOWN) -
-                   button_down(SDL_CONTROLLER_BUTTON_DPAD_UP);
+    state.dpad_x = button_down(who, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) -
+                   button_down(who, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+    state.dpad_y = button_down(who, SDL_CONTROLLER_BUTTON_DPAD_DOWN) -
+                   button_down(who, SDL_CONTROLLER_BUTTON_DPAD_UP);
 
-    /* In flight A B X Y are the four ability keys, so boost and brake sit on
-       the stick clicks (and the D-pad, up and down). */
-    state.boost = keys[SDL_SCANCODE_SPACE] ||
-                  button_down(SDL_CONTROLLER_BUTTON_LEFTSTICK) ||
-                  button_down(SDL_CONTROLLER_BUTTON_DPAD_UP);
-    state.brake = keys[SDL_SCANCODE_LSHIFT] ||
-                  button_down(SDL_CONTROLLER_BUTTON_RIGHTSTICK) ||
-                  button_down(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+    /* ---- flight: everything here is rebindable (binds.h) ---- */
+    float fly[FLY_ACTION_COUNT];
+    for (int a = 0; a < FLY_ACTION_COUNT; a++) {
+        float k = bind_value(who, binds_get((FlyAction)a, BIND_SLOT_KEYS), keys, buttons);
+        float p = bind_value(who, binds_get((FlyAction)a, BIND_SLOT_PAD), keys, buttons);
+        fly[a] = k > p ? k : p;
+    }
+    // Boost and brake are off for now: nothing binds them (binds.h).
+    state.boost = 0;
+    state.brake = 0;
+    int target_now = fly[FLY_TARGET] > 0.5f;
+    state.target = target_now && !pi->target_was && flying;
+    pi->target_was = target_now;
 
     // On foot, B runs, as it always has; on the keyboard, shift does both.
-    state.sprint = keys[SDL_SCANCODE_LSHIFT] || button_down(SDL_CONTROLLER_BUTTON_B);
+    state.sprint = keys[SDL_SCANCODE_LSHIFT] || button_down(who, SDL_CONTROLLER_BUTTON_B);
 
-    /* ---- weapons ---- */
-    // Hardpoint 1 is the primary trigger: left mouse, or R2 on a pad. Hulls with
-    // more than two hardpoints reach for the shoulder buttons.
-    state.hardpoint[0] = (buttons & SDL_BUTTON(SDL_BUTTON_LEFT)) ||
-                         trigger_down(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-    state.hardpoint[1] = (buttons & SDL_BUTTON(SDL_BUTTON_RIGHT)) ||
-                         trigger_down(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-    state.hardpoint[2] = keys[SDL_SCANCODE_Q] ||
-                         button_down(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-    state.hardpoint[3] = keys[SDL_SCANCODE_R] ||
-                         button_down(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    /* ---- weapons ----
+       A pad's triggers are shared: when one control fires a hardpoint of
+       each pair (1+2 and 3+4), the bank chosen decides which. Anything bound
+       to one hardpoint alone fires it whatever the bank. */
+    // Only while flying: the D-pad also steps through the pause menu and walks.
+    if (flying && fly[FLY_BANK_12] > 0.5f) pi->bank = 0;
+    if (flying && fly[FLY_BANK_34] > 0.5f) pi->bank = 1;
+    int bank = pi->bank;
+    state.trigger_bank = bank;
+    for (int h = 0; h < 4; h++) {
+        FlyAction act = (FlyAction)(FLY_HARDPOINT_1 + h);
+        Bind kb = binds_get(act, BIND_SLOT_KEYS), pb = binds_get(act, BIND_SLOT_PAD);
+        int pad_on = bind_value(who, pb, keys, buttons) > 0.5f;
+        if (pad_on && (h / 2) != bank) {
+            for (int o = 0; o < 4; o++) {
+                if (o / 2 == h / 2) continue;
+                Bind ob = binds_get((FlyAction)(FLY_HARDPOINT_1 + o), BIND_SLOT_PAD);
+                if (ob.kind == pb.kind && ob.code == pb.code && ob.dir == pb.dir) { pad_on = 0; break; }
+            }
+        }
+        state.hardpoint[h] = pad_on || bind_value(who, kb, keys, buttons) > 0.5f;
+    }
 
     /* ---- aiming ---- */
-    float ax = axis_value(SDL_CONTROLLER_AXIS_RIGHTX);
-    float ay = axis_value(SDL_CONTROLLER_AXIS_RIGHTY);
+    float ax = axis_value(who, SDL_CONTROLLER_AXIS_RIGHTX);
+    float ay = axis_value(who, SDL_CONTROLLER_AXIS_RIGHTY);
     state.aim_active = (ax != 0.0f || ay != 0.0f);
     state.aim_x = ax;
     state.aim_y = ay;
 
-    // Under the Newtonian model the right stick is a rudder rather than a
-    // heading, so its X axis is published separately. On the keyboard the arrow
-    // keys turn, leaving WASD for the translation thrusters.
-    float kturn = 0.0f;
-    if (keys[SDL_SCANCODE_LEFT])  kturn -= 1.0f;
-    if (keys[SDL_SCANCODE_RIGHT]) kturn += 1.0f;
-    state.turn = (kturn != 0.0f) ? kturn : ax;
+    state.turn = fly[FLY_YAW_RIGHT] - fly[FLY_YAW_LEFT];
 
-    static int last_mouse_x = -1, last_mouse_y = -1;
-    int mouse_moved = (state.mouse_x != last_mouse_x || state.mouse_y != last_mouse_y);
-    last_mouse_x = state.mouse_x;
-    last_mouse_y = state.mouse_y;
+    /* Flight in 3D: thrust along the hull's three axes, turn about them. The
+       mouse, captured while flying, turns the nose too (space_mode.c). */
+    state.fly_forward = fly[FLY_FORWARD] - fly[FLY_BACK];
+    state.throttle = fly[FLY_THROTTLE];
+    state.fly_strafe  = fly[FLY_STRAFE_RIGHT] - fly[FLY_STRAFE_LEFT];
+    state.lift  = fly[FLY_LIFT_UP] - fly[FLY_LIFT_DOWN];
+    state.pitch = fly[FLY_PITCH_UP] - fly[FLY_PITCH_DOWN];
+    state.yaw   = state.turn;
+    state.roll  = fly[FLY_ROLL_RIGHT] - fly[FLY_ROLL_LEFT];
+    // The mouse is player 1's: the stick it is while flying, and the pointer.
+    int rel_x = 0, rel_y = 0;
+    if (who == 0) SDL_GetRelativeMouseState(&rel_x, &rel_y);
+    state.look_dx = who == 0 && SDL_GetRelativeMouseMode() ? (float)rel_x : 0.0f;
+    state.look_dy = who == 0 && SDL_GetRelativeMouseMode() ? (float)rel_y : 0.0f;
+
+    int mouse_moved = who == 0 && (state.mouse_x != pi->last_mouse_x || state.mouse_y != pi->last_mouse_y);
+    pi->last_mouse_x = state.mouse_x;
+    pi->last_mouse_y = state.mouse_y;
 
     // Latch onto whichever device was used most recently.
     if (state.aim_active)     state.aim_source = AIM_SOURCE_STICK;
@@ -258,37 +400,36 @@ void input_update(void) {
     /* ---- edge-triggered actions ---- */
     int held[EDGE_COUNT];
     held[EDGE_UP] = keys[SDL_SCANCODE_UP] ||
-                    button_down(SDL_CONTROLLER_BUTTON_DPAD_UP) || sy < -0.5f;
+                    button_down(who, SDL_CONTROLLER_BUTTON_DPAD_UP) || sy < -0.5f;
     held[EDGE_DOWN] = keys[SDL_SCANCODE_DOWN] ||
-                      button_down(SDL_CONTROLLER_BUTTON_DPAD_DOWN) || sy > 0.5f;
+                      button_down(who, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || sy > 0.5f;
     held[EDGE_LEFT] = keys[SDL_SCANCODE_LEFT] ||
-                      button_down(SDL_CONTROLLER_BUTTON_DPAD_LEFT) || sx < -0.5f;
+                      button_down(who, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || sx < -0.5f;
     held[EDGE_RIGHT] = keys[SDL_SCANCODE_RIGHT] ||
-                       button_down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || sx > 0.5f;
+                       button_down(who, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || sx > 0.5f;
     held[EDGE_CONFIRM] = keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_SPACE] ||
-                         button_down(SDL_CONTROLLER_BUTTON_A);
+                         button_down(who, SDL_CONTROLLER_BUTTON_A);
     held[EDGE_CANCEL] = keys[SDL_SCANCODE_ESCAPE] ||
-                        button_down(SDL_CONTROLLER_BUTTON_B);
+                        button_down(who, SDL_CONTROLLER_BUTTON_B);
     held[EDGE_PAUSE] = keys[SDL_SCANCODE_ESCAPE] ||
-                       button_down(SDL_CONTROLLER_BUTTON_START);
+                       button_down(who, SDL_CONTROLLER_BUTTON_START);
     held[EDGE_INTERACT] = keys[SDL_SCANCODE_E] ||
-                          button_down(SDL_CONTROLLER_BUTTON_A);
+                          button_down(who, SDL_CONTROLLER_BUTTON_A);
     held[EDGE_LAUNCH] = keys[SDL_SCANCODE_RETURN] ||
-                        button_down(SDL_CONTROLLER_BUTTON_START);
+                        button_down(who, SDL_CONTROLLER_BUTTON_START);
     // C and V: adjacent, reachable without leaving WASD, and C is mnemonic for
     // contracts. R and F were too close to the hardpoint keys.
     held[EDGE_TOGGLE_CONTRACTS] = keys[SDL_SCANCODE_C] ||
-                                  button_down(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+                                  button_down(who, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
     held[EDGE_TOGGLE_HOLD] = keys[SDL_SCANCODE_V] ||
-                             button_down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
-    held[EDGE_ABILITY_1] = keys[SDL_SCANCODE_1] || button_down(SDL_CONTROLLER_BUTTON_A);
-    held[EDGE_ABILITY_2] = keys[SDL_SCANCODE_2] || button_down(SDL_CONTROLLER_BUTTON_B);
-    held[EDGE_ABILITY_3] = keys[SDL_SCANCODE_3] || button_down(SDL_CONTROLLER_BUTTON_X);
-    held[EDGE_ABILITY_4] = keys[SDL_SCANCODE_4] || button_down(SDL_CONTROLLER_BUTTON_Y);
+                             button_down(who, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+    held[EDGE_ABILITY_1] = keys[SDL_SCANCODE_1] || button_down(who, SDL_CONTROLLER_BUTTON_A);
+    held[EDGE_ABILITY_2] = keys[SDL_SCANCODE_2] || button_down(who, SDL_CONTROLLER_BUTTON_B);
+    held[EDGE_ABILITY_3] = keys[SDL_SCANCODE_3] || button_down(who, SDL_CONTROLLER_BUTTON_X);
+    held[EDGE_ABILITY_4] = keys[SDL_SCANCODE_4] || button_down(who, SDL_CONTROLLER_BUTTON_Y);
 
-    // DEBUG: Select on a pad, F1 on the keyboard. Remove with the cheat itself.
-    held[EDGE_DEBUG_CREDITS] = keys[SDL_SCANCODE_F1] ||
-                               button_down(SDL_CONTROLLER_BUTTON_BACK);
+    // DEBUG: F1 on the keyboard, and nothing on a pad. Remove with the cheat itself.
+    held[EDGE_DEBUG_CREDITS] = keys[SDL_SCANCODE_F1];
 
     held[EDGE_DEBUG_VIEW] = keys[SDL_SCANCODE_F3];
     held[EDGE_DEBUG_GIVE] = keys[SDL_SCANCODE_F4];
@@ -322,18 +463,74 @@ void input_update(void) {
 #undef PRESSED
 
     memcpy(prev_held, held, sizeof(held));
-    update_pointing();
+#undef state
 }
 
-void input_consume_edges(void) {
-    state.menu_up = state.menu_down = 0;
-    state.menu_left = state.menu_right = 0;
-    state.menu_confirm = state.menu_cancel = 0;
-    state.pause = state.interact = state.launch = 0;
-    state.debug_credits = 0;
-    state.toggle_contracts = state.toggle_hold = 0;
+void input_update(void) {
+    // A or Start newly pressed on each controller: what claiming one goes by.
+    for (int p = 0; p < pad_count; p++) {
+        int down = SDL_GameControllerGetButton(pads[p], SDL_CONTROLLER_BUTTON_A) ||
+                   SDL_GameControllerGetButton(pads[p], SDL_CONTROLLER_BUTTON_START);
+        join_pressed[p] = down && !join_held[p];
+        join_held[p] = down;
+    }
+    for (int w = 0; w < player_count; w++) update_player(w);
+    update_pointing();   // the mouse and touch: player 1's
 }
 
-const InputState* input_get(void) {
-    return &state;
+void input_consume_edges(void) { input_consume_edges_for(0); }
+
+void input_consume_edges_for(int who) {
+    InputState* st = &players[who].state;
+    st->menu_up = st->menu_down = 0;
+    st->menu_left = st->menu_right = 0;
+    st->menu_confirm = st->menu_cancel = 0;
+    st->pause = st->interact = st->launch = 0;
+    st->debug_credits = 0;
+    st->toggle_contracts = st->toggle_hold = 0;
+}
+
+const InputState* input_get(void) { return input_get_for(0); }
+const InputState* input_get_for(int who) { return &players[who].state; }
+
+int input_trigger_bank(void) { return players[0].state.trigger_bank; }
+
+int input_pad_button(SDL_GameControllerButton button) { return button_down(0, button); }
+
+/* ---- players ---- */
+
+void input_set_players(int n) {
+    if (n < 1) n = 1;
+    if (n > INPUT_PLAYERS) n = INPUT_PLAYERS;
+    if (n == player_count) return;
+    // Anyone leaving gives their controllers back to player 1.
+    for (int p = 0; p < pad_count; p++) if (pad_owner[p] >= n) pad_owner[p] = 0;
+    for (int w = n; w < INPUT_PLAYERS; w++) {
+        memset(&players[w].state, 0, sizeof(players[w].state));
+        memset(players[w].prev_held, 0, sizeof(players[w].prev_held));
+        for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
+            if (lever_pad[w][a]) lever_pad[0][a] = lever_pad[w][a];
+            lever_pad[w][a] = NULL;
+        }
+    }
+    player_count = n;
+}
+
+int input_players(void) { return player_count; }
+
+int input_claim_pad(int who) {
+    if (who <= 0 || who >= player_count || input_controller_connected_for(who)) return 0;
+    for (int p = 0; p < pad_count; p++) {
+        if (pad_owner[p] != 0 || !join_pressed[p]) continue;
+        pad_owner[p] = who;
+        join_pressed[p] = 0;
+        for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++)
+            if (lever_pad[0][a] == pads[p]) { lever_pad[0][a] = NULL; lever_pad[who][a] = pads[p]; }
+        // The press that claimed it is not player 1's as well.
+        memset(&players[who].state, 0, sizeof(players[who].state));
+        input_consume_edges_for(0);
+        SDL_Log("Player %d joins on %s", who + 1, SDL_GameControllerName(pads[p]));
+        return 1;
+    }
+    return 0;
 }

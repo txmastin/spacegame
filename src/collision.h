@@ -18,5 +18,7 @@ void handle_collisions(
     Uint32 current_time
 );
 
-#endif
+// When you last hurt a hostile ship or a prospector (SDL ticks); 0 never.
+Uint32 collision_enemy_hurt_at(void);
 
+#endif

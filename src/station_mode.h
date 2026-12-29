@@ -31,4 +31,8 @@ void station_mode_restore(void);
 // Puts the player inside the cave cave_enter() has just made.
 void station_mode_enter_cave(void);
 
+// DEV: opens screen number `i` of a tour of them all, for test programs.
+// Returns 0 past the last; `label` names it.
+int station_mode_dev_tour(int i, char* label, int label_size);
+
 #endif

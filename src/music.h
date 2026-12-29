@@ -14,6 +14,10 @@ void music_play_menu(void);
    playing fades out over `fade_out_ms` first, then it fades in. */
 void music_play_game(int fade_out_ms);
 
+/* A fight is on: its own song, from the top, whatever was playing kept
+   where it got to. Call music_play_game (or _asteroid) once it is over. */
+void music_play_combat(void);
+
 // Landed on an asteroid: its own song, looping, the same way (nothing if it's on already).
 void music_play_asteroid(int fade_out_ms);
 
@@ -28,5 +32,8 @@ void sound_type_click(void);
 
 // A reaction's little sound: a Mood (emote.h).
 void sound_emote(int mood);
+
+// A cat, purring: two breaths of it, out and in.
+void sound_purr(void);
 
 #endif // MUSIC_H

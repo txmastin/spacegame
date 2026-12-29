@@ -17,7 +17,8 @@ typedef enum {
     CONTRACT_ROW_ACTIVE,   // a contract you hold, possibly deliverable
     CONTRACT_ROW_OFFER,    // work on the board you could take
     CONTRACT_ROW_BOUNTY,   // the warrant the Port Authority holds on you
-    CONTRACT_ROW_SELL      // the Ore Exchange: sell the whole hold
+    CONTRACT_ROW_SELL,     // the Ore Exchange: sell the whole hold
+    CONTRACT_ROW_TURN_IN   // the Port Authority: hand in finished bounty work
 } ContractRowKind;
 
 typedef struct {
@@ -35,6 +36,8 @@ typedef struct {
 // Builds the rows for one faction's office. `sells_ore` adds the Ore
 // Exchange's buying row, after the deliveries so contract ore goes first.
 void contracts_build(MissionFaction faction, int sells_ore);
+// The Ore Exchange's counter: no contracts, only selling the hold's refined ore.
+void contracts_build_exchange(void);
 int  contracts_row_count(void);
 const ContractRow* contracts_get_row(int index);
 

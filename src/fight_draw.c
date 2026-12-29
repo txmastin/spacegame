@@ -150,11 +150,14 @@ static float frand_signed(void) { return (rand() % 1001) / 500.0f - 1.0f; }
 // The swing of a close weapon, played over the one it was aimed at.
 static Vfx swing_of(Weapon w) {
     switch (w) {
-        case WEAPON_KNIFE: case WEAPON_SAINT_OF_KNIVES: return VFX_DAGGER_SLASH;
+        case WEAPON_KNIFE: case WEAPON_SAINT_OF_KNIVES:
+        case WEAPON_COMBAT_KNIFE: case WEAPON_VIBRO_KNIFE: return VFX_DAGGER_SLASH;
+        case WEAPON_WRENCH: case WEAPON_STUN_BATON: case WEAPON_SHOCK_MAUL:
         case WEAPON_PIPE: case WEAPON_BREACHING_MAUL:
         case WEAPON_SERVO_ARMS: case WEAPON_HYDRAULIC_CLAMP: return VFX_HAMMER;
         case WEAPON_CLAWS: return VFX_CLAW;
-        case WEAPON_SABRE: case WEAPON_DUELING_SABRE: return VFX_QUICK_SLASH;
+        case WEAPON_SABRE: case WEAPON_DUELING_SABRE:
+        case WEAPON_MACHETE: case WEAPON_MONO_EDGE: return VFX_QUICK_SLASH;
         default: return VFX_PUNCH;                     // fists, brushes
     }
 }
@@ -165,7 +168,7 @@ static Vfx impact_of(Weapon w) {
         case WEAPON_LASER_PISTOL: case WEAPON_LANTERN_PISTOL:
         case WEAPON_HELION_RIFLE: return VFX_LASER_HIT;
         case WEAPON_PLASMA_RIFLE: case WEAPON_FLARE_GUN: return VFX_PLASMA_HIT;
-        case WEAPON_ZAPPER: return VFX_ARC;
+        case WEAPON_ZAPPER: case WEAPON_ION_PISTOL: return VFX_ARC;
         default: return VFX_BULLET_HIT;                // carbine, needle, autogun
     }
 }
@@ -443,6 +446,32 @@ static void menu_status(SDL_Renderer* r, TTF_Font* font, const char* status, int
     const int pad = 22;
     int tw = 0, h = 0, th = TTF_FontHeight(font);
     TTF_SizeText(font, status, &tw, &h);
+    /* Too wide for the view (a narrow one, split screen): two lines, broken
+       at the last of its wide gaps that leaves the first line fitting. */
+    char first[256];
+    const char* second = NULL;
+    if (tw > VIEW_WIDTH - pad * 2 - 20) {
+        for (const char* gap = strstr(status, "   "); gap; gap = strstr(gap + 1, "   ")) {
+            int fw = 0;
+            snprintf(first, sizeof(first), "%.*s", (int)(gap - status), status);
+            TTF_SizeText(font, first, &fw, &h);
+            if (fw > VIEW_WIDTH - pad * 2 - 20) break;
+            second = gap;
+        }
+    }
+    if (second) {
+        snprintf(first, sizeof(first), "%.*s", (int)(second - status), status);
+        while (*second == ' ') second++;
+        int w1 = 0, w2 = 0;
+        TTF_SizeText(font, first, &w1, &h);
+        TTF_SizeText(font, second, &w2, &h);
+        int w = w1 > w2 ? w1 : w2, lines_y = y - th * 2 - 34;
+        SDL_Rect back = { VIEW_WIDTH / 2 - w / 2 - pad, lines_y - 8, w + pad * 2, th * 2 + 20 };
+        skin_panel(r, back, SKIN_FRAME, 220);
+        draw_text(r, font, first, VIEW_WIDTH / 2 - w1 / 2, lines_y, (SDL_Color){ 230, 230, 235, 255 }, 0);
+        draw_text(r, font, second, VIEW_WIDTH / 2 - w2 / 2, lines_y + th + 4, (SDL_Color){ 230, 230, 235, 255 }, 0);
+        return;
+    }
     SDL_Rect back = { VIEW_WIDTH / 2 - tw / 2 - pad, y - th - 30, tw + pad * 2, th + 16 };
     skin_panel(r, back, SKIN_FRAME, 220);
     draw_text(r, font, status, VIEW_WIDTH / 2 - tw / 2, y - th - 22, (SDL_Color){ 230, 230, 235, 255 }, 0);

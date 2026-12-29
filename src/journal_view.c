@@ -186,7 +186,7 @@ static int column(void) { return page == PAGE_TASKS ? 0 : 1; }
 
 // Pages to turn through: the book's two at a time, the notepad's one.
 static int spreads(int c) {
-    int per = c == 1 ? lines_of[1] * 2 : lines_of[0];
+    int per = c == 1 ? lines_of[1] * ui_book_pages() : lines_of[0];
     int n = (count[c] + per - 1) / per;
     return n < 1 ? 1 : n;
 }
@@ -209,7 +209,10 @@ void journal_draw(SDL_Renderer* r, TTF_Font* font) {
     static const char* const TABS[PAGES] = { "Diary", "Tasks" };
     int c = column();
     char footer[128];
-    if (spreads(c) > 1)
+    if (spreads(c) > 1 && ui_narrow())   // the long one won't fit
+        snprintf(footer, sizeof(footer), "Left/Right  Diary or Tasks   Up/Down  page %d of %d   Esc  back",
+                 spread[c] + 1, spreads(c));
+    else if (spreads(c) > 1)
         snprintf(footer, sizeof(footer), "Left / Right  Diary or Tasks      Up / Down  turn the page (%d of %d)      Esc  back",
                  spread[c] + 1, spreads(c));
     else

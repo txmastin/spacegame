@@ -20,7 +20,7 @@ enum { SLOT_WEAPON, SLOT_ARMOR, SLOT_JEWEL_1, SLOT_JEWEL_2, SLOTS };
 #define BOX_W 300
 #define BOX_H 74
 
-static const SDL_Color TEAL  = { 120, 240, 220, 255 };
+static const SDL_Color TEAL  = { 220, 232, 255, 255 };   // SKIN_ACCENT's blue-white, as was its teal
 static const SDL_Color WHITE = { 235, 240, 245, 255 };
 static const SDL_Color DIM   = { 120, 135, 145, 255 };
 static const SDL_Color GOLD  = { 240, 200, 80, 255 };
@@ -77,8 +77,12 @@ static HullShape* figure(SDL_Renderer* r, SDL_Texture** art) {
 static void layout(SDL_Rect out[SLOTS]) {
     static SDL_Rect cache[SLOTS];
     static const HullShape* cached_for = NULL;
+    static int cached_w = 0, cached_h = 0;   // the view it was made for (split screen)
     const HullShape* h = figure(NULL, NULL);
-    if (h && h == cached_for) { memcpy(out, cache, sizeof(cache)); return; }
+    if (h && h == cached_for && cached_w == VIEW_WIDTH && cached_h == VIEW_HEIGHT) {
+        memcpy(out, cache, sizeof(cache));
+        return;
+    }
     // Placed in slot order, so the weapon and armor get the best of the room.
     static const OutlineTarget DOWN[SLOTS]  = { { 0.5f, 0.77f }, { 0.5f, 0.64f }, { 0.5f, 0.52f }, { 0.5f, 0.90f } };
     static const OutlineTarget SIDES[SLOTS] = { { 0.32f, 0.76f }, { 0.5f, 0.63f }, { 0.5f, 0.52f }, { 0.68f, 0.76f } };
@@ -87,6 +91,8 @@ static void layout(SDL_Rect out[SLOTS]) {
     outline_arrange(h, SLOTS, alts, 2, SIZES, 3, out);
     memcpy(cache, out, sizeof(cache));
     cached_for = h;
+    cached_w = VIEW_WIDTH;
+    cached_h = VIEW_HEIGHT;
 }
 
 /* ---- choosing what goes in a slot ---- */
@@ -365,7 +371,9 @@ void outfit_draw(SDL_Renderer* r, TTF_Font* font) {
     snprintf(line, sizeof(line), "Health %d   Psi %d   Fatigue %d", stat_health_max(), stat_psi_max(),
              stat_fatigue_max());
     draw_text(r, small, line, 40, 104, DIM, 0);
-    draw_carried(r, font);
+    // A narrow view (split screen) has no room for it beside you; the
+    // inventory's tabs list the same things.
+    if (!ui_narrow()) draw_carried(r, font);
     draw_text(r, small, "Enter  change     Esc  back", 40, VIEW_HEIGHT - 70, DIM, 0);
 
     if (chooser_open) {

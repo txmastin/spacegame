@@ -1,4 +1,5 @@
 #include "fragment.h"
+#include "camera.h"
 #include "vfx.h"
 #include "cargo.h"
 
@@ -34,20 +35,24 @@ static int find_free_slot(Fragment fragments[], int count) {
 }
 
 // Flings one shard of `ore` carrying `amount` units.
-static void emit_shard(Fragment fragments[], int count, float x, float y,
-                       float vx, float vy, OreType ore, int amount, Uint32 now) {
+static void emit_shard(Fragment fragments[], int count, float x, float y, float z,
+                       float vx, float vy, float vz, OreType ore, int amount, Uint32 now) {
     int slot = find_free_slot(fragments, count);
     if (slot < 0 || amount <= 0) return;
 
     Fragment* f = &fragments[slot];
+    // Flung off in any direction: an even height, an even turn about it.
     float angle = (float)(rand() % 360) * (float)M_PI / 180.0f;
+    float h = (float)(rand() % 2001) / 1000.0f - 1.0f, ring = sqrtf(1.0f - h * h);
     float speed = BURST_SPEED_MIN +
                   (float)(rand() % 100) / 100.0f * (BURST_SPEED_MAX - BURST_SPEED_MIN);
 
     f->x = x;
     f->y = y;
-    f->vx = vx + cosf(angle) * speed;
-    f->vy = vy + sinf(angle) * speed;
+    f->z = z;
+    f->vx = vx + cosf(angle) * ring * speed;
+    f->vy = vy + sinf(angle) * ring * speed;
+    f->vz = vz + h * speed;
     f->radius = 3.0f;
     f->ore = ore;
     f->amount = amount;
@@ -56,7 +61,7 @@ static void emit_shard(Fragment fragments[], int count, float x, float y,
 }
 
 void fragments_burst(Fragment fragments[], int count,
-                     float x, float y, float vx, float vy,
+                     float x, float y, float z, float vx, float vy, float vz,
                      const int composition[ORE_COUNT], int total_units, Uint32 now) {
     if (total_units <= 0) return;
 
@@ -82,15 +87,38 @@ void fragments_burst(Fragment fragments[], int count,
         int base = per_ore[i] / pieces;
         int extra = per_ore[i] % pieces;
         for (int p = 0; p < pieces; p++)
-            emit_shard(fragments, count, x, y, vx, vy,
+            emit_shard(fragments, count, x, y, z, vx, vy, vz,
                        (OreType)i, base + (p < extra ? 1 : 0), now);
     }
+}
+
+static Pickup feed[PICKUP_FEED_MAX];
+
+void fragments_note_pickup(int ore, int amount, int by_drone) {
+    Uint32 now = SDL_GetTicks();
+    if (amount <= 0) return;
+    if (feed[0].amount > 0 && feed[0].ore == ore && feed[0].by_drone == by_drone &&
+        now - feed[0].at < PICKUP_SHOW_MS) {
+        feed[0].amount += amount;
+        feed[0].at = now;
+        return;
+    }
+    memmove(&feed[1], &feed[0], sizeof(Pickup) * (PICKUP_FEED_MAX - 1));
+    feed[0] = (Pickup){ ore, amount, now, by_drone };
+}
+
+int fragments_pickups(Pickup out[PICKUP_FEED_MAX], Uint32 now) {
+    int n = 0;
+    for (int i = 0; i < PICKUP_FEED_MAX; i++)
+        if (feed[i].amount > 0 && now - feed[i].at < PICKUP_SHOW_MS) out[n++] = feed[i];
+    return n;
 }
 
 void fragments_update(Fragment fragments[], int count, PlayerShip* player,
                       Uint32 now) {
     float px = player->x + player->width / 2.0f;
     float py = player->y + player->height / 2.0f;
+    float pz = player->z;
 
     for (int i = 0; i < count; i++) {
         Fragment* f = &fragments[i];
@@ -103,15 +131,34 @@ void fragments_update(Fragment fragments[], int count, PlayerShip* player,
 
         float dx = px - f->x;
         float dy = py - f->y;
-        float dist = sqrtf(dx * dx + dy * dy);
+        float dz = pz - f->z;
+        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
 
         f->vx *= DRIFT_DAMPING;
         f->vy *= DRIFT_DAMPING;
+        f->vz *= DRIFT_DAMPING;
+        /* The scoop's magnet: what is near is drawn in, gently at the edge of
+           its reach and firmly close by. It steers the piece toward a closing
+           speed measured from the ship's own, so a piece still comes in while
+           you fly past it -- not chasing where you were. */
+        if (dist < FRAGMENT_SCOOP_PULL && dist > 0.01f) {
+            float near = 1.0f - dist / FRAGMENT_SCOOP_PULL;   // 0 at the edge, 1 at the hull
+            float closing = 0.6f + 3.4f * near;               // units a frame, toward you
+            float grip = 0.015f + 0.10f * near * near;        // how hard it is steered there
+            float want_x = player->vx + dx / dist * closing;
+            float want_y = player->vy + dy / dist * closing;
+            float want_z = player->vz + dz / dist * closing;
+            f->vx += (want_x - f->vx) * grip;
+            f->vy += (want_y - f->vy) * grip;
+            f->vz += (want_z - f->vz) * grip;
+        }
         f->x += f->vx;
         f->y += f->vy;
+        f->z += f->vz;
 
         if (dist < FRAGMENT_PICKUP_RADIUS) {
             cargo_add_raw(f->ore, f->amount);   // straight from the rock
+            fragments_note_pickup(f->ore, f->amount, 0);
             f->alive = 0;
         }
     }

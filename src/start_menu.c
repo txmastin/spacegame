@@ -16,6 +16,7 @@
 #include <math.h>
 #include <SDL_ttf.h>
 #include "rockart.h"
+#include "retro.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -270,6 +271,7 @@ static void draw_backdrop(SDL_Renderer* r, TTF_Font* font) {
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r, 6, 8, 14, (Uint8)dark);
     SDL_RenderFillRect(r, &all);
+    retro_veil(r);
 }
 
 /* ---- the title: the name fading in over the stations ---- */
@@ -342,6 +344,7 @@ static void draw_title(SDL_Renderer* r, TTF_Font* font) {
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r, 6, 8, 14, (Uint8)(255 - 85 * k));
     SDL_RenderFillRect(r, &all);
+    retro_veil(r);
 
     TTF_Font* big = title_font(1) ? title_font(1) : font;
     TTF_Font* small = title_font(0) ? title_font(0) : font;
@@ -381,8 +384,13 @@ static void draw_title(SDL_Renderer* r, TTF_Font* font) {
     if (into > FADE_MS / 2) {
         float p = into >= FADE_MS * 3 / 2 ? 1.0f : (float)(into - FADE_MS / 2) / FADE_MS;
         float breathe = 0.6f + 0.4f * sinf(now / 450.0f);
-        title_word(r, small, "Press any key to continue", VIEW_WIDTH / 2, belt_y + line + 70,
-                   (SDL_Color){ 190, 200, 210, 255 }, (Uint8)(255 * p * breathe));
+        // Through draw_text, like every other line: with the retro filter on it
+        // is kept back and drawn sharp over it (the logo goes through the filter).
+        const char* prompt = "Press any key to continue";
+        int pw = 0, ph = 0;
+        TTF_SizeText(small, prompt, &pw, &ph);
+        draw_text(r, small, prompt, VIEW_WIDTH / 2 - pw / 2, belt_y + line + 70,
+                  (SDL_Color){ 190, 200, 210, (Uint8)(255 * p * breathe) }, 0);
     }
 }
 

@@ -7,8 +7,11 @@
 
    Keep it plain data -- no pointers, no SDL handles, no textures -- so it can be
    written straight to disk and so the world can be run headless. Changing its
-   layout means bumping WORLD_VERSION, which retires older saves. */
+   layout means bumping WORLD_VERSION, which retires older saves -- unless
+   save.c is taught to carry the one before forward, as it is for 35. */
 
+#include "scrap.h"
+#include "home.h"
 #include "appearance.h"
 #include "ore.h"
 #include "mission.h"
@@ -29,7 +32,7 @@
 #include "mail.h"
 #include "broker.h"
 
-#define WORLD_VERSION 35
+#define WORLD_VERSION 38
 
 typedef struct {
     char name[24];           // the character's, chosen at the start
@@ -60,6 +63,14 @@ typedef struct {
     signed char    jewel[JEWEL_SLOTS];        // worn, JEWEL_COUNT for an empty slot
     unsigned       abilities_known;           // bit per Ability (psionics.h), techniques from bit 24 (technique.h)
     unsigned char  food[16];                  // how many of each Food you carry (food.h)
+
+    /* Version 36: the bag (gear.h). Last in the record, and a multiple of 8
+       bytes, so a version-35 save comes forward by opening a gap here. The
+       bit fields above are kept but no longer read once this is set. */
+    int            gear_version;              // 0: not filled in yet
+    BagItem        bag[BAG_MAX];
+    unsigned char  weapon_grade, armor_grade; // of the weapon and armor in hand (Grade)
+    unsigned char  spare[2];
 } PlayerRecord;
 
 typedef struct {
@@ -127,6 +138,8 @@ typedef struct {
     StoryRecord   story;
     MailRecord    mail;
     BrokerRecord  broker;
+    ScrapRecord   scrap;     // 37: last, so older worlds just end before it
+    HomeRecord    homes;     // 38: after that, for the same reason
 } World;
 
 extern World world;
