@@ -175,6 +175,10 @@ static Uint32 last_station_burn, last_civilian_burn, last_beam_damage_time, last
    ships on rock) only in the first pass. A ship lost alone clears the field
    as it always did; with someone else still flying, it stays. */
 static int pass_who = 0, pass_first = 1, pass_alone = 1;
+/* Versus: a player's shots hit the other player's ship too. */
+static int versus = 0;
+void collision_set_versus(int on) { versus = on; }
+
 void collision_set_pass(int who, int first, int alone) {
     pass_who = who; pass_first = first; pass_alone = alone;
 }
@@ -286,11 +290,13 @@ void handle_collisions(
     // Projectile logic
     for (int i = 0; i < pcount; i++) {
         if (!projectiles[i].alive) continue;
-        if (projectiles[i].owner == 0 && projectiles[i].by != pass_who) continue;   // the other's
-        if (projectiles[i].detonate) { detonate(&projectiles[i], 0); continue; }
+        // The other player's shot: theirs to land, unless it's this ship it hits (versus).
+        int foreign = projectiles[i].owner == 0 && projectiles[i].by != pass_who;
+        if (foreign && !versus) continue;
+        if (projectiles[i].detonate && !foreign) { detonate(&projectiles[i], 0); continue; }
 
         // Player hit by projectile: shields first, then the hull.
-        if (projectiles[i].owner == 1 &&
+        if ((projectiles[i].owner == 1 || foreign) &&
             in_ball(hull_x, hull_y, hull_z, hull_r, projectiles[i].x, projectiles[i].y, projectiles[i].z)) {
             projectiles[i].alive = 0;
 
@@ -324,6 +330,7 @@ void handle_collisions(
             }
             continue;
         }
+        if (foreign) continue;
         if (projectiles[i].owner == 1 && !pass_first) continue;   // on rock: once a frame
 
         // Projectiles hit asteroids (but don't damage them). A wave rolls on through.

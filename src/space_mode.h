@@ -34,3 +34,17 @@ void space_mode_artifact_recovered(int artifact);
 void space_mode_update_field(PlayerShip* const ships[], const int who[], int n);
 void space_mode_drop_field(void);
 int  space_mode_field_live(void);
+
+/* Split screen: a passenger aboard the other player's ship -- their own
+   pause menu, and drawn over the pilot's view (pilot: whose ship). */
+SpaceAction update_space_passenger(const InputState* input);
+void draw_space_passenger(SDL_Renderer* renderer, TTF_Font* font, int pilot);
+// Player 1 asked, from the flight pause menu, for a second player to come
+// aboard from a save slot (-1: no).
+int  space_take_join_request(void);
+
+/* Versus: no pirates or police, and players' shots hit each other.
+   versus_place puts a ship at (x, y), still, nose along `angle`. */
+void space_mode_set_versus(int on);
+void space_mode_versus_place(PlayerShip* player, float x, float y, float angle);
+void space_mode_clear_shots(void);

@@ -109,7 +109,12 @@ static int write_slot(int s, const SaveHeader* header, const World* w) {
 
 static int guest_slot = -1;   // player 2's own slot, while they visit
 
+/* Versus is played on a world made up for the match: nothing of it is kept. */
+static int writing = 1;
+void save_set_writing(int on) { writing = on; }
+
 int save_write(void) {
+    if (!writing) return 0;
     /* Player 1's world, whoever is playing this moment: their character and
        their cave, out of the sessions (session.h). */
     static World out;
@@ -256,6 +261,7 @@ int save_load_guest(int s, int who) {
 }
 
 int save_write_guest(void) {
+    if (!writing) return 0;
     if (guest_slot < 0) return 1;
     static World theirs;
     SaveHeader header;

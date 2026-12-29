@@ -15,6 +15,7 @@ typedef enum {
     START_NOTHING,
     START_CONTINUE,    // load the slot from start_menu_slot()
     START_NEW,         // a new game in start_menu_slot(), named start_menu_name()
+    START_VERSUS,      // two players, split screen, ship against ship
     START_QUIT
 } StartChoice;
 

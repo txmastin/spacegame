@@ -29,7 +29,7 @@ typedef enum { VIEW_TITLE, VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE } View;
 
 static View     view = VIEW_TITLE;
 static SaveInfo saves[SAVE_SLOTS];
-static int      rows[SAVE_SLOTS + 2];   // a slot, or ROW_NEW / ROW_QUIT
+static int      rows[SAVE_SLOTS + 3];   // a slot, or ROW_NEW / ROW_VERSUS / ROW_QUIT
 static int      row_count = 0;
 static int      cursor = 0;
 static int      chosen_slot = 0;
@@ -43,13 +43,14 @@ static int typed_enter = 0, typed_escape = 0, want_delete = 0, want_reroll = 0;
 static int any_press = 0;           // any key, button, click or touch: leaves the title
 static Uint32 title_started = 0;
 
-enum { ROW_NEW = -1, ROW_QUIT = -2 };
+enum { ROW_NEW = -1, ROW_QUIT = -2, ROW_VERSUS = -3 };
 
 static void refresh(void) {
     save_list(saves);
     row_count = 0;
     for (int s = 0; s < SAVE_SLOTS; s++) if (saves[s].used) rows[row_count++] = s;
     rows[row_count++] = ROW_NEW;
+    rows[row_count++] = ROW_VERSUS;
     rows[row_count++] = ROW_QUIT;
     if (cursor >= row_count) cursor = row_count - 1;
 }
@@ -185,6 +186,7 @@ StartChoice start_menu_update(const InputState* input) {
             if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
 
             if (rows[cursor] == ROW_QUIT) return START_QUIT;
+            if (rows[cursor] == ROW_VERSUS) return START_VERSUS;
             if (rows[cursor] == ROW_NEW) {
                 if (save_free_slot() < 0) return START_NOTHING;   // shown as full
                 begin_naming();
@@ -395,8 +397,8 @@ static void draw_title(SDL_Renderer* r, TTF_Font* font) {
 }
 
 void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
-    static char lines[SAVE_SLOTS + 2][96];
-    const char* shown[SAVE_SLOTS + 2];
+    static char lines[SAVE_SLOTS + 3][96];
+    const char* shown[SAVE_SLOTS + 3];
 
     draw_backdrop(r, font);
     if (view == VIEW_TITLE) { draw_title(r, font); return; }
@@ -448,6 +450,8 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         int s = rows[i];
         if (s == ROW_NEW) {
             snprintf(lines[i], sizeof(lines[i]), save_free_slot() < 0 ? "New character (no free slots)" : "New character");
+        } else if (s == ROW_VERSUS) {
+            snprintf(lines[i], sizeof(lines[i]), "Versus (two players)");
         } else if (s == ROW_QUIT) {
             snprintf(lines[i], sizeof(lines[i]), "Quit");
         } else if (!saves[s].compatible) {

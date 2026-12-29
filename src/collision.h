@@ -23,6 +23,8 @@ Uint32 collision_enemy_hurt_at(void);
 
 // Split screen: which player's pass this is, whether it is the frame's first,
 // and whether theirs is the only ship out (collision.c).
+// Versus: players' shots hit each other's ships.
+void collision_set_versus(int on);
 void collision_set_pass(int who, int first, int alone);
 
 #endif

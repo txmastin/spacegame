@@ -33,6 +33,8 @@
 #include "lock.h"
 #include "heat.h"
 #include "field.h"
+#include "save.h"
+#include "station_mode.h"
 #include "anim.h"
 
 static TTF_Font* cockpit_font = NULL;   // the HUD's, for the dashboard readouts
@@ -59,7 +61,13 @@ static int pause_selected = 0;
 
 /* The middle option names the model it will switch to, so the label is built
    per frame rather than being a fixed string. */
-enum { PAUSE_RESUME, PAUSE_JOURNAL, PAUSE_FLIGHT, PAUSE_CONTROLS, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+enum { PAUSE_RESUME, PAUSE_JOURNAL, PAUSE_FLIGHT, PAUSE_CONTROLS, PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+
+/* Split screen: player 1, alone, can bring a second player in mid-flight,
+   aboard as a passenger: a list of the other saves, over the pause menu
+   (main.c does the joining). Together, the same place stops the world. */
+static int joining = 0, join_slots[SAVE_SLOTS], join_count = 0, join_selected = 0, join_requested = -1;
+int space_take_join_request(void) { int s = join_requested; join_requested = -1; return s; }
 static int reading_journal = 0;   // the journal is open over the pause menu
 
 static char pause_flight_label[40];
@@ -72,6 +80,8 @@ static void build_pause_options(const char* labels[PAUSE_OPTION_COUNT]) {
     labels[PAUSE_JOURNAL] = "Journal";
     labels[PAUSE_FLIGHT] = pause_flight_label;
     labels[PAUSE_CONTROLS] = "Flight controls";
+    labels[PAUSE_COOP] = session_players() < 2         ? "Player 2: join"
+                       : station_mode_pause_both() >= 0 ? "Pause both: on" : "Pause both: off";
     labels[PAUSE_EXIT]   = session_current() > 0 ? "Leave" : "Exit Game";   // player 2 goes home
 }
 
@@ -289,19 +299,33 @@ static void update_combat(const PlayerShip* player) {
 
 int space_mode_in_combat(void) { return in_combat; }
 
-SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
-    SpaceAction action = SPACE_ACTION_NONE;
-    update_combat(player);
+static void open_join(void) {
+    SaveInfo info[SAVE_SLOTS];
+    save_list(info);
+    join_count = 0;
+    for (int s = 0; s < SAVE_SLOTS; s++)
+        if (info[s].used && info[s].compatible && s != save_current_slot()) join_slots[join_count++] = s;
+    join_selected = 0;
+}
 
+/* The pause menu and what opens from it. Returns 1 if it had the frame. */
+static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceAction* action) {
+    if (paused && joining) {
+        if (input->menu_cancel || input->pause) { joining = 0; return 1; }
+        if (input->menu_up)   join_selected = (join_selected - 1 + join_count) % join_count;
+        if (input->menu_down) join_selected = (join_selected + 1) % join_count;
+        if (input->menu_confirm) { join_requested = join_slots[join_selected]; joining = 0; set_paused(0); }
+        return 1;
+    }
     if (paused && reading_journal) {
         // Esc or B back to the menu, not out of it.
         if (!journal_update(input) || input->pause) reading_journal = 0;
-        return action;
+        return 1;
     }
 
     if (paused && controls_menu_is_open()) {
         controls_menu_update(input);   // Esc and B close it, not the pause menu
-        return action;
+        return 1;
     }
 
     if (input->pause)
@@ -326,17 +350,44 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
                     // Cycle the flight model in place. The attitude survives, so
                     // whichever way the ship is pointing it stays pointing.
                     flight_next_model();
-                    player->spin = 0.0f;
-                    player->rot = v3(0.0f, 0.0f, 0.0f);   // no leftover turn either way
-                                    break;
+                    if (player) {
+                        player->spin = 0.0f;
+                        player->rot = v3(0.0f, 0.0f, 0.0f);   // no leftover turn either way
+                    }
+                    break;
+                case PAUSE_COOP:
+                    if (session_players() > 1) {
+                        station_mode_set_pause_both(station_mode_pause_both() >= 0 ? -1 : session_current());
+                        break;
+                    }
+                    open_join();
+                    if (join_count > 0) joining = 1;
+                    break;
                 case PAUSE_CONTROLS: controls_menu_open(); break;
-                case PAUSE_EXIT: action = SPACE_ACTION_EXIT; break;
+                case PAUSE_EXIT: *action = SPACE_ACTION_EXIT; break;
                 default: break;
             }
         }
 
-        return action;
+        return 1;
     }
+    return 0;
+}
+
+/* Split screen: a passenger, aboard the other player's ship. Their view is
+   the pilot's (main.c draws it in the pilot's session); all they have of
+   their own is the pause menu. */
+SpaceAction update_space_passenger(const InputState* input) {
+    SpaceAction action = SPACE_ACTION_NONE;
+    update_pause_menu(NULL, input, &action);
+    return action;
+}
+
+SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
+    SpaceAction action = SPACE_ACTION_NONE;
+    update_combat(player);
+
+    if (update_pause_menu(player, input, &action)) return action;
 
     if (input->toggle_contracts) ui_toggle_contracts_panel();
     if (input->toggle_hold)      ui_toggle_hold_panel();
@@ -491,6 +542,30 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
 /* The field, once a frame, after every ship's own update: a pass for each
    ship out there, in its player's session (field.h), so what they shoot and
    what they earn is theirs. Not for a ship that is gone. */
+/* Versus: just the two of you out there -- no pirates or police come, and
+   your shots hit each other (collision.h). */
+static int versus = 0;
+void space_mode_set_versus(int on) { versus = on; collision_set_versus(on); }
+
+// Versus, a new round: nothing left in flight from the last.
+void space_mode_clear_shots(void) {
+    for (int i = 0; i < MAX_PROJECTILES; i++) projectiles[i].alive = 0;
+}
+
+void space_mode_versus_place(PlayerShip* player, float x, float y, float angle) {
+    player->x = x - player->width / 2.0f;
+    player->y = y - player->height / 2.0f;
+    player->z = 0.0f;
+    player->vx = player->vy = player->vz = player->ax = player->ay = 0.0f;
+    player->fwd = v3(cosf(angle), sinf(angle), 0.0f);
+    player->up = v3(0.0f, 0.0f, 1.0f);
+    player->rot = v3(0.0f, 0.0f, 0.0f);
+    player->angle = angle;
+    player->spin = 0.0f;
+    player->destroyed = 0;
+    camera_reset(x, y);
+}
+
 static void field_pass_for(PlayerShip* player, int pass, int alone, int first) {
     Uint32 now = SDL_GetTicks();
     // Enemy spawn logic
@@ -500,7 +575,7 @@ static void field_pass_for(PlayerShip* player, int pass, int alone, int first) {
         if (enemies[i].alive && (alone || field_nearest(enemies[i].x, enemies[i].y, enemies[i].z) == pass))
             enemies_alive++;
 
-    if (now - last_enemy_spawn_time > difficulty_spawn_interval_ms() &&
+    if (!versus && now - last_enemy_spawn_time > difficulty_spawn_interval_ms() &&
         enemies_alive < difficulty_max_enemies()) {
         for (int i = 0; i < ENEMY_COUNT; i++) {
             if (!enemies[i].alive) {
@@ -529,7 +604,7 @@ static void field_pass_for(PlayerShip* player, int pass, int alone, int first) {
             continue;
         }
 
-        if (m->holed_up) continue;   // not flying: dug in, on foot (cave.h)
+        if (m->holed_up || versus) continue;   // not flying: dug in, on foot (cave.h)
 
         float dx = m->x - (player->x + player->width / 2.0f);
         float dy = m->y - (player->y + player->height / 2.0f);
@@ -550,7 +625,7 @@ static void field_pass_for(PlayerShip* player, int pass, int alone, int first) {
 
     // The law answers your bounty, setting out from the port.
     Uint32 police_interval = bounty_police_interval_ms();
-    if (police_interval > 0 && now - last_police_spawn_time > police_interval) {
+    if (!versus && police_interval > 0 && now - last_police_spawn_time > police_interval) {
         int police_alive = 0;
         for (int i = 0; i < ENEMY_COUNT; i++)
             if (enemies[i].alive && enemies[i].faction == FACTION_POLICE) police_alive++;
@@ -653,6 +728,45 @@ void space_mode_update_field(PlayerShip* const ships[], const int who[], int n) 
     collision_set_pass(was, 1, 1);
 }
 
+static void draw_join(SDL_Renderer* r, TTF_Font* font) {
+    SaveInfo info[SAVE_SLOTS];
+    save_list(info);
+    static char lines[SAVE_SLOTS][64];
+    const char* rows[SAVE_SLOTS];
+    Icon icons[SAVE_SLOTS];
+    for (int i = 0; i < join_count; i++) {
+        const SaveInfo* in = &info[join_slots[i]];
+        snprintf(lines[i], sizeof(lines[i]), "%-16.16s day %-3d %d cr", in->name, in->day, in->credits);
+        rows[i] = lines[i];
+        icons[i] = ICON_HELMET;
+    }
+    const char* intro[1] = { "Player 2 brings a character from a save of theirs." };
+    draw_list_screen_icons(r, font, "PLAYER 2", intro, 1, rows, icons, join_count, join_selected,
+                           "They come aboard as your passenger.");
+}
+
+/* Split screen: over the pilot's view, a passenger's own: their pause menu
+   and what opens from it, or a line saying whose ship this is. Drawn in the
+   passenger's session. */
+void draw_space_passenger(SDL_Renderer* renderer, TTF_Font* font, int pilot) {
+    cockpit_font = font;
+    if (paused && reading_journal)        { journal_draw(renderer, font); return; }
+    if (paused && controls_menu_is_open()) { controls_menu_draw(renderer, font); return; }
+    if (paused) {
+        const char* pause_options[PAUSE_OPTION_COUNT];
+        build_pause_options(pause_options);
+        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_NOTEPAD, ICON_ROCKET, ICON_SETTINGS,
+                                                              ICON_HELMET, ICON_EXIT };
+        draw_pause_menu(renderer, font, pause_options, pause_icons, PAUSE_OPTION_COUNT, pause_selected);
+        return;
+    }
+    char line[48];
+    snprintf(line, sizeof(line), "Aboard player %d's ship", pilot + 1);
+    int tw = 0, th = 0;
+    TTF_SizeText(font, line, &tw, &th);
+    draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, 150, (SDL_Color){ 200, 220, 255, 255 }, 0);
+}
+
 /* The frame as it stands after update_space_mode: drawn on its own, so it can
    be drawn more than once (split screen). */
 void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font) {
@@ -667,6 +781,11 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
         controls_menu_draw(renderer, font);
         return;
     }
+    if (paused && joining) {
+        draw_world(renderer, player, 0);
+        draw_join(renderer, font);
+        return;
+    }
     if (paused) {
         // The frozen scene, then the menu over it.
         draw_world(renderer, player, 0);
@@ -674,7 +793,8 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
         draw_player_status(renderer, player, SDL_GetTicks());
         const char* pause_options[PAUSE_OPTION_COUNT];
         build_pause_options(pause_options);
-        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_NOTEPAD, ICON_ROCKET, ICON_SETTINGS, ICON_EXIT };
+        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_NOTEPAD, ICON_ROCKET, ICON_SETTINGS,
+                                                              ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, pause_options, pause_icons, PAUSE_OPTION_COUNT, pause_selected);
         return;
     }
@@ -719,4 +839,6 @@ SESSION_STATE(space_mode,
     SESSION_VAR(pause_flight_label) SESSION_VAR(cave_found_until) SESSION_VAR(recovered)
     SESSION_VAR(recovered_until) SESSION_VAR(in_combat) SESSION_VAR(combat_seen_at)
     SESSION_VAR(burst_end) SESSION_VAR(ready_at)
+    SESSION_VAR(joining) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
+    SESSION_VAR(join_requested)
     SESSION_VAR(rovers) SESSION_VAR(last_enemy_spawn_time) SESSION_VAR(last_police_spawn_time))

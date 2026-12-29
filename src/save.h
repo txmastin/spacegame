@@ -39,6 +39,8 @@ int  save_delete(int slot);
 int save_load(void);
 
 // Writes `world` to the chosen slot. Returns 1 on success.
+// Off: save_write and save_write_guest write nothing (versus).
+void save_set_writing(int on);
 int save_write(void);
 
 /* Split screen: player 2 visits from a slot of their own. Their character

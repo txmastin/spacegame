@@ -382,6 +382,31 @@ a narrow layout; at full width nothing changed (checked by pixel diff).
 - With two playing, the pause menu doesn't stop the world. "Pause both"
   on it does, for both, till whoever paused it resumes.
 
+**Step 9, shared ship (2026-12-28):**
+- On deck, face the other player and interact: "Ride with player N". When
+  they launch from the same station, you come aboard as their passenger.
+  Interact again to fly your own.
+- A passenger sees the pilot's view (drawn in the pilot's session) with
+  "Aboard player N's ship" over it. They have their own pause menu, and
+  nothing else. No turrets yet.
+- They get off with the pilot: docked at the pilot's port, down into the
+  same cave, or towed in after a wreck.
+- Player 1 can bring player 2 in mid-flight from the flight pause menu, as
+  a passenger. Together, the same entry is "Pause both" in flight too.
+
+**Step 10, versus (2026-12-28):**
+- "Versus (two players)" on the start menu. The world is made up for the
+  match and nothing is saved (`save_set_writing(0)`).
+- Both fly the starter hull with a cannon on each hardpoint, full rounds.
+  They start 1600 m apart, facing each other, out where the ports are
+  furthest away. No pirates or police come.
+- Players' shots hit each other (`collision_set_versus`). A lost ship
+  scores for the other once its wreck has been seen. Both start the next
+  round whole, with nothing left in flight. First to 3.
+- The score is at the top of each half, then who won. Back to the start
+  menu after that, or as soon as either picks Exit or Leave.
+- Not yet: target lock on the other ship; a choice of hulls.
+
 ## Decided details
 
 Settled on 2026-12-28, after the first draft:

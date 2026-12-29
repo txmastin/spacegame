@@ -261,6 +261,7 @@ int station_take_join_request(void) { int s = join_requested; join_requested = -
 int station_take_leave_request(void) { int l = leave_requested; leave_requested = 0; return l; }
 int station_mode_pause_both(void) { return pause_both_by; }
 void station_mode_clear_pause_both(void) { pause_both_by = -1; }
+void station_mode_set_pause_both(int who) { pause_both_by = who; }
 
 static void open_join(void) {
     SaveInfo info[SAVE_SLOTS];
@@ -1882,9 +1883,43 @@ static int sprint_steps = 0;
 static int lift = 0, talk_frames = 0;
 
 // Uses whatever is in front of the player, if anything.
+/* Split screen: the other player, standing on (x, y) on this map: who, or -1. */
+static int other_player_at(int x, int y) {
+    int me = session_current(), map = station_map_current();
+    for (int who = 0; who < session_players(); who++) {
+        if (who == me || !*(int*)session_var_for(who, &on_deck) || station_map_current_for(who) != map) continue;
+        const Walker* w = session_var_for(who, &player);
+        if (w->x == x && w->y == y) return who;
+    }
+    return -1;
+}
+
+/* Split screen: riding with the other player -- aboard their ship when it
+   launches, and off it with them (main.c). -1: your own ship. */
+static int ride_with = -1;
+int  station_mode_ride_with(void) { return ride_with; }
+
+// Aboard the other player's ship as it launches: off the deck, nothing open.
+void station_mode_board_other(void) {
+    close_screens();
+    nap_cancel();
+    ride_with = -1;
+    on_deck = 0;
+    launch_requested = 0;
+}
+void station_mode_set_ride_with(int who) { ride_with = who; }
+
 static void interact_ahead(void) {
     int fx, fy;
     piece_ahead(&fx, &fy);
+
+    int other = other_player_at(fx, fy);
+    if (other >= 0) {
+        ride_with = ride_with == other ? -1 : other;
+        if (ride_with >= 0) show_notice("You'll ride with player %d when they launch.", other + 1);
+        else                show_notice("You'll fly your own ship.");
+        return;
+    }
 
     if (facing_cave_exit(fx, fy)) {
         launch_requested = 1;   // back aboard, and off
@@ -3147,6 +3182,13 @@ static int describe_ahead(char* out, size_t size) {
     int fx, fy;
     piece_ahead(&fx, &fy);
 
+    int other = other_player_at(fx, fy);
+    if (other >= 0) {
+        if (ride_with == other) snprintf(out, size, "Fly your own ship");
+        else                    snprintf(out, size, "Ride with player %d", other + 1);
+        return 1;
+    }
+
     int berth = bay_berth_at(fx, fy);
     if (berth >= 0) {
         BerthShip ship;
@@ -3618,7 +3660,7 @@ SESSION_STATE(station_mode,
     SESSION_VAR(sprint_steps)
     SESSION_VAR(lift)
     SESSION_VAR(talk_frames)
-    SESSION_VAR(on_deck) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
+    SESSION_VAR(on_deck) SESSION_VAR(ride_with) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
     SESSION_VAR(join_requested) SESSION_VAR(leave_requested) SESSION_VAR(give_kind)
     SESSION_VAR(give_item)
     SESSION_VAR(give_count)

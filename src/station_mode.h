@@ -12,6 +12,7 @@ int  station_take_join_request(void);
 int  station_take_leave_request(void);
 int  station_mode_pause_both(void);
 void station_mode_clear_pause_both(void);
+void station_mode_set_pause_both(int who);   // from the flight pause menu
 /* Split screen: a time skip (sleep, wait) one player asked the other for:
    who asked (-1: nobody waiting on an answer), what to show, and the
    answer. Dropped when someone leaves. */
@@ -19,6 +20,10 @@ int  station_skip_asked_by(void);
 const char* station_skip_question(void);
 void station_skip_answer(int yes);
 void station_skip_drop(void);
+// Split screen: whom this player rides with when they launch (-1: nobody).
+int  station_mode_ride_with(void);
+void station_mode_set_ride_with(int who);
+void station_mode_board_other(void);   // aboard the other's ship, launching
 // Split screen: this update is the frame's first on foot (the world's turn).
 void station_mode_set_world_turn(int first);
 void update_station_mode(const InputState* input);
