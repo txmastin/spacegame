@@ -123,6 +123,29 @@ Icon icon_for_dest(int dest) {
 
 static const Icon ABILITY_ICONS[] = {
     ICON_SPELL_SPARK, ICON_SPELL_FIREBOLT, ICON_SPELL_MEND, ICON_SPELL_FEAR, ICON_SPELL_PUSH,
+    // Slice 2: no painted icons of their own yet; the nearest of the first five, or a plain one.
+    ICON_SPELL_SPARK,      // frost lance
+    ICON_LIGHTNING,        // chain lightning
+    ICON_SPELL_FIREBOLT,   // fire nova
+    ICON_HEART,            // regenerate
+    ICON_SHIELD,           // ward
+    ICON_STAR,             // cleanse
+    ICON_SPELL_MEND,       // restore
+    ICON_FEATHER,          // pacify
+    ICON_SKULL,            // enrage
+    ICON_SPELL_FEAR,       // daze
+    ICON_MOVE,             // blink
+    ICON_SPELL_PUSH,       // tidal wave
+    ICON_SHIELD,           // water prison
+    ICON_FEATHER,          // vine snare
+    ICON_POTION,           // poison cloud
+    ICON_STAR,             // smite
+    ICON_SKULL,            // soul drain
+    ICON_MOVE,             // shadow step
+    ICON_SPELL_PUSH,       // gale
+    ICON_SPELL_SPARK,      // frost nova
+    ICON_LIGHTNING,        // thunderclap
+    ICON_MAGIC,            // gravity well
 };
 typedef char ability_icons_complete[sizeof(ABILITY_ICONS) / sizeof(ABILITY_ICONS[0]) == ABILITY_COUNT ? 1 : -1];
 
@@ -132,6 +155,11 @@ Icon icon_for_ability(int ability) {
 
 static const Icon TECHNIQUE_ICONS[] = {
     ICON_HAMMER, ICON_SWORDS, ICON_DAGGER, ICON_CROSSHAIR, ICON_SMG, ICON_FIST,
+    ICON_KNIFE, ICON_DAGGER,      // flurry, open a vein
+    ICON_SWORD, ICON_SWORD2,      // lunge, cross cut
+    ICON_HAMMER, ICON_WRENCH,     // ground pound, skull crack
+    ICON_FIST, ICON_BOOT,         // uppercut, palm strike
+    ICON_PISTOL, ICON_RIFLE,      // double tap, suppressing fire
 };
 typedef char technique_icons_complete[sizeof(TECHNIQUE_ICONS) / sizeof(TECHNIQUE_ICONS[0]) == TECH_COUNT ? 1 : -1];
 

@@ -87,6 +87,8 @@ void session_gather(int who, const void* base, size_t size, void* out) {
     }
 }
 
-static int players = 1;
-void session_set_players(int n) { players = n < 1 ? 1 : n > SESSION_PLAYERS ? SESSION_PLAYERS : n; }
-int  session_players(void) { return players; }
+static int present[SESSION_PLAYERS] = { 1 };   // player 1 always
+void session_set_present(int who, int on) { if (who > 0 && who < SESSION_PLAYERS) present[who] = on ? 1 : 0; }
+int  session_present(int who) { return who >= 0 && who < SESSION_PLAYERS && present[who]; }
+void session_set_players(int n) { for (int w = 1; w < SESSION_PLAYERS; w++) present[w] = w < n; }
+int  session_players(void) { int n = 0; for (int w = 0; w < SESSION_PLAYERS; w++) n += present[w]; return n; }

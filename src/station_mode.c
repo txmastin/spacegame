@@ -34,6 +34,8 @@
 #include "camera.h"
 #include "decorate_mode.h"
 #include "cave.h"
+#include "deep.h"
+#include "fp_view.h"
 #include "stock.h"
 #include "clock.h"
 #include "flight.h"
@@ -52,12 +54,16 @@
 #include "foe.h"
 #include "inventory.h"
 #include "loot.h"
+#include "quick.h"
+#include "abilities_menu.h"
 #include "scrap.h"
 #include "home.h"
 #include "home_view.h"
 #include "barter.h"
 #include "journal_view.h"
 #include "retro.h"
+#include "view.h"
+#include <math.h>
 
 #include <SDL.h>
 #include <ctype.h>
@@ -81,6 +87,7 @@ typedef enum {
     SCREEN_CHARACTER, // your skills, from the pause menu
     SCREEN_INVENTORY, // what you own and carry, from the pause menu: wield and wear it here
     SCREEN_OUTFIT,    // you in outline, what you have on: from the inventory
+    SCREEN_ABILITIES, // special attacks and psionics, and the quick slots: from the pause menu
     SCREEN_BARTER,    // trading at the outfitter or the armory (barter.c)
     SCREEN_POST,      // the Post Office: your letters and packages
     SCREEN_ASCENSION, // the Center of Ascension and Declination
@@ -96,7 +103,6 @@ typedef enum {
     SCREEN_HOSTEL,    // a hostel bed: rent it for the night
     SCREEN_FITTING,   // the hull laid out, parts going on and off (fitting.c)
     SCREEN_ACROSS,    // at a staffed counter: do business, or talk
-    SCREEN_LOOT,      // after a fight won: what they dropped (loot.c)
     SCREEN_HOME       // a home's chest, its bed, or buying it (home_view.c)
 } Screen;
 
@@ -114,31 +120,45 @@ static int  board_row_count = 0;
 static int  board_cursor = 0;
 static int  board_district = -1;
 
-/* A fight's own controls: whose turn it is, and what you are choosing. */
-static FightView fight_view = FIGHT_VIEW_WATCH;
-static int wait_queued;   // B pressed before your turn came: it waits as soon as it does
-static int fight_selected = 0;
-static int fight_cursor_x, fight_cursor_y;
-static int fight_target = 0;   // index into the current targets
-static int fight_ability = 0;  // index into the abilities you know
+/* A fight's own controls: fighting, picking who a spell goes to, or eating. */
+static FightView fight_view = FIGHT_VIEW_PLAY;
+static int fight_food = 0;              // index into what you carry
 
-// The abilities you know, in their usual order.
-static int known_abilities(Ability out[]) {
-    int n = 0;
-    for (int a = 0; a < ABILITY_COUNT; a++) if (ability_known((Ability)a)) out[n++] = (Ability)a;
-    return n;
-}
+/* Walking about: blows and spells at nothing, or at a foe who hasn't seen
+   you yet (that starts the fight, and yours lands first). */
+enum { ACT_NONE, ACT_ATTACK, ACT_SPECIAL, ACT_SPELL };
+static int   foot_queued = ACT_NONE;    // pressed mid-step: done when it ends
+static int   foot_cast = -1;            // a spell coming together walking about (Ability), or -1
+static float foot_cast_left = 0.0f;     //   and how long before it goes
+static float foot_ready_in = 0.0f;      // seconds before the next
+static int   eat_open = 0;              // walking about: the list of things to eat is up
+static int   dial_open = 0, dial_pick = 0;   // the quick-slot dial, held up (input's, kept for drawing)
+/* Twin-stick aim: the right stick while it is pushed, else the mouse once
+   it has moved (player 1's), else none: the way you face. */
+static int    mouse_aims = 0;            // the mouse has moved on foot: it aims
+static int    last_mouse_x = -1, last_mouse_y = -1;
+static Uint32 mouse_moved_at = 0;        // walking about, facing follows a mouse in use
+static int    aim_on = 0;
+static float  aim_angle = 0.0f;
 
-static Ability chosen_ability(void) {
-    Ability known[ABILITY_COUNT];
-    int n = known_abilities(known);
-    if (n == 0) return ABILITY_SPARK;
-    if (fight_ability >= n) fight_ability = 0;
-    return known[fight_ability];
-}
+/* On foot you see from above, or in first person (fp_view.h), as you
+   choose: V or the right stick pressed in, anywhere, walking or fighting.
+   In first person you look along fp_yaw, turned by the right stick or the
+   mouse, and walk and aim by it. */
+#define FP_TURN_SPEED 3.2f      // radians a second, the stick hard over
+#define FP_MOUSE_TURN 0.0032f   // radians a pixel
+static float  fp_yaw = 0.0f;
+static float  fp_pitch = 0.0f;  // radians up; down below 0
+#define FP_PITCH_SPEED 2.4f     // radians a second, the stick hard over
+#define FP_MOUSE_PITCH 0.0032f  // radians a pixel
+static int    fp_map = -1;      // the floor fp_yaw was set for
+static int    fp_on = 0;        // first person, by choice (from above to start with)
 
-static int fight_tech = 0;     // index into the techniques you know
-static int fight_food = 0;     // index into what you carry
+static const Walker* fp_others = NULL;   // the other players about, as of this frame's drawing
+static const Appearance* fp_looks = NULL;
+static int fp_other_count = 0;
+static int nap_active(void);
+
 
 static int carried_food(Food out[]) {
     int n = 0;
@@ -161,48 +181,13 @@ static int grid_step(int at, int n, const InputState* input) {
     return at;
 }
 
-/* A click or tap on the map, as the tile under it. 0 if there was none. */
-static int clicked_tile(const InputState* input, int* tx, int* ty) {
-    if (!input->clicked) return 0;
-    int cx, cy;
-    station_draw_camera(&cx, &cy);
-    *tx = (input->click_x + cx) / TILE_SCREEN;
-    *ty = (input->click_y + cy) / TILE_SCREEN;
-    return 1;
-}
-
-/* Which of `targets` was clicked on, as an index into them; -1 if none. */
-static int clicked_target(const InputState* input, const int targets[], int n) {
-    int tx, ty;
-    if (!clicked_tile(input, &tx, &ty)) return -1;
-    for (int i = 0; i < n; i++) {
-        const Fighter* f = combat_fighter(targets[i]);
-        if (f && f->x == tx && f->y == ty) return i;
-    }
-    return -1;
-}
-
-static int known_techniques(Technique out[]) {
-    int n = 0;
-    for (int t = 0; t < TECH_COUNT; t++) if (technique_known((Technique)t)) out[n++] = (Technique)t;
-    return n;
-}
-
-static Technique chosen_technique(void) {
-    Technique known[TECH_COUNT];
-    int n = known_techniques(known);
-    if (n == 0) return TECH_OVERHEAD_SLAM;
-    if (fight_tech >= n) fight_tech = 0;
-    return known[fight_tech];
-}
-
 static const char* tech_refusal(TechCheck c) {
     switch (c) {
         case TECH_UNKNOWN:   return "You don't know that one.";
-        case TECH_NOT_NOW:   return "Not your turn.";
+        case TECH_NOT_NOW:   return "Not yet.";
         case TECH_TIRED:     return "Too tired.";
         case TECH_NO_GUN:    return "That needs a gun in hand.";
-        case TECH_NO_TARGET: return "Nobody it would reach.";
+        case TECH_NO_TARGET: return "Nobody in front of you.";
         default:             return "";
     }
 }
@@ -210,20 +195,12 @@ static const char* tech_refusal(TechCheck c) {
 static const char* cast_refusal(CastCheck c) {
     switch (c) {
         case CAST_UNKNOWN:   return "You don't know that one.";
-        case CAST_USED:      return "You've already acted this turn.";
+        case CAST_USED:      return "Not yet.";
         case CAST_NO_PSI:    return "Not enough psi.";
-        case CAST_NO_TARGET: return "Nobody in range you can see.";
         case CAST_UNHURT:    return "You're not hurt.";
         default:             return "";
     }
 }
-// The orders, two by two: Action Move / Items Run. B waits. Action opens a
-// row of its own: Attack Special Psionics.
-enum { FIGHT_ACTION, FIGHT_MOVE, FIGHT_ITEMS, FIGHT_RUN, FIGHT_OPTION_COUNT };
-#define FIGHT_COLUMNS 2
-enum { ACTION_ATTACK, ACTION_SPECIAL, ACTION_PSI, ACTION_COUNT };
-static int fight_action = ACTION_ATTACK;
-
 /* Health comes back slowly with time: a point every few game minutes. */
 #define REGEN_MINUTES 12
 static unsigned regen_from = 0;
@@ -246,7 +223,7 @@ static int  counter_building = -1;
 
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
-enum { PAUSE_RESUME, PAUSE_WAIT, PAUSE_INVENTORY, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CONTROLS,
+enum { PAUSE_RESUME, PAUSE_WAIT, PAUSE_INVENTORY, PAUSE_ABILITIES, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CONTROLS,
        PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
 
 /* Split screen. Player 1, alone and docked, asks a second player in from a
@@ -268,7 +245,8 @@ static void open_join(void) {
     save_list(info);
     join_count = 0;
     for (int s = 0; s < SAVE_SLOTS; s++)
-        if (info[s].used && info[s].compatible && s != save_current_slot()) join_slots[join_count++] = s;
+        if (info[s].used && info[s].compatible && s != save_current_slot() && !save_slot_visiting(s))
+            join_slots[join_count++] = s;
     join_selected = 0;
 }
 static int pause_selected = 0;
@@ -279,6 +257,38 @@ static Walker player;
 static Uint32 last_tick = 0;
 
 static Screen screen = SCREEN_NONE;
+
+static int first_person(void) { return fp_on && !decorate_mode_is_open() && !home_deco_is_open(); }
+
+// The view turned by this frame's input; on a new floor, the way you face.
+static void fp_turn(const InputState* input, float dt) {
+    if (input->toggle_view) fp_on = !fp_on;
+    if (!first_person()) { fp_map = -1; return; }
+    if (station_map_current() != fp_map) {
+        fp_map = station_map_current();
+        fp_yaw = combat_facing_angle(player.facing);
+        fp_pitch = 0.0f;
+    }
+    if (input->aim_active) fp_pitch -= input->aim_y * FP_PITCH_SPEED * dt;
+    fp_pitch -= input->look_dy * FP_MOUSE_PITCH;
+    if (fp_pitch > FP_PITCH_MAX) fp_pitch = FP_PITCH_MAX;
+    if (fp_pitch < -FP_PITCH_MAX) fp_pitch = -FP_PITCH_MAX;
+    if (input->aim_active) fp_yaw += input->aim_x * FP_TURN_SPEED * dt;
+    fp_yaw += input->look_dx * FP_MOUSE_TURN;
+    fp_yaw = remainderf(fp_yaw, 6.2831853f);
+}
+
+// The way held, turned from "ahead, to the side" to the deck's way round.
+static void fp_turn_move(float* mx, float* my) {
+    if (!first_person()) return;
+    float ahead = -*my, side = *mx, c = cosf(fp_yaw), s = sinf(fp_yaw);
+    *mx = c * ahead - s * side;
+    *my = s * ahead + c * side;
+}
+
+int station_mode_wants_mouse(void) {
+    return first_person() && (screen == SCREEN_NONE || screen == SCREEN_FIGHT) && !nap_active();
+}
 static StationDest open_dest = DEST_NONE;
 static int open_building = -1;   // the bar whose roster is open
 
@@ -387,6 +397,15 @@ static Facing nap_face;
 // Copies where the player stands into the world record, so it is saved.
 // In bed, that is beside it: nobody wakes up inside the furniture.
 static void remember_position(void) {
+    // Down in the underway: a save puts you back at the door you went in by.
+    int dx, dy, dface;
+    if (deep_entry_spot(&dx, &dy, &dface)) {
+        world.player.foot_x = dx;
+        world.player.foot_y = dy;
+        world.player.foot_facing = (Facing)dface;
+        world.player.foot_valid = 1;
+        return;
+    }
     int in_bed = nap_active();
     world.player.foot_x = in_bed ? nap_back_x : player.x;
     world.player.foot_y = in_bed ? nap_back_y : player.y;
@@ -422,6 +441,7 @@ void station_mode_reset(void) {
     nap_cancel();
     // Back at a port, however you got here: any cave is behind you.
     if (cave_is_inside()) cave_leave();
+    deep_drop();
     // Whether you docked or were towed in, you step off in the hangar.
     station_map_set_current(world.player.station);
     on_deck = 1;
@@ -847,7 +867,7 @@ static void draw_usable_marks(SDL_Renderer* r) {
         if (abs(p->x - player.x) > USABLE_REACH || abs(p->y - player.y) > USABLE_REACH) continue;
         draw_mark(r, p->x * TILE_SCREEN + TILE_SCREEN / 2 - cx, p->y * TILE_SCREEN - 18 - cy);
     }
-    if (station_map_is_cave()) return;
+    if (station_map_is_away()) return;
     for (int y = player.y - USABLE_REACH; y <= player.y + USABLE_REACH; y++)
         for (int x = player.x - USABLE_REACH; x <= player.x + USABLE_REACH; x++) {
             int usable = is_trash_bin(x, y) || station_map_refiner_at(x, y) >= 0 ||
@@ -1052,9 +1072,7 @@ static void start_story_fight(void) {
         return;
     }
     screen = SCREEN_FIGHT;
-    fight_view = FIGHT_VIEW_WATCH;
-    wait_queued = 0;
-    fight_selected = FIGHT_ACTION;
+    fight_view = FIGHT_VIEW_PLAY;
 }
 
 static void update_talk(const InputState* input, float dt) {
@@ -1134,15 +1152,16 @@ static void update_pause(const InputState* input) {
             break;
         case PAUSE_CHARACTER: screen = SCREEN_CHARACTER;                 break;
         case PAUSE_INVENTORY: open_inventory();                          break;
+        case PAUSE_ABILITIES: screen = SCREEN_ABILITIES; abilities_menu_open(); break;
         case PAUSE_JOBS:   screen = SCREEN_JOBS; journal_open();         break;
         case PAUSE_FLIGHT: flight_next_model();                          break;
         case PAUSE_CONTROLS: controls_menu_open();                       break;
         case PAUSE_COOP:
-            if (session_players() > 1) {   // stop the world for both, or start it again
+            if (session_current() != 0 || session_present(1)) {   // stop the world for everyone, or start it again
                 pause_both_by = pause_both_by < 0 ? session_current() : -1;
                 break;
             }
-            if (station_map_is_cave()) { show_notice("Back at a port first."); break; }
+            if (station_map_is_away()) { show_notice("Back at a port first."); break; }
             if (pause_from == SCREEN_FIGHT) { show_notice("Not in the middle of a fight."); break; }
             open_join();
             if (join_count == 0) { show_notice("No other saves to bring in."); break; }
@@ -1436,6 +1455,7 @@ typedef enum { NAP_NONE, NAP_IN, NAP_ASKING, NAP_DARK, NAP_DREAM, NAP_LIGHT, NAP
    bed, and can get up again with B. Everyone's, not one player's. */
 enum { SKIP_NONE, SKIP_WAIT, SKIP_SLEEP };
 static int  skip_by = -1, skip_kind = SKIP_NONE, skip_answer = 0;   // answer: 1 yes, -1 no
+static int  skip_yes[SESSION_PLAYERS], skip_no_by = -1;   // who has said yes; who said no
 static char skip_what[64];
 
 // Asks the other player; 1 if there is nobody to ask (go ahead now).
@@ -1444,6 +1464,8 @@ static int ask_skip(int kind, const char* what) {
     skip_by = session_current();
     skip_kind = kind;
     skip_answer = 0;
+    memset(skip_yes, 0, sizeof(skip_yes));
+    skip_no_by = -1;
     snprintf(skip_what, sizeof(skip_what), "%s", what);
     return 0;
 }
@@ -1460,7 +1482,23 @@ static void skip_withdraw(void) {
 
 int station_skip_asked_by(void) { return skip_answer ? -1 : skip_by; }
 const char* station_skip_question(void) { return skip_what; }
-void station_skip_answer(int yes) { if (skip_by >= 0 && !skip_answer) skip_answer = yes ? 1 : -1; }
+// Everyone else has to say yes; one no is enough to stop it.
+void station_skip_answer_by(int who, int yes) {
+    if (skip_by < 0 || skip_answer || who == skip_by || who < 0 || who >= SESSION_PLAYERS) return;
+    if (!yes) { skip_answer = -1; skip_no_by = who; return; }
+    skip_yes[who] = 1;
+    station_skip_recount();
+}
+// Anyone still to answer gone (they left): it may be settled now.
+void station_skip_recount(void) {
+    if (skip_by < 0 || skip_answer) return;
+    for (int w = 0; w < SESSION_PLAYERS; w++)
+        if (w != skip_by && session_present(w) && !skip_yes[w]) return;
+    skip_answer = 1;
+}
+int station_skip_waiting_on(int who) {
+    return skip_by >= 0 && !skip_answer && who != skip_by && session_present(who) && !skip_yes[who];
+}
 void station_skip_drop(void) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
 
 static const InputState* nap_input;   // this frame's, for getting up while asking
@@ -1496,6 +1534,7 @@ static void sleep_until_morning(void) {
     nap_back_y = player.y;
     nap_face = player.facing;
     // A step onto it, slid by hand: the bed isn't somewhere to walk.
+    player.free = 0;
     player.from_x = player.x;
     player.from_y = player.y;
     player.x = ax;
@@ -1525,7 +1564,7 @@ static int update_nap(void) {
             if (answer > 0) { nap_phase(NAP_DARK); break; }
             if (answer < 0 || (nap_input && nap_input->menu_cancel)) {
                 skip_withdraw();
-                if (answer < 0) show_notice("Player %d isn't ready to sleep.", 2 - session_current());
+                if (answer < 0) show_notice("Player %d isn't ready to sleep.", skip_no_by + 1);
                 nap_phase(NAP_LIGHT);
                 nap_started = SDL_GetTicks() - NAP_LIGHT_MS;   // up at once: it never got dark
             }
@@ -1699,7 +1738,7 @@ static void draw_hostel(SDL_Renderer* r, TTF_Font* font) {
 
 // A thug turns up a few tiles off, in plain sight, and says their piece.
 static void spring_ambush(void) {
-    if (player.moving || combat_active()) return;
+    if (combat_active()) return;
     int station = station_map_current(), district = station_map_district_at(player.x, player.y);
     if (district < 0) return;
     char line[160];
@@ -1796,24 +1835,28 @@ static void update_travel(const InputState* input) {
 
 /* ---- walking ---- */
 
-// Reduces the stick or keys to one of four directions, or none. The larger
-// axis wins, so a slightly diagonal stick still walks in a straight line.
-static void walk_direction(const InputState* input, int* dx, int* dy) {
-    const float deadzone = 0.4f;
-    float mx = input->move_x, my = input->move_y;
-    *dx = *dy = 0;
-
-    // The D-pad walks too, and wins while held.
+/* The way you hold, any way at all: the stick's tilt past a small dead zone
+   (scaled so a slight push is a slow walk), or the keys, or the D-pad, which
+   wins while held. Up to 1 long. */
+static void walk_direction(const InputState* input, float* mx, float* my) {
+    const float deadzone = 0.22f;
+    *mx = *my = 0.0f;
     if (input->dpad_x || input->dpad_y) {
-        if (input->dpad_x) *dx = input->dpad_x;
-        else               *dy = input->dpad_y;
-        return;
+        *mx = (float)input->dpad_x; *my = (float)input->dpad_y;
+    } else {
+        float x = input->move_x, y = input->move_y, len = sqrtf(x * x + y * y);
+        if (len < deadzone) return;
+        float k = (len > 1.0f ? 1.0f : (len - deadzone) / (1.0f - deadzone)) / len;
+        // Keys give full tilt at once.
+        if (fabsf(x) == 1.0f || fabsf(y) == 1.0f) k = 1.0f / len;
+        *mx = x * k; *my = y * k;
     }
-
-    if (fabsf(mx) < deadzone && fabsf(my) < deadzone) return;
-    if (fabsf(mx) >= fabsf(my)) *dx = (mx > 0) ? 1 : -1;
-    else                        *dy = (my > 0) ? 1 : -1;
+    float len = sqrtf(*mx * *mx + *my * *my);
+    if (len > 1.0f) { *mx /= len; *my /= len; }
 }
+
+// Where you are exactly, in tiles.
+static void player_spot(float* x, float* y) { walker_position(&player, x, y); }
 
 /* Whoever is across the counter in front of you: straight over it, or the
    keeper of that counter a step along. -1 if nobody (or they are asleep). */
@@ -1871,6 +1914,76 @@ static int bay_building(void) {
     return -1;
 }
 
+/* The ways through on this map (station_map.h portals): a district's closed
+   door into the underway, and on its floors the doors, hatches and pads.
+   What facing one says, and going through it. */
+static const StationPortal* portal_ahead(int fx, int fy) {
+    int i = station_map_portal_at(fx, fy);
+    return i >= 0 ? station_map_portal_in(station_map_current(), i) : NULL;
+}
+
+static void describe_portal(const StationPortal* p, char* out, size_t size) {
+    int west, east;
+    switch (p->kind) {
+        case PORTAL_GATE:
+            station_map_passage_ends_in(station_map_current(), p->passage, &west, &east);
+            snprintf(out, size, "Into the %s, toward %s", station_map_passage_name_in(station_map_current(), p->passage),
+                     geo_district(p->side == 0 ? east : west)->name);
+            return;
+        case PORTAL_EXIT: {
+            int st = deep_station_of_map(station_map_current());
+            station_map_passage_ends_in(st, deep_passage(), &west, &east);
+            snprintf(out, size, "Out to %s", geo_district(p->side == 0 ? west : east)->name);
+            return;
+        }
+        case PORTAL_UP:       snprintf(out, size, "Climb up to level %d", deep_floor() - 1); return;
+        case PORTAL_HATCH:    snprintf(out, size, "Down the hatch to level %d", deep_floor() + 1); return;
+        case PORTAL_TELEPORT: snprintf(out, size, "Teleporter back to level 1"); return;
+    }
+}
+
+static void arrive_through(int x, int y, int face, const char* where) {
+    close_screens();
+    nap_cancel();
+    on_deck = 1;
+    foot_queued = ACT_NONE;
+    walker_place(&player, x, y, (Facing)face);
+    remember_position();
+    last_tick = SDL_GetTicks();
+    if (where && where[0]) show_notice("%s", where);
+}
+
+static void use_portal(const StationPortal* p) {
+    int x, y, face;
+    char why[96] = "", where[96] = "";
+    switch (p->kind) {
+        case PORTAL_GATE:
+            if (!deep_enter(station_map_current(), p->passage, p->side, &x, &y, &face, why, sizeof(why))) {
+                if (why[0]) show_notice("%s", why);
+                return;
+            }
+            break;
+        case PORTAL_EXIT:
+            if (!deep_leave(p->side, &x, &y, &face)) return;
+            arrive_through(x, y, face, station_map_area_name(x, y));
+            return;
+        case PORTAL_UP:
+            if (!deep_up(&x, &y, &face)) return;
+            break;
+        case PORTAL_HATCH:
+            if (!deep_down(&x, &y, &face, why, sizeof(why))) {
+                if (why[0]) show_notice("%s", why);
+                return;
+            }
+            break;
+        case PORTAL_TELEPORT:
+            if (!deep_teleport(&x, &y, &face)) return;
+            break;
+    }
+    deep_describe(where, sizeof(where));
+    arrive_through(x, y, face, where);
+}
+
 // In a cave, facing its arch: the way back to the ship.
 static int facing_cave_exit(int fx, int fy) {
     int ex, ey;
@@ -1886,7 +1999,8 @@ static int lift = 0, talk_frames = 0;
 /* Split screen: the other player, standing on (x, y) on this map: who, or -1. */
 static int other_player_at(int x, int y) {
     int me = session_current(), map = station_map_current();
-    for (int who = 0; who < session_players(); who++) {
+    for (int who = 0; who < SESSION_PLAYERS; who++) {
+        if (!session_present(who)) continue;
         if (who == me || !*(int*)session_var_for(who, &on_deck) || station_map_current_for(who) != map) continue;
         const Walker* w = session_var_for(who, &player);
         if (w->x == x && w->y == y) return who;
@@ -1926,6 +2040,12 @@ static void interact_ahead(void) {
         return;
     }
 
+    const StationPortal* portal = portal_ahead(fx, fy);
+    if (portal) {
+        use_portal(portal);
+        return;
+    }
+
     // A landing pad: board your own ship; look at anyone else's.
     int berth = bay_berth_at(fx, fy);
     if (berth >= 0) {
@@ -1950,10 +2070,20 @@ static void interact_ahead(void) {
     int home = -1;
     if (home_use_ahead(fx, fy, &home) != HOME_USE_BUY && use_home(fx, fy)) return;
 
+    // The fallen: what they had on them.
+    int body = loot_body_at(fx, fy);
+    if (body < 0) body = loot_body_at(player.x, player.y);
+    if (body >= 0) {
+        char found[200];
+        if (loot_search_body(body, found, sizeof(found)) > 0) save_write();
+        show_notice("%s", found);
+        return;
+    }
+
     // A stocked container: salvage, if nobody's been through it lately.
     int pile = scrap_facing(fx, fy);
     if (pile >= 0) {
-        char found[200];
+        char found[256];
         if (scrap_search(pile, clock_day(), found, sizeof(found)) > 0) save_write();
         show_notice("%s", found);
         return;
@@ -2026,31 +2156,51 @@ static void interact_ahead(void) {
     use_dest(dest, station_map_district_at(fx, fy), station_map_building_at(fx, fy));
 }
 
+static int act_on_foot(const InputState* input, float dt);
+
 static void update_walking(const InputState* input, float dt) {
-    // Finish the current step before acting, so you use what you arrive at.
-    if (!player.moving && (input->interact || input->menu_confirm)) {
+    fp_turn(input, dt);
+    if (first_person()) player.facing = combat_facing_of_angle(fp_yaw);
+    if (input->interact || input->menu_confirm) {
         interact_ahead();
         return;
     }
+    if (act_on_foot(input, dt)) return;
 
-    int dx, dy;
-    walk_direction(input, &dx, &dy);
+    float mx, my;
+    walk_direction(input, &mx, &my);
+    fp_turn_move(&mx, &my);
     int was_x = player.x, was_y = player.y;
-    walker_update(&player, dx, dy, input->sprint, dt);
-    if (!player.moving) remember_position();
+    /* Your Move (gear.h: what you carry, your armor, your gear) sets your
+       pace, here as in a fight: the same speed either way. */
+    int run = input->sprint && combat_can_run();
+    float pace = (run ? WALKER_SPRINT_SPEED : WALKER_SPEED) * (float)gear_move_range() / 3.0f;
+    float went_x, went_y, now_x, now_y;
+    walker_position(&player, &went_x, &went_y);
+    walker_glide(&player, mx, my, pace, dt, station_map_walkable);
+    walker_position(&player, &now_x, &now_y);
+    if (run) combat_ran(hypotf(now_x - went_x, now_y - went_y), pace);
+    if (first_person()) player.facing = combat_facing_of_angle(fp_yaw);
+    /* You face where you aim while you are aiming: the stick pushed, or the
+       mouse lately moved. Otherwise the way you walk (and so what E uses). */
+    if (aim_on && (input->aim_active || SDL_GetTicks() - mouse_moved_at < 1200u))
+        player.facing = combat_facing_of_angle(aim_angle);
+    remember_position();
 
     // Running trains athletics, a little.
-    if (input->sprint && (player.x != was_x || player.y != was_y) && ++sprint_steps >= 25) {
+    if (run && (player.x != was_x || player.y != was_y) && ++sprint_steps >= 25) {
         sprint_steps = 0;
         skill_use(SKILL_ATHLETICS);
     }
 
     // Something hostile noticing you starts a fight right where you are.
-    if (!player.moving && combat_try_start(player.x, player.y, player.facing)) {
+    float px, py;
+    player_spot(&px, &py);
+    if (combat_try_start(px, py, player.facing)) {
         screen = SCREEN_FIGHT;
-        fight_view = FIGHT_VIEW_WATCH;
-        wait_queued = 0;
-        fight_selected = FIGHT_ACTION;
+        fight_view = FIGHT_VIEW_PLAY;
+        foot_queued = ACT_NONE;
+        foot_cast = -1;   // broken off: you are set upon
     }
 }
 
@@ -2059,10 +2209,8 @@ static void update_walking(const InputState* input, float dt) {
 static void sync_walker_to_fight(void) {
     const Fighter* you = combat_fighter(0);
     if (!you) return;
-    player.x = you->x; player.y = you->y;
-    player.from_x = you->from_x; player.from_y = you->from_y;
-    player.progress = you->step > 1.0f ? 1.0f : you->step;
-    player.moving = you->state == FIGHTER_MOVING && you->step < 1.0f;
+    walker_set_free(&player, you->px, you->py);
+    player.moving = you->walking;
     player.facing = you->facing;
 }
 
@@ -2083,7 +2231,7 @@ static void finish_fight(void) {
     StoryReply after;
     int talker = story_fight_over(result == COMBAT_WON, &after);
     if (talker >= 0) {
-        loot_clear();   // they get up again, with their things
+        won += loot_take_back();   // they get up again, with their things, and pay up
         if (won > 0) credits_add(won);
         talk_begin_with(talker, &after);
         if (talk_person() >= 0) {
@@ -2114,8 +2262,6 @@ static void finish_fight(void) {
                     vfx_spawn(VFX_DECK, VFX_COIN_PICKUP, player.x + 0.5f + (i - 1.5f) * 0.25f,
                               player.y - 0.2f - (i % 2) * 0.2f, 0.0f, 1.0f, (Uint32)i * 90u);
             }
-            // Whatever they dropped, to go through.
-            if (loot_count() > 0) { loot_open(); screen = SCREEN_LOOT; }
             save_write();
             break;
         }
@@ -2131,25 +2277,230 @@ static void finish_fight(void) {
     }
 }
 
-static int action_enabled(int action) {
-    int targets[COMBATANT_MAX];
-    if (action == ACTION_ATTACK)  return combat_targets(targets, COMBATANT_MAX) > 0;
-    if (action == ACTION_PSI)     return ability_known_count() > 0 && !combat_player_attacked();
-    if (action == ACTION_SPECIAL) return technique_known_count() > 0;
-    return 0;
+/* ---- aiming ---- */
+
+// Reads this frame's aim into aim_on and aim_angle.
+static void read_aim(const InputState* input) {
+    aim_on = 0;
+    if (first_person()) { aim_on = 1; aim_angle = fp_yaw; return; }   // where you look
+    if (input->aim_active) {
+        mouse_aims = 0;
+        aim_on = 1;
+        aim_angle = atan2f(input->aim_y, input->aim_x);
+        return;
+    }
+    if (session_current() != 0) return;   // the mouse is player 1's
+    if (input->mouse_x != last_mouse_x || input->mouse_y != last_mouse_y) {
+        if (last_mouse_x >= 0) { mouse_aims = 1; mouse_moved_at = SDL_GetTicks(); }
+        last_mouse_x = input->mouse_x;
+        last_mouse_y = input->mouse_y;
+    }
+    if (!mouse_aims) return;
+    // The pointer, in this view's own terms.
+    int mx = input->mouse_x, my = input->mouse_y;
+    SDL_Rect area;
+    if (view_merged()) {}   // one view over the whole window: the pointer as it is
+    else if (view_frame_area(0, &area) && area.w > 0 && area.h > 0) {
+        mx = (mx - area.x) * VIEW_WIDTH / area.w;
+        my = (my - area.y) * VIEW_HEIGHT / area.h;
+    }
+    float px, py;
+    walker_position(&player, &px, &py);
+    int sx, sy;
+    station_draw_tile_to_screen(px, py, &sx, &sy);
+    float dx = mx - (sx + TILE_SCREEN * 0.5f), dy = my - (sy + TILE_SCREEN * 0.35f);
+    if (dx * dx + dy * dy < 9.0f) return;   // right on top of you: the way you face
+    aim_on = 1;
+    aim_angle = atan2f(dy, dx);
 }
 
-static int fight_option_enabled(int option) {
-    if (option == FIGHT_ACTION) return 1;   // what's inside says why not
-    if (option == FIGHT_MOVE)   return !combat_player_moved();
-    if (option == FIGHT_ITEMS)  return food_carried_total() > 0;
-    if (option == FIGHT_RUN)    return combat_player_can_run();
-    return 1;
+// The angle a blow or a spell goes at: the aim, else the way you face.
+static float aim_now(void) { return aim_on ? aim_angle : combat_facing_angle(player.facing); }
+
+/* ---- blows and spells walking about ---- */
+
+static void fight_with(int foe) {
+    float px, py;
+    player_spot(&px, &py);
+    if (!combat_start_with(foe, px, py, player.facing)) return;
+    screen = SCREEN_FIGHT;
+    fight_view = FIGHT_VIEW_PLAY;
+    foot_queued = ACT_NONE;
+    combat_player_aim(aim_on, aim_angle);
+}
+
+// The spell ready, out of a fight: at the first foe down the line (that
+// starts the fight), else at nothing, or on yourself.
+/* It comes together in your hands first, walking or not (as in a fight),
+   and goes when it is ready: cast_on_foot_now, the way you face by then. */
+static void cast_on_foot_now(Ability a);
+static void cast_on_foot(Ability a) {
+    int cost = ability_cost(a);
+    float px, py;
+    player_spot(&px, &py);
+    if (foot_cast >= 0) return;
+    if ((a == ABILITY_MEND || a == ABILITY_RESTORE || a == ABILITY_REGENERATE) && world.player.health >= stat_health_max()) {
+        show_notice("You're not hurt.");
+        return;
+    }
+    if (a == ABILITY_WARD) { show_notice("Nothing to ward off out here."); return; }
+    if (combat_player_psi() < cost) { show_notice("Not enough psi."); return; }
+    if (!ability_winds_up(a)) {
+        // No wind-up: it goes now.
+        foot_ready_in = 0.2f;
+        cast_on_foot_now(a);
+        return;
+    }
+    foot_cast = a;
+    foot_cast_left = COMBAT_CAST_SECONDS;
+    foot_ready_in = COMBAT_CAST_SECONDS + 0.2f;
+    fight_draw_free_charge(a, px, py);
+}
+
+static void cast_on_foot_now(Ability a) {
+    const AbilityDef* d = ability_def(a);
+    int cost = ability_cost(a);
+    float ang = aim_now(), px, py;
+    player_spot(&px, &py);
+    if (combat_player_psi() < cost) { show_notice("Not enough psi."); return; }
+    // At someone, or fire round you with someone close: the fight starts with it.
+    int round_you = a == ABILITY_FIRE_NOVA || a == ABILITY_FROST_NOVA || a == ABILITY_THUNDERCLAP;
+    int ahead = a == ABILITY_TIDAL_WAVE ? 5 : a == ABILITY_GALE ? 4 : 0;
+    int foe = d->aim == AIM_FOE ? combat_foe_in_line(COMBAT_FLY_RANGE, px, py, ang)
+            : round_you ? combat_foe_near(px, py, 2.2f)
+            : ahead ? combat_foe_in_line(ahead, px, py, ang) : -1;
+    if (foe >= 0) {
+        fight_with(foe);
+        if (screen == SCREEN_FIGHT && combat_can_cast(a) == CAST_OK) combat_player_cast_now(a);
+        return;
+    }
+    if (rand() / (RAND_MAX + 1.0f) < ability_fizzle_chance(a)) {
+        combat_spend_psi((cost + 1) / 2);
+        show_notice("It fizzles.");
+        return;
+    }
+    combat_spend_psi(cost);
+    if (d->aim == AIM_SELF) {
+        // Walking about there's no hurry: Regenerate's healing all comes now.
+        if (a == ABILITY_MEND || a == ABILITY_RESTORE || a == ABILITY_REGENERATE) {
+            int heal = ability_roll(a), max = stat_health_max();
+            if (heal > max - world.player.health) heal = max - world.player.health;
+            world.player.health += heal;
+            show_notice("%s: +%d health", d->name, heal);
+        } else if (a == ABILITY_CLEANSE) {
+            show_notice("%s: +%d fatigue", d->name, combat_gain_fatigue(ability_roll(a)));
+        }
+        fight_draw_free_cast(a, px, py, px, py);
+        return;
+    }
+    if (ahead) {
+        // Nobody there: it goes all the same.
+        fight_draw_free_cast(a, px, py, px + cosf(ang) * (float)ahead, py + sinf(ang) * (float)ahead);
+        return;
+    }
+    if (d->aim == AIM_WAY) {
+        // Blink: out the way you face, as far as it goes before something solid.
+        float go = 0.0f, reach = (float)ability_roll(a);
+        while (go + 0.1f <= reach) {
+            float nx = px + cosf(ang) * (go + 0.1f), ny = py + sinf(ang) * (go + 0.1f);
+            if (!walker_fits(nx, ny, nx, ny, station_map_walkable)) break;
+            go += 0.1f;
+        }
+        if (go < 0.5f) { show_notice("No room to blink."); return; }
+        float nx = px + cosf(ang) * go, ny = py + sinf(ang) * go;
+        walker_set_free(&player, nx, ny);
+        fight_draw_free_blink(px, py, nx, ny);
+        return;
+    }
+    float ex, ey;
+    combat_line_end(px, py, ang, COMBAT_FLY_RANGE, &ex, &ey);
+    fight_draw_free_cast(a, px, py, ex, ey);
+}
+
+/* A blow, a special or a spell walking about, mid-step or not. Returns 1 if
+   it started a fight (the rest of the frame is the fight's). */
+static int act_on_foot(const InputState* input, float dt) {
+    read_aim(input);
+    if (foot_ready_in > 0.0f) foot_ready_in -= dt;
+    // A spell come together: it goes now, the way you face.
+    if (foot_cast >= 0 && (foot_cast_left -= dt) <= 0.0f) {
+        Ability a = (Ability)foot_cast;
+        foot_cast = -1;
+        cast_on_foot_now(a);
+        if (screen == SCREEN_FIGHT) return 1;
+    }
+    int act = (input->attack || input->clicked) ? ACT_ATTACK : input->special ? ACT_SPECIAL
+            : (input->spell || input->right_clicked) ? ACT_SPELL : ACT_NONE;
+    // Pressed a moment early, it goes when it can; much earlier, it's dropped.
+    if (act != ACT_NONE && foot_ready_in < 0.15f) foot_queued = act;
+    if (foot_queued == ACT_NONE || foot_ready_in > 0.0f) return 0;
+    act = foot_queued;
+    foot_queued = ACT_NONE;
+    Weapon w = gear_weapon();
+    float ang = aim_now(), px, py;
+    player_spot(&px, &py);
+    if (aim_on) player.facing = combat_facing_of_angle(ang);
+
+    if (act == ACT_ATTACK) {
+        int foe = combat_foe_in_reach(w, px, py, ang);
+        if (foe >= 0) {
+            fight_with(foe);
+            if (screen == SCREEN_FIGHT) combat_player_attack();
+            return 1;
+        }
+        if (!combat_spend_fatigue(ATTACK_FATIGUE)) { show_notice("Too tired."); return 0; }
+        fight_draw_free_swing(w, px, py, ang);
+        foot_ready_in = 0.5f;
+        return 0;
+    }
+
+    if (act == ACT_SPECIAL) {
+        Technique t = technique_ready();
+        if (t == TECH_COUNT) { show_notice("No special attack learned. Mercenaries teach them."); return 0; }
+        const TechniqueDef* d = technique_def(t);
+        if (d->needs_synergy && !technique_synergy(t)) { show_notice("That needs a gun in hand."); return 0; }
+        if (combat_player_fatigue() < d->cost) { show_notice("Too tired."); return 0; }
+        int with = technique_synergy(t);
+        int foe = d->aim == TECH_AIM_LINE   ? combat_foe_in_line(3 + with, px, py, ang)
+                : d->aim == TECH_AIM_AROUND ? combat_foe_near(px, py, with ? 2.2f : 1.5f)
+                : combat_foe_in_reach(d->aim == TECH_AIM_CLOSE ? WEAPON_FISTS : w, px, py, ang);
+        if (foe >= 0) {
+            fight_with(foe);
+            if (screen == SCREEN_FIGHT && combat_can_use(t) == TECH_OK) combat_player_technique(t);
+            return 1;
+        }
+        combat_spend_fatigue(d->cost);
+        fight_draw_free_tech(t, w, with, px, py, ang);
+        show_notice("%s", d->name);
+        foot_ready_in = 0.6f;
+        return 0;
+    }
+
+    Ability a = ability_ready();
+    if (a == ABILITY_COUNT) { show_notice("No psionics learned. The Order teaches them."); return 0; }
+    cast_on_foot(a);
+    return screen == SCREEN_FIGHT;
+}
+
+/* What each button does, for the bar along the bottom. */
+static void action_keys(char* out, size_t size, int in_fight) {
+    int p = pad();
+    size_t at = (size_t)snprintf(out, size, "%s attack", p ? "R2" : "F");
+    Technique t = technique_ready();
+    if (t != TECH_COUNT && at < size)
+        at += (size_t)snprintf(out + at, size - at, "   %s %s %d", p ? "L2" : "Q", technique_def(t)->name, technique_def(t)->cost);
+    Ability a = ability_ready();
+    if (a != ABILITY_COUNT && at < size)
+        at += (size_t)snprintf(out + at, size - at, "   %s %s %d", p ? "R1" : "R", ability_def(a)->name, ability_cost(a));
+    (void)in_fight;   // eating is any time now
+    if (!p && at < size) at += (size_t)snprintf(out + at, size - at, "   Tab eat");
+    if (at < size) snprintf(out + at, size - at, "   %s quick", p ? "hold L1" : "1-0");
 }
 
 static void update_fight(const InputState* input, float dt) {
-    // The world pauses with you; choosing a tile, ESC only backs out.
-    if (input->pause && (fight_view == FIGHT_VIEW_WATCH || fight_view == FIGHT_VIEW_MENU)) {
+    // The world pauses with you; in the food list, ESC only backs out.
+    if (input->pause && fight_view == FIGHT_VIEW_PLAY) {
+        combat_player_steer(0.0f, 0.0f, 0);
         pause_from = SCREEN_FIGHT;
         pause_selected = PAUSE_RESUME;
         screen = SCREEN_PAUSE;
@@ -2159,368 +2510,174 @@ static void update_fight(const InputState* input, float dt) {
     combat_update(dt);
     sync_walker_to_fight();
     if (combat_result() != COMBAT_ONGOING) {
+        fight_view = FIGHT_VIEW_PLAY;
         finish_fight();
         return;
     }
-
-    // B waits: now if it's your turn, else as soon as it is.
-    if (input->end_turn && !combat_player_ready()) wait_queued = 1;
-    if (!combat_player_ready()) { fight_view = FIGHT_VIEW_WATCH; return; }
-    if (wait_queued) {
-        wait_queued = 0;
-        combat_player_wait();
-        fight_view = FIGHT_VIEW_WATCH;
-        return;
-    }
-    if (fight_view == FIGHT_VIEW_WATCH) {
-        fight_view = FIGHT_VIEW_MENU;
-        // Land on whatever is still worth doing.
-        if (!fight_option_enabled(fight_selected) || fight_selected == FIGHT_ITEMS || fight_selected == FIGHT_RUN)
-            fight_selected = action_enabled(ACTION_ATTACK) ? FIGHT_ACTION : FIGHT_MOVE;
-    }
     const Fighter* you = combat_fighter(0);
+    if (!you || you->down != DOWN_NOT) { combat_player_steer(0.0f, 0.0f, 0); return; }
 
-    // B waits: the key from anywhere in the turn; a pad's B (which is also
-    // "back") only from the top of the menu.
-    if (input->end_turn || (fight_view == FIGHT_VIEW_MENU && input->menu_cancel)) {
-        combat_player_wait();
-        fight_view = FIGHT_VIEW_WATCH;
+    if (fight_view == FIGHT_VIEW_ITEMS) {
+        Food have[FOOD_COUNT];
+        int n = carried_food(have);
+        if (input->menu_cancel || input->items || n == 0) {
+            combat_player_choose(0);
+            fight_view = FIGHT_VIEW_PLAY;
+            return;
+        }
+        if (fight_food >= n) fight_food = 0;
+        fight_food = grid_step(fight_food, n, input);
+        if (input->menu_jump > 0 && input->menu_jump <= n) fight_food = input->menu_jump - 1;
+        if (!input->menu_confirm) return;
+        Food f = have[fight_food];
+        if (!combat_food_helps(f)) { show_notice("You don't need that right now."); return; }
+        combat_player_eat(f);
+        fight_view = FIGHT_VIEW_PLAY;
         return;
     }
 
-    switch (fight_view) {
-        case FIGHT_VIEW_MENU:
-            if (input->step_x || input->step_y) {
-                // Across, or up and down, wrapping round within the grid.
-                int col = fight_selected % FIGHT_COLUMNS, row = fight_selected / FIGHT_COLUMNS;
-                int rows = (FIGHT_OPTION_COUNT + FIGHT_COLUMNS - 1) / FIGHT_COLUMNS;
-                col = (col + input->step_x + FIGHT_COLUMNS) % FIGHT_COLUMNS;
-                row = (row + input->step_y + rows) % rows;
-                int pick = row * FIGHT_COLUMNS + col;
-                if (pick < FIGHT_OPTION_COUNT) fight_selected = pick;
-            }
-            if (!input->menu_confirm && !input->interact) return;
-            switch (fight_selected) {
-                case FIGHT_MOVE:
-                    if (!fight_option_enabled(FIGHT_MOVE)) break;
-                    fight_view = FIGHT_VIEW_MOVE;
-                    fight_cursor_x = you->x;
-                    fight_cursor_y = you->y;
-                    break;
-                case FIGHT_ACTION:
-                    fight_view = FIGHT_VIEW_ACTION;
-                    if (!action_enabled(fight_action))
-                        fight_action = action_enabled(ACTION_ATTACK)  ? ACTION_ATTACK
-                                     : action_enabled(ACTION_SPECIAL) ? ACTION_SPECIAL
-                                     : action_enabled(ACTION_PSI)     ? ACTION_PSI : ACTION_ATTACK;
-                    break;
-                case FIGHT_ITEMS:
-                    if (food_carried_total() == 0) {
-                        show_notice("Nothing on you to eat or drink. Bars sell it.");
-                        break;
-                    }
-                    fight_view = FIGHT_VIEW_ITEMS;
-                    break;
-                case FIGHT_RUN:
-                    if (!combat_player_can_run()) {
-                        if (combat_player_run_blocker() == 2)
-                            show_notice("Someone has a clear shot at you. Get out of their sight first.");
-                        else
-                            show_notice("Too close to run. Get %d tiles from them first.", RUN_DISTANCE);
-                        break;
-                    }
-                    combat_player_run();
-                    fight_view = FIGHT_VIEW_WATCH;
-                    break;
-            }
-            return;
-
-        case FIGHT_VIEW_ACTION: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
-            int d = input->step_x ? input->step_x : input->step_y;
-            if (d) fight_action = (fight_action + d + ACTION_COUNT) % ACTION_COUNT;
-            if (!input->menu_confirm && !input->interact) return;
-            switch (fight_action) {
-                case ACTION_ATTACK:
-                    if (!action_enabled(ACTION_ATTACK)) { show_notice("Nothing in reach. Move closer first."); break; }
-                    fight_view = FIGHT_VIEW_ATTACK;
-                    fight_target = 0;
-                    break;
-                case ACTION_SPECIAL:
-                    if (technique_known_count() == 0) {
-                        show_notice("You know no special attacks. Mercenaries teach them, for a price.");
-                        break;
-                    }
-                    fight_view = FIGHT_VIEW_SPECIAL;
-                    break;
-                case ACTION_PSI:
-                    if (ability_known_count() == 0) {
-                        show_notice("You know no psionics. The Order teaches them in its halls.");
-                        break;
-                    }
-                    fight_view = FIGHT_VIEW_PSI;
-                    break;
-            }
-            return;
+    fp_turn(input, dt);
+    read_aim(input);
+    combat_player_aim(aim_on, aim_angle);
+    float mx, my;
+    walk_direction(input, &mx, &my);
+    fp_turn_move(&mx, &my);
+    combat_player_steer(mx, my, input->sprint);
+    if (input->attack || input->clicked) combat_player_attack();
+    if (input->special) {
+        Technique t = technique_ready();
+        TechCheck c = t == TECH_COUNT ? TECH_UNKNOWN : combat_can_use(t);
+        if (t == TECH_COUNT) show_notice("No special attack learned. Mercenaries teach them.");
+        else if (c == TECH_OK) combat_player_technique(t);
+        else if (c != TECH_NOT_NOW) show_notice("%s", tech_refusal(c));
+    }
+    if (input->spell || input->right_clicked) {
+        Ability a = ability_ready();
+        CastCheck c = a == ABILITY_COUNT ? CAST_UNKNOWN : combat_can_cast(a);
+        if (a == ABILITY_COUNT) show_notice("No psionics learned. The Order teaches them.");
+        else if (c == CAST_OK) combat_player_cast(a);
+        else if (c != CAST_USED) show_notice("%s", cast_refusal(c));
+    }
+    if (input->items) {
+        if (food_carried_total() == 0) show_notice("Nothing to eat or drink.");
+        else if (combat_player_free()) {
+            combat_player_steer(0.0f, 0.0f, 0);
+            combat_player_choose(1);
+            fight_view = FIGHT_VIEW_ITEMS;
+            fight_food = 0;
         }
-
-        case FIGHT_VIEW_ITEMS: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
-            Food have[FOOD_COUNT];
-            int n = carried_food(have);
-            if (n == 0) { fight_view = FIGHT_VIEW_MENU; return; }
-            if (fight_food >= n) fight_food = 0;
-            fight_food = grid_step(fight_food, n, input);
-            if (!input->menu_confirm && !input->interact) return;
-            Food f = have[fight_food];
-            if (!combat_food_helps(f)) { show_notice("You don't need that right now."); return; }
-            combat_player_eat(f);
-            fight_view = FIGHT_VIEW_WATCH;
-            return;
-        }
-
-        case FIGHT_VIEW_SPECIAL: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_ACTION; return; }
-            Technique known[TECH_COUNT];
-            int n = known_techniques(known);
-            if (n == 0) { fight_view = FIGHT_VIEW_ACTION; return; }
-            fight_tech = grid_step(fight_tech, n, input);
-            if (!input->menu_confirm && !input->interact) return;
-            Technique t = chosen_technique();
-            TechCheck check = combat_can_use(t);
-            if (check != TECH_OK) { show_notice("%s", tech_refusal(check)); return; }
-            fight_view = FIGHT_VIEW_TECH;
-            fight_target = 0;
-            return;
-        }
-
-        case FIGHT_VIEW_TECH: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_SPECIAL; return; }
-            Technique t = chosen_technique();
-            int targets[COMBATANT_MAX];
-            int n = combat_tech_targets(t, targets, COMBATANT_MAX);
-            if (n == 0) { fight_view = FIGHT_VIEW_SPECIAL; return; }
-            int d = input->step_x ? input->step_x : input->step_y;
-            if (d) fight_target = (fight_target + d + n) % n;
-            if (fight_target >= n) fight_target = 0;
-            int hit = clicked_target(input, targets, n);
-            if (hit >= 0) fight_target = hit;
-            if (!input->menu_confirm && !input->interact && hit < 0) return;
-            combat_player_technique(t, targets[fight_target]);
-            fight_view = FIGHT_VIEW_WATCH;
-            return;
-        }
-
-        case FIGHT_VIEW_MOVE: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_MENU; return; }
-            int nx = fight_cursor_x + input->step_x, ny = fight_cursor_y + input->step_y;
-            // The cursor stays near you: a little past how far you can go.
-            if (abs(nx - you->x) + abs(ny - you->y) <= you->move + 3) {
-                fight_cursor_x = nx;
-                fight_cursor_y = ny;
-            }
-            int tx, ty, tapped = clicked_tile(input, &tx, &ty);
-            if (tapped) { fight_cursor_x = tx; fight_cursor_y = ty; }
-            if (!input->menu_confirm && !input->interact && !tapped) return;
-            if (!combat_can_reach(fight_cursor_x, fight_cursor_y)) { show_notice("Can't get there this turn."); return; }
-            combat_player_move(fight_cursor_x, fight_cursor_y);
-            fight_view = FIGHT_VIEW_WATCH;
-            return;
-        }
-
-        case FIGHT_VIEW_PSI: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_ACTION; return; }
-            Ability known[ABILITY_COUNT];
-            int n = known_abilities(known);
-            if (n == 0) { fight_view = FIGHT_VIEW_MENU; return; }
-            fight_ability = grid_step(fight_ability, n, input);
-            if (!input->menu_confirm && !input->interact) return;
-            Ability a = chosen_ability();
-            CastCheck check = combat_can_cast(a);
-            if (check != CAST_OK) { show_notice("%s", cast_refusal(check)); return; }
-            if (ability_def(a)->aim == AIM_SELF) {
-                combat_player_cast(a, 0);
-                fight_view = FIGHT_VIEW_WATCH;
-                return;
-            }
-            fight_view = FIGHT_VIEW_CAST;
-            fight_target = 0;
-            return;
-        }
-
-        case FIGHT_VIEW_CAST: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_PSI; return; }
-            Ability a = chosen_ability();
-            int targets[COMBATANT_MAX];
-            int n = combat_cast_targets(a, targets, COMBATANT_MAX);
-            if (n == 0) { fight_view = FIGHT_VIEW_PSI; return; }
-            int d = input->step_x ? input->step_x : input->step_y;
-            if (d) fight_target = (fight_target + d + n) % n;
-            if (fight_target >= n) fight_target = 0;
-            int hit = clicked_target(input, targets, n);
-            if (hit >= 0) fight_target = hit;
-            if (!input->menu_confirm && !input->interact && hit < 0) return;
-            combat_player_cast(a, targets[fight_target]);
-            fight_view = FIGHT_VIEW_WATCH;
-            return;
-        }
-
-        case FIGHT_VIEW_ATTACK: {
-            if (input->menu_cancel) { fight_view = FIGHT_VIEW_ACTION; return; }
-            int targets[COMBATANT_MAX];
-            int n = combat_targets(targets, COMBATANT_MAX);
-            if (n == 0) { fight_view = FIGHT_VIEW_ACTION; return; }
-            int d = input->step_x ? input->step_x : input->step_y;
-            if (d) fight_target = (fight_target + d + n) % n;
-            if (fight_target >= n) fight_target = 0;
-            int hit = clicked_target(input, targets, n);
-            if (hit >= 0) fight_target = hit;
-            if (!input->menu_confirm && !input->interact && hit < 0) return;
-            combat_player_attack(targets[fight_target]);
-            fight_view = FIGHT_VIEW_WATCH;
-            return;
-        }
-        default: return;
     }
 }
 
-static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
-    int targets[COMBATANT_MAX];
-    int n = combat_targets(targets, COMBATANT_MAX);
-    int target = (fight_view == FIGHT_VIEW_ATTACK && n > 0) ? targets[fight_target % n] : -1;
-    Ability ability = chosen_ability();
-    if (fight_view == FIGHT_VIEW_CAST) {
-        n = combat_cast_targets(ability, targets, COMBATANT_MAX);
-        target = n > 0 ? targets[fight_target % n] : -1;
-    }
-    Technique tech = chosen_technique();
-    if (fight_view == FIGHT_VIEW_TECH) {
-        n = combat_tech_targets(tech, targets, COMBATANT_MAX);
-        target = n > 0 ? targets[fight_target % n] : -1;
-    }
-    fight_draw_set_ability(ability);
-    fight_draw_set_technique(tech);
-    fight_draw_overlay(r, font, fight_view, fight_cursor_x, fight_cursor_y, target);
-
+// What you carry to eat or drink, to pick from: in a fight, or walking about (eat_open).
+static void draw_food_list(SDL_Renderer* r, TTF_Font* font) {
     char status[192];
-    const char* labels[FIGHT_OPTION_COUNT] = { "Action", "Move", "Items", "Run" };
-    const Icon icons[FIGHT_OPTION_COUNT] = { ICON_LIGHTNING, ICON_MOVE, ICON_BAG, ICON_BOOT };
-    char psi[48] = "";
-    int at = 0;
-    if (technique_known_count() > 0)
-        at += snprintf(psi + at, sizeof(psi) - (size_t)at, "   Fatigue %d/%d", combat_player_fatigue(), combat_player_fatigue_max());
-    if (ability_known_count() > 0)
-        snprintf(psi + at, sizeof(psi) - (size_t)at, "   Psi %d/%d", combat_player_psi(), combat_player_psi_max());
-    int enabled[FIGHT_OPTION_COUNT];
-    for (int i = 0; i < FIGHT_OPTION_COUNT; i++) enabled[i] = fight_option_enabled(i);
-
-    switch (fight_view) {
-        case FIGHT_VIEW_MENU:
-            snprintf(status, sizeof(status), "Your turn.   B wait%s", psi);
-            fight_draw_grid(r, font, labels, icons, enabled, FIGHT_OPTION_COUNT, FIGHT_COLUMNS, fight_selected, status);
-            break;
-        case FIGHT_VIEW_ACTION: {
-            const char* acts[ACTION_COUNT] = { "Attack", "Special", "Psionics" };
-            const Icon pics[ACTION_COUNT] = { icon_for_weapon(gear_weapon()), ICON_STAR, ICON_MAGIC };
-            int ok[ACTION_COUNT];
-            for (int i = 0; i < ACTION_COUNT; i++) ok[i] = action_enabled(i);
-            snprintf(status, sizeof(status), "%s   %s back%s", weapon_def(gear_weapon())->name, back_key(), psi);
-            fight_draw_grid(r, font, acts, pics, ok, ACTION_COUNT, ACTION_COUNT, fight_action, status);
-            break;
-        }
-        case FIGHT_VIEW_PSI: {
-            Ability known[ABILITY_COUNT];
-            int count = known_abilities(known);
-            static char names[ABILITY_COUNT][32];
-            const char* rows[ABILITY_COUNT];
-            Icon pics[ABILITY_COUNT];
-            int ok[ABILITY_COUNT];
-            for (int i = 0; i < count; i++) {
-                snprintf(names[i], sizeof(names[i]), "%s %d", ability_def(known[i])->name, ability_cost(known[i]));
-                rows[i] = names[i];
-                pics[i] = icon_for_ability(known[i]);
-                ok[i] = combat_can_cast(known[i]) == CAST_OK;
-            }
-            CastCheck check = combat_can_cast(ability);
-            snprintf(status, sizeof(status), "%s%s",
-                     check == CAST_OK ? ability_def(ability)->blurb : cast_refusal(check), psi);
-            fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_ability, status);
-            break;
-        }
-        case FIGHT_VIEW_SPECIAL: {
-            Technique known[TECH_COUNT];
-            int count = known_techniques(known);
-            static char names[TECH_COUNT][32];
-            const char* rows[TECH_COUNT];
-            Icon pics[TECH_COUNT];
-            int ok[TECH_COUNT];
-            for (int i = 0; i < count; i++) {
-                snprintf(names[i], sizeof(names[i]), "%s %d%s", technique_def(known[i])->name,
-                         technique_def(known[i])->cost, technique_synergy(known[i]) ? " *" : "");
-                rows[i] = names[i];
-                pics[i] = icon_for_technique(known[i]);
-                ok[i] = combat_can_use(known[i]) == TECH_OK;
-            }
-            TechCheck check = combat_can_use(tech);
-            const TechniqueDef* td = technique_def(tech);
-            char why[96];
-            if (check != TECH_OK) snprintf(why, sizeof(why), "%s", tech_refusal(check));
-            else if (technique_synergy(tech) && !td->needs_synergy) snprintf(why, sizeof(why), "* %s", td->with);
-            else snprintf(why, sizeof(why), "%s", td->blurb);
-            snprintf(status, sizeof(status), "%s%s", why, psi);
-            fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_tech, status);
-            break;
-        }
-        case FIGHT_VIEW_ITEMS: {
-            Food have[FOOD_COUNT];
-            int count = carried_food(have);
-            static char names[FOOD_COUNT][40];
-            const char* rows[FOOD_COUNT];
-            Icon pics[FOOD_COUNT];
-            int ok[FOOD_COUNT];
-            for (int i = 0; i < count; i++) {
-                snprintf(names[i], sizeof(names[i]), "%s x%d", food_def(have[i])->name, food_carried(have[i]));
-                rows[i] = names[i];
-                pics[i] = icon_for_food(have[i]);
-                ok[i] = combat_food_helps(have[i]);
-            }
-            char what[64] = "";
-            if (count > 0) food_effect_text(have[fight_food < count ? fight_food : 0], what, sizeof(what));
-            snprintf(status, sizeof(status), "%s   %s back   HP %d/%d%s", what, back_key(),
-                     combat_fighter(0)->health, combat_fighter(0)->health_max, psi);
-            fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_food < count ? fight_food : 0, status);
-            break;
-        }
-        case FIGHT_VIEW_TECH:
-            snprintf(status, sizeof(status), "%s: %s   %s use   %s back", technique_def(tech)->name,
-                     technique_def(tech)->aim == TECH_AIM_AROUND ? "everyone marked" : "pick a target",
-                     use_key(), back_key());
-            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
-            break;
-        case FIGHT_VIEW_CAST:
-            snprintf(status, sizeof(status), "%s: pick a target   %s cast   %s back",
-                     ability_def(ability)->name, use_key(), back_key());
-            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
-            break;
-        case FIGHT_VIEW_MOVE:
-            snprintf(status, sizeof(status), "Where to?   %s go   %s back", use_key(), back_key());
-            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
-            break;
-        case FIGHT_VIEW_ATTACK:
-        {
-            int px[COMBAT_PATH_MAX], py[COMBAT_PATH_MAX];
-            int walk = target >= 0 ? combat_attack_path(target, px, py, COMBAT_PATH_MAX) : 0;
-            const char* what = weapon_def(gear_weapon())->shape == ATTACK_SWEEP
-                             ? (walk > 0 ? "Close in and sweep" : "Everything in reach")
-                             : (walk > 0 ? "Close in and strike" : "Pick a target");
-            snprintf(status, sizeof(status), "%s   %s strike   %s back", what, use_key(), back_key());
-        }
-            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, status);
-            break;
-        default:
-            fight_draw_menu(r, font, labels, NULL, enabled, 0, -1, combat_result() == COMBAT_ONGOING ? "" : "");
-            break;
+    Food have[FOOD_COUNT];
+    int count = carried_food(have);
+    static char names[FOOD_COUNT][40];
+    const char* rows[FOOD_COUNT];
+    Icon pics[FOOD_COUNT];
+    int ok[FOOD_COUNT];
+    for (int i = 0; i < count; i++) {
+        snprintf(names[i], sizeof(names[i]), "%s x%d", food_def(have[i])->name, food_carried(have[i]));
+        rows[i] = names[i];
+        pics[i] = icon_for_food(have[i]);
+        ok[i] = combat_food_helps(have[i]);
     }
+    char what[64] = "";
+    if (count > 0) food_effect_text(have[fight_food < count ? fight_food : 0], what, sizeof(what));
+    snprintf(status, sizeof(status), "%s   %s back", what, back_key());
+    fight_draw_grid(r, font, rows, pics, ok, count, FIGHT_LIST_COLUMNS, fight_food < count ? fight_food : 0, status);
+}
+
+/* Walking about, Tab or LB: something to eat or drink, there and then.
+   Returns 1 while the list is up (you stand still for it). */
+static int update_eat_list(const InputState* input) {
+    if (!eat_open) return 0;
+    Food have[FOOD_COUNT];
+    int n = carried_food(have);
+    if (input->menu_cancel || input->items || n == 0) { eat_open = 0; return 1; }
+    if (fight_food >= n) fight_food = 0;
+    fight_food = grid_step(fight_food, n, input);
+    if (input->menu_jump > 0 && input->menu_jump <= n) fight_food = input->menu_jump - 1;
+    if (!input->menu_confirm) return 1;
+    char said[96];
+    if (!combat_eat_walking(have[fight_food], said, sizeof(said))) { show_notice("You don't need that right now."); return 1; }
+    show_notice("%s", said);
+    save_write();
+    eat_open = 0;
+    return 1;
+}
+
+/* A quick slot used (0-9): its spell or special as if its own button were
+   pressed (it becomes the one ready), or its food eaten there and then. */
+static void use_quick(int s, InputState* q) {
+    int i, kind = quick_get(s, &i);
+    // Off the dial a spell or special is only made ready; a number key uses it too.
+    int dialed = q->quick_dialed;
+    switch (kind) {
+        case QUICK_SPELL:
+            ability_make_ready((Ability)i);
+            if (dialed) show_notice("%s ready.", ability_def((Ability)i)->name);
+            else q->spell = 1;
+            break;
+        case QUICK_SPECIAL:
+            technique_make_ready((Technique)i);
+            if (dialed) show_notice("%s ready.", technique_def((Technique)i)->name);
+            else q->special = 1;
+            break;
+        case QUICK_EAT:
+            if (!food_carried((Food)i)) { show_notice("No %s left.", food_def((Food)i)->name); break; }
+            if (!combat_food_helps((Food)i)) { show_notice("You don't need that right now."); break; }
+            if (screen == SCREEN_FIGHT) {
+                if (combat_player_free()) combat_player_eat((Food)i);
+            } else {
+                char said[96];
+                if (combat_eat_walking((Food)i, said, sizeof(said))) { show_notice("%s", said); save_write(); }
+            }
+            break;
+        default: show_notice("Quick slot %d is empty. Set it in the inventory.", (s + 1) % 10); break;
+    }
+}
+
+/* Drawing on foot comes in parts, so two players together can share one
+   view of the deck (main.c): the world once, what each of them has out on
+   it (their aim, their fight), then each one's own bars and menus on their
+   half. Alone, or split, it's all of it. */
+enum { PART_ALL, PART_WORLD, PART_OVERLAY, PART_UI };
+static int part = PART_ALL;
+#define DRAW_WORLD (part != PART_UI)
+#define DRAW_UI    (part == PART_ALL || part == PART_UI)
+
+static void draw_fight(SDL_Renderer* r, TTF_Font* font) {
+    if (first_person()) { if (DRAW_UI) { fight_draw_play_new(); fp_view_overlay(r, font, 1); } }
+    else if (part == PART_OVERLAY && combat_same_fight(0)) {
+        // The fight is player 1's too, already drawn: only where this one aims.
+        const Fighter* me = combat_fighter(0);
+        if (me && me->down == DOWN_NOT && fight_view == FIGHT_VIEW_PLAY)
+            fight_draw_aim(r, me->weapon, me->x, me->y, combat_player_aim_angle());
+    }
+    else if (DRAW_WORLD) fight_draw_overlay(r, font, fight_view);
+    if (!DRAW_UI) return;
+
+    const Fighter* you = combat_fighter(0);
+    char keys[160] = "";
+    if (fight_view == FIGHT_VIEW_PLAY) action_keys(keys, sizeof(keys), 1);
+    if (you) fight_draw_hud(r, font, you->health, you->health_max, you->fatigue, you->fatigue_max,
+                            you->psi, you->psi_max, keys);
+
+    if (fight_view == FIGHT_VIEW_ITEMS) draw_food_list(r, font);
+}
+
+// Walking about: where you aim, and fatigue and psi while they come back.
+static void draw_on_foot(SDL_Renderer* r, TTF_Font* font) {
+    if (DRAW_WORLD && aim_on && !first_person()) fight_draw_aim(r, gear_weapon(), player.x, player.y, aim_angle);   // the sight shows it there
+    if ((part == PART_ALL || part == PART_WORLD) && !first_person()) fight_draw_drop_icons(r);
+    if (!DRAW_UI) return;
+    int fat = combat_player_fatigue(), fat_max = combat_player_fatigue_max();
+    int psi = combat_player_psi(), psi_max = combat_player_psi_max();
+    if (fat < fat_max || psi < psi_max)
+        fight_draw_hud(r, font, world.player.health, stat_health_max(), fat, fat_max, psi, psi_max, "");
 }
 
 /* ---- your character ---- */
@@ -2694,11 +2851,22 @@ static void draw_broker(SDL_Renderer* r, TTF_Font* font) {
 
 /* ---- an Order hall: its teachers sell what they know ---- */
 
+// What the teachers have: every ability but the recordings, in order. Returns how many.
+static int order_stock(Ability out[ABILITY_COUNT]) {
+    int n = 0;
+    for (int a = 0; a < ABILITY_COUNT; a++)
+        if (!ability_def((Ability)a)->recording) out[n++] = (Ability)a;
+    return n;
+}
+
 static void update_order(const InputState* input) {
-    if (input->menu_up)   order_selected = (order_selected - 1 + ABILITY_COUNT) % ABILITY_COUNT;
-    if (input->menu_down) order_selected = (order_selected + 1) % ABILITY_COUNT;
+    Ability stock[ABILITY_COUNT];
+    int n = order_stock(stock);
+    if (order_selected >= n) order_selected = 0;
+    if (input->menu_up)   order_selected = (order_selected - 1 + n) % n;
+    if (input->menu_down) order_selected = (order_selected + 1) % n;
     if (!input->menu_confirm) return;
-    Ability a = (Ability)order_selected;
+    Ability a = stock[order_selected];
     if (ability_known(a))     show_notice("You already know %s.", ability_def(a)->name);
     else if (ability_buy(a))  show_notice("You learned %s. It costs psi to use in a fight.", ability_def(a)->name);
     else                      show_notice("Not enough credits.");
@@ -2709,29 +2877,33 @@ static void draw_order(SDL_Renderer* r, TTF_Font* font) {
     static char labels[ABILITY_COUNT][112];
     const char* rows[ABILITY_COUNT];
     Icon icons[ABILITY_COUNT];
-    for (int a = 0; a < ABILITY_COUNT; a++) {
-        const AbilityDef* d = ability_def((Ability)a);
+    Ability stock[ABILITY_COUNT];
+    int n = order_stock(stock);
+    if (order_selected >= n) order_selected = 0;
+    for (int i = 0; i < n; i++) {
+        Ability a = stock[i];
+        const AbilityDef* d = ability_def(a);
         char price[16];
         snprintf(price, sizeof(price), "%d cr", d->price);
         // A narrow view leaves the blurb out of the row: the chosen one's is above.
         if (ui_narrow())
-            snprintf(labels[a], sizeof(labels[a]), "%-9s %-9s %2d psi  %7s", d->name,
-                     SKILL_SHORT[d->skill - SKILL_ELEMENTAL], ability_cost((Ability)a),
-                     ability_known((Ability)a) ? "known" : price);
+            snprintf(labels[i], sizeof(labels[i]), "%-15s %-9s %2d psi  %7s", d->name,
+                     SKILL_SHORT[d->skill - SKILL_ELEMENTAL], ability_cost(a),
+                     ability_known(a) ? "known" : price);
         else
-            snprintf(labels[a], sizeof(labels[a]), "%-9s %-9s %2d psi  %-40s %7s", d->name,
-                     SKILL_SHORT[d->skill - SKILL_ELEMENTAL], ability_cost((Ability)a), d->blurb,
-                     ability_known((Ability)a) ? "known" : price);
-        rows[a] = labels[a];
-        icons[a] = icon_for_ability(a);
+            snprintf(labels[i], sizeof(labels[i]), "%-15s %-9s %2d psi  %-40s %7s", d->name,
+                     SKILL_SHORT[d->skill - SKILL_ELEMENTAL], ability_cost(a), d->blurb,
+                     ability_known(a) ? "known" : price);
+        rows[i] = labels[i];
+        icons[i] = icon_for_ability(a);
     }
     char title[96], footer[96];
     snprintf(title, sizeof(title), "Order Hall - %s", station_map_area_name(player.x, player.y));
     snprintf(footer, sizeof(footer), "You have %d cr. Psi refills after every fight; yours is %d.",
              credits_get(), stat_psi_max());
     const char* intro[2] = { "\"Anyone can learn. Few practise. Practice is what makes it cheap.\"",
-                             ability_def((Ability)order_selected)->blurb };
-    draw_list_screen_icons(r, font, title, intro, ui_narrow() ? 2 : 1, rows, icons, ABILITY_COUNT, order_selected, footer);
+                             ability_def(stock[order_selected])->blurb };
+    draw_list_screen_icons(r, font, title, intro, ui_narrow() ? 2 : 1, rows, icons, n, order_selected, footer);
 }
 
 /* ---- a mercenary's training: special attacks ---- */
@@ -2910,14 +3082,14 @@ void update_station_mode(const InputState* input) {
             arrival_kind = ARRIVE_WAIT;
             start_fade("Time passes...");
         } else if (answer < 0) {
-            show_notice("Player %d would rather not wait.", 2 - session_current());
+            show_notice("Player %d would rather not wait.", skip_no_by + 1);
         }
     }
 
     // F2: decorate mode, which stops everything and takes the mouse.
     if (decorate_mode_take_toggle()) {
         if (decorate_mode_is_open()) { decorate_mode_close(); people_set_editing(0); }
-        else if (screen == SCREEN_NONE && !station_map_is_cave() && !home_deco_is_open()) { people_set_editing(1); decorate_mode_open(); }
+        else if (screen == SCREEN_NONE && !station_map_is_away() && !home_deco_is_open()) { people_set_editing(1); decorate_mode_open(); }
     }
     if (decorate_mode_is_open()) {
         decorate_mode_update();
@@ -2947,12 +3119,12 @@ void update_station_mode(const InputState* input) {
     /* People about their day; still while the game waits on you, and in a
        fight. Split screen: each station's once a frame, whoever is on it
        (people.c); the stories' extras once a frame, in the first update. */
-    if (screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_cave())
+    if (screen != SCREEN_PAUSE && screen != SCREEN_FIGHT && !station_map_is_away())
         people_motion_update(dt, player.x, player.y, talk_person());
     if (world_turn) story_tick(dt);   // a story's extras, off and gone
 
     // A passenger at your heels; trouble waiting where a job takes you.
-    if (!station_map_is_cave() && screen != SCREEN_FIGHT) {
+    if (!station_map_is_away() && screen != SCREEN_FIGHT) {
         char said[200];
         job_on_station(station_map_current(), player.x, player.y, said, sizeof(said));
         if (said[0]) { show_notice("%s", said); save_write(); }
@@ -2964,7 +3136,7 @@ void update_station_mode(const InputState* input) {
     }
 
     // A refiner on this station finishing: said once, wherever you are on it.
-    if (!station_map_is_cave()) {
+    if (!station_map_is_away()) {
         int st = station_map_current(), done = refine_take_finished(st);
         if (done >= 0) {
             const Building* bd = station_map_building_in(st, done);
@@ -2985,6 +3157,34 @@ void update_station_mode(const InputState* input) {
         }
     }
 
+    {   // your effects go with you, and a spell in your hands turns with you
+        float px, py;
+        walker_position(&player, &px, &py);
+        fight_draw_you_at(px, py, aim_on ? aim_angle : combat_facing_angle(player.facing));
+        fight_draw_drops();   // what the fallen left, glinting where it lies
+        // Walk over it to pick it up, in a fight or out of one.
+        char said[96];
+        if (!station_mode_is_paused() && (screen == SCREEN_NONE || screen == SCREEN_FIGHT)) {
+            if (loot_pick_up(px, py, said, sizeof(said)) > 0) save_write();
+            if (said[0]) show_notice("%s", said);
+        }
+    }
+    // Fatigue and psi come back on every screen but the pause menu (a fight keeps its own).
+    if (!station_mode_is_paused()) combat_tick_at(SDL_GetTicks());
+
+    // Quick slots: anything newly learned gets one; the dial shows while LB is held.
+    quick_sync();
+    dial_open = input->dial_open && (screen == SCREEN_NONE || screen == SCREEN_FIGHT ||
+                                     screen == SCREEN_INVENTORY || screen == SCREEN_ABILITIES);
+    dial_pick = input->dial_pick;
+    InputState quick_in;
+    if (input->quick && !station_mode_is_paused() && !eat_open && fight_view == FIGHT_VIEW_PLAY &&
+        (screen == SCREEN_NONE || screen == SCREEN_FIGHT)) {
+        quick_in = *input;
+        use_quick(input->quick - 1, &quick_in);
+        input = &quick_in;
+    }
+
     switch (screen) {
         case SCREEN_NONE:
             // ESC raises both pause and cancel; while walking it pauses.
@@ -2992,6 +3192,13 @@ void update_station_mode(const InputState* input) {
                 pause_from = SCREEN_NONE;
                 screen = SCREEN_PAUSE;
                 pause_selected = PAUSE_RESUME;
+                return;
+            }
+            if (update_eat_list(input)) return;
+            if (input->items) {
+                // Something to eat or drink, any time, not just in a fight.
+                if (food_carried_total() == 0) show_notice("Nothing to eat or drink.");
+                else { eat_open = 1; fight_food = 0; }
                 return;
             }
             update_walking(input, dt);
@@ -3007,10 +3214,20 @@ void update_station_mode(const InputState* input) {
 
         case SCREEN_INVENTORY: {
             int changed = 0, look = 0;
+            { float fx_, fy_; player_spot(&fx_, &fy_); inventory_set_feet(fx_, fy_); }
             if (!inventory_update(input, &changed, &look)) screen = SCREEN_PAUSE;
             if (look) { screen = SCREEN_OUTFIT; outfit_open(); }
             if (changed) save_write();
             const char* said = inventory_message();
+            if (said) show_notice("%s", said);
+            return;
+        }
+
+        case SCREEN_ABILITIES: {
+            int changed = 0;
+            if (!abilities_menu_update(input, &changed)) screen = SCREEN_PAUSE;
+            if (changed) save_write();
+            const char* said = abilities_menu_message();
             if (said) show_notice("%s", said);
             return;
         }
@@ -3035,14 +3252,6 @@ void update_station_mode(const InputState* input) {
             return;
         }
 
-        case SCREEN_LOOT: {
-            int acted = input->menu_confirm;
-            if (!loot_update(input)) { screen = SCREEN_NONE; loot_clear(); acted = 1; }
-            const char* said = loot_message();
-            if (said) show_notice("%s", said);
-            if (acted) save_write();   // what you took, kept
-            return;
-        }
         case SCREEN_POST:
             if (input->menu_cancel) {
                 if (post_reading >= 0) { post_reading = -1; return; }   // back to the list
@@ -3177,7 +3386,6 @@ void update_station_mode(const InputState* input) {
 
 // What the player would use by pressing interact right now, or 0.
 static int describe_ahead(char* out, size_t size) {
-    if (player.moving) return 0;
 
     int fx, fy;
     piece_ahead(&fx, &fy);
@@ -3204,6 +3412,12 @@ static int describe_ahead(char* out, size_t size) {
         return 1;
     }
 
+    const StationPortal* portal = portal_ahead(fx, fy);
+    if (portal) {
+        describe_portal(portal, out, size);
+        return 1;
+    }
+
     int refiner = station_map_refiner_at(fx, fy);
     if (refiner >= 0) {
         int st = station_map_current(), left = refine_waiting(st, refiner), ready = refine_ready(st, refiner);
@@ -3224,6 +3438,15 @@ static int describe_ahead(char* out, size_t size) {
     if (is_trash_bin(fx, fy)) {
         snprintf(out, size, "Search the trash can");
         return 1;
+    }
+    {
+        int body = loot_body_at(fx, fy);
+        if (body < 0) body = loot_body_at(player.x, player.y);
+        if (body >= 0) {
+            const char* who = foe_def((FoeKind)foe_get(loot_body_foe(body))->kind)->name;
+            snprintf(out, size, "Search the %c%s", tolower((unsigned char)who[0]), who + 1);
+            return 1;
+        }
     }
     int pile = scrap_facing(fx, fy);
     if (pile >= 0) {
@@ -3271,6 +3494,12 @@ static int describe_ahead(char* out, size_t size) {
 static void describe_location(char* out, size_t size) {
     if (station_map_is_cave()) {
         snprintf(out, size, station_map_cave_cursed() ? "An alien asteroid" : "A hollow asteroid");
+        return;
+    }
+    if (station_map_is_deep()) {
+        char where[96];
+        deep_describe(where, sizeof(where));
+        snprintf(out, size, "%s - %s", geo_station(world.player.station)->name, where);
         return;
     }
     const char* station = geo_station(station_map_current())->name;
@@ -3426,6 +3655,35 @@ static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
     if (preview) draw_row_preview(r, preview_row, own_hull);
 }
 
+static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font);
+
+int station_mode_merge_spot(float* x, float* y) {
+    if (!on_deck || fp_on || decorate_mode_is_open() || home_deco_is_open() || nap_active() ||
+        fade != FADE_NONE || screen == SCREEN_TALK) return 0;
+    walker_position(&player, x, y);
+    return 1;
+}
+
+void draw_station_mode_world(SDL_Renderer* renderer, TTF_Font* font) {
+    part = PART_WORLD;
+    draw_station_mode(renderer, font);
+    part = PART_ALL;
+}
+
+void draw_station_mode_overlay(SDL_Renderer* renderer, TTF_Font* font) {
+    part = PART_OVERLAY;
+    station_draw_follow(&player);   // the shared view's corner, as player 1's
+    if (screen == SCREEN_FIGHT || (screen == SCREEN_PAUSE && pause_from == SCREEN_FIGHT)) draw_fight(renderer, font);
+    else if (screen == SCREEN_NONE) { draw_usable_marks(renderer); draw_on_foot(renderer, font); }
+    part = PART_ALL;
+}
+
+void draw_station_mode_ui(SDL_Renderer* renderer, TTF_Font* font) {
+    part = PART_UI;
+    draw_station_ui(renderer, font);
+    part = PART_ALL;
+}
+
 void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
     SDL_SetRenderDrawColor(renderer, 8, 8, 12, 255);
     SDL_RenderClear(renderer);
@@ -3454,7 +3712,8 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         static Walker other_walk[SESSION_PLAYERS];
         static Appearance other_look[SESSION_PLAYERS];
         static int other_bed[SESSION_PLAYERS];
-        for (int who = 0; who < session_players(); who++) {
+        for (int who = 0; who < SESSION_PLAYERS; who++) {
+        if (!session_present(who)) continue;
             if (who == me || !*(int*)session_var_for(who, &on_deck)) continue;
             if (station_map_current_for(who) != map) continue;
             other_walk[n] = *(Walker*)session_var_for(who, &player);
@@ -3463,8 +3722,15 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             n++;
         }
         station_draw_set_others(other_walk, other_look, other_bed, n);
+        fp_others = other_walk; fp_looks = other_look; fp_other_count = n;
     }
-    station_draw_world(renderer, font, &player);
+    if (first_person()) {
+        float px, py;
+        walker_position(&player, &px, &py);
+        fp_view_draw(renderer, px, py, fp_yaw, fp_pitch, fp_others, fp_looks, fp_other_count);
+    } else {
+        station_draw_world(renderer, font, &player);
+    }
     if (decorate_mode_is_open()) {
         decorate_mode_draw(renderer, font);
         return;
@@ -3473,7 +3739,16 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         home_deco_draw(renderer, font);
         return;
     }
+    if (part == PART_WORLD) {
+        // Shared: what this player has out on the deck; the rest goes on their half.
+        if (screen == SCREEN_FIGHT || (screen == SCREEN_PAUSE && pause_from == SCREEN_FIGHT)) draw_fight(renderer, font);
+        else if (screen == SCREEN_NONE) { draw_usable_marks(renderer); draw_on_foot(renderer, font); }
+        return;
+    }
+    draw_station_ui(renderer, font);
+}
 
+static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
     char location[160];
     describe_location(location, sizeof(location));
 
@@ -3481,25 +3756,28 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         station_draw_top_bar(renderer, font, location);
         draw_fight(renderer, font);
     } else if (screen == SCREEN_PAUSE) {
-        if (pause_from == SCREEN_FIGHT) fight_draw_overlay(renderer, font, FIGHT_VIEW_WATCH, 0, 0, -1);
+        if (part == PART_ALL && pause_from == SCREEN_FIGHT && !first_person()) fight_draw_overlay(renderer, font, FIGHT_VIEW_PLAY);
         station_draw_top_bar(renderer, font, location);
         char flight[40];
         snprintf(flight, sizeof(flight), "Flight computer: %s", flight_model_name());
-        const char* coop = session_players() < 2 ? "Player 2: join"
-                         : pause_both_by >= 0    ? "Pause both: on" : "Pause both: off";
-        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Wait", "Inventory", "Journal", "Character", flight,
+        const char* coop = session_current() == 0 && !session_present(1) ? "Player 2: join"
+                         : pause_both_by >= 0 ? "Pause both: on" : "Pause both: off";
+        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Wait", "Inventory", "Abilities", "Journal", "Character", flight,
                                                     "Flight controls", coop,
                                                     session_current() > 0 ? "Leave" : "Exit Game" };
-        static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_RELOAD, ICON_BAG, ICON_NOTEPAD, ICON_HELMET,
+        static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_RELOAD, ICON_BAG, ICON_MAGIC, ICON_NOTEPAD, ICON_HELMET,
                                                         ICON_ROCKET, ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, options, icons, PAUSE_OPTION_COUNT, pause_selected);
         controls_menu_draw(renderer, font);
     } else if (screen == SCREEN_NONE) {
-        if (!nap_active()) draw_usable_marks(renderer);
+        if (first_person()) fp_view_overlay(renderer, font, 0);
+        else if (!nap_active() && part == PART_ALL) draw_usable_marks(renderer);
         station_draw_top_bar(renderer, font, location);
         char prompt[96];
         if (!nap_active() && describe_ahead(prompt, sizeof(prompt)))
             station_draw_prompt(renderer, font, prompt, VIEW_HEIGHT - 140);
+        if (!nap_active()) draw_on_foot(renderer, font);
+        if (eat_open) draw_food_list(renderer, font);
     } else {
         // Not in a conversation: there the faces are the point (emote.h).
         if (screen != SCREEN_TALK) station_draw_dim(renderer);
@@ -3512,6 +3790,7 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_CHARACTER: draw_character(renderer, font); break;
             case SCREEN_INVENTORY: inventory_draw(renderer, font); break;
             case SCREEN_OUTFIT:    outfit_draw(renderer, font); break;
+            case SCREEN_ABILITIES: abilities_menu_draw(renderer, font); break;
             case SCREEN_BARTER: {
                 char title[96];
                 snprintf(title, sizeof(title), "%s", here_name(open_dest));
@@ -3519,7 +3798,6 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
                 barter_draw(renderer, font, title);
                 break;
             }
-            case SCREEN_LOOT:   loot_draw(renderer, font); break;
             case SCREEN_POST:   draw_post(renderer, font); break;
             case SCREEN_ASCENSION: draw_ascension(renderer, font); break;
             case SCREEN_BROKER: draw_broker(renderer, font); break;
@@ -3546,6 +3824,7 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         station_draw_prompt(renderer, font, notice, VIEW_HEIGHT - 220);
 
     draw_nap(renderer, font);
+    if (dial_open) abilities_draw_dial(renderer, dial_pick);
 
     // Fast travel: black over everything, with where you are going on it
     // while it is dark enough to read.
@@ -3581,15 +3860,22 @@ SESSION_STATE(station_mode,
     SESSION_VAR(board_cursor)
     SESSION_VAR(board_district)
     SESSION_VAR(fight_view)
-    SESSION_VAR(wait_queued)
-    SESSION_VAR(fight_selected)
-    SESSION_VAR(fight_cursor_x)
-    SESSION_VAR(fight_cursor_y)
-    SESSION_VAR(fight_target)
-    SESSION_VAR(fight_ability)
-    SESSION_VAR(fight_tech)
     SESSION_VAR(fight_food)
-    SESSION_VAR(fight_action)
+    SESSION_VAR(foot_queued)
+    SESSION_VAR(foot_ready_in)
+    SESSION_VAR(foot_cast)
+    SESSION_VAR(eat_open) SESSION_VAR(dial_open) SESSION_VAR(dial_pick)
+    SESSION_VAR(foot_cast_left)
+    SESSION_VAR(mouse_aims)
+    SESSION_VAR(last_mouse_x)
+    SESSION_VAR(last_mouse_y)
+    SESSION_VAR(mouse_moved_at)
+    SESSION_VAR(aim_on)
+    SESSION_VAR(aim_angle)
+    SESSION_VAR(fp_yaw)
+    SESSION_VAR(fp_pitch)
+    SESSION_VAR(fp_map)
+    SESSION_VAR(fp_on)
     SESSION_VAR(regen_from)
     SESSION_VAR(order_selected)
     SESSION_VAR(training_selected)
@@ -3671,6 +3957,11 @@ SESSION_STATE(station_mode,
    and opens one screen as the player would, from where they stand on the
    current station. Returns 0 once past the last, and names the step in
    `label`. Used by test programs, not the game. */
+void station_mode_dev_where(int* x, int* y, int* moving) { *x = player.x; *y = player.y; *moving = player.moving; }
+void station_mode_dev_spot(float* x, float* y) { walker_position(&player, x, y); }
+void station_mode_dev_look(float yaw) { fp_yaw = yaw; fp_map = station_map_current(); }
+void station_mode_dev_put(int x, int y) { walker_place(&player, x, y, player.facing); }
+
 int station_mode_dev_tour(int i, char* label, int label_size) {
     close_screens();
     int n = 0;
@@ -3695,6 +3986,42 @@ int station_mode_dev_tour(int i, char* label, int label_size) {
     TOUR("broker", broker_selected = 0; screen = SCREEN_BROKER)
     TOUR("ascension", screen = SCREEN_ASCENSION)
     TOUR("dev_give", build_give(); screen = SCREEN_DEV_GIVE)
+    // In front of a station's first underway door, facing it.
+    TOUR("underway_door", {
+        const StationPortal* g = station_map_find_portal(station_map_current(), PORTAL_GATE, 0, 0);
+        if (g) { walker_place(&player, g->front_x, g->front_y, (Facing)g->face); remember_position(); }
+    })
+    // Each of the five underways' first floor, by station and passage.
+    for (int st = 0, k = 0; st < GEO_STATION_COUNT; st++)
+        for (int pass = 0; pass < station_map_passage_count_in(st); pass++, k++) {
+            char name[32];
+            snprintf(name, sizeof(name), "underway_%d", k);
+            TOUR(name, {
+                int x, y, face; char why[96];
+                deep_drop();
+                if (deep_enter(st, pass, 0, &x, &y, &face, why, sizeof(why))) {
+                    walker_place(&player, x, y, (Facing)face);
+                    on_deck = 1;
+                }
+            })
+        }
+    // Down there: in front of the hatch, the teleporter, the way up, the far door.
+    TOUR("underway_hatch", {
+        const StationPortal* g = station_map_find_portal(station_map_current(), PORTAL_HATCH, -1, -1);
+        if (g) walker_place(&player, g->front_x, g->front_y, (Facing)g->face);
+    })
+    TOUR("underway_teleport", {
+        const StationPortal* g = station_map_find_portal(station_map_current(), PORTAL_TELEPORT, -1, -1);
+        if (g) walker_place(&player, g->front_x, g->front_y, (Facing)g->face);
+    })
+    TOUR("underway_up", {
+        const StationPortal* g = station_map_find_portal(station_map_current(), PORTAL_UP, -1, -1);
+        if (g) walker_place(&player, g->front_x, g->front_y, (Facing)g->face);
+    })
+    TOUR("underway_far_door", {
+        const StationPortal* g = station_map_find_portal(station_map_current(), PORTAL_EXIT, -1, 1);
+        if (g) walker_place(&player, g->front_x, g->front_y, (Facing)g->face);
+    })
     // Every counter on the station, one of each kind.
     int seen = 0;
     for (int b = 0; b < station_map_building_count(); b++) {
@@ -3725,7 +4052,7 @@ int station_mode_dev_tour(int i, char* label, int label_size) {
             }
         if (!placed) continue;
         TOUR("fight", if (combat_try_start(player.x, player.y, player.facing)) {
-                 screen = SCREEN_FIGHT; fight_view = FIGHT_VIEW_MENU; wait_queued = 0; fight_selected = FIGHT_ACTION; })
+                 screen = SCREEN_FIGHT; fight_view = FIGHT_VIEW_PLAY; })
         break;
     }
     #undef TOUR

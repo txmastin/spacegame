@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "render.h"
 #include "arms.h"
 #include "shipfx.h"
@@ -20,7 +21,9 @@
 #include "hull_shape.h"
 #include <math.h>
 
+#ifndef M_PI
 #define M_PI 3.1415926535
+#endif
 
 // Stars live in one screen-sized tile that repeats forever. Scrolling the tile
 // by a fraction of the camera gives parallax; wrapping makes the field endless.

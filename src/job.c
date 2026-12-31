@@ -1,4 +1,5 @@
 #include "job.h"
+#include "deep.h"
 #include "story.h"
 #include "daily.h"
 #include "people.h"
@@ -63,6 +64,8 @@ static void where(int p, char* out, int size) {
 }
 
 static const char* passage_name(int station, int group) {
+    int passage = deep_passage_of_group(group);
+    if (passage >= 0) return station_map_passage_name_in(station, passage);
     for (int i = 0; i < foe_count(); i++) {
         const Foe* f = foe_get(i);
         if (f->station == station && f->group == group)
@@ -71,16 +74,7 @@ static const char* passage_name(int station, int group) {
     return "the tunnels";
 }
 
-// How many of a group, of the same kind as `kind`, are up and about.
 static int foe_family(int kind);
-static int group_alive(int station, int group, int kind) {
-    int n = 0;
-    for (int i = 0; i < foe_count(); i++) {
-        const Foe* f = foe_get(i);
-        if (f->station == station && f->group == group && f->alive && foe_family(f->kind) == foe_family(kind)) n++;
-    }
-    return n;
-}
 
 static const char* foe_plural(int kind) {
     switch (kind) {
@@ -163,33 +157,45 @@ static int foe_family(int kind) {
     return kind == FOE_THUG ? 1 : 0;
 }
 
-/* A foe group on the giver's station, and a kind of foe in it, with some of
-   them still up; not already somebody's job. Returns the group, -1 if none;
-   `kind` the strongest of that kind there, which names the job. */
+/* A passage on the giver's station, and a kind of trouble that lives under
+   it (deep.c), not already somebody's job. Returns the group the passage's
+   floors count as, -1 if none; `kind` the strongest of that kind there on
+   the first floor, which names the job. */
 static int pick_group(int station, int* kind) {
-    int groups[FOE_MAX], families[FOE_MAX], n = 0;
-    for (int i = 0; i < foe_count(); i++) {
-        const Foe* f = foe_get(i);
-        if (f->station != station || !f->alive || f->group == FOE_GROUP_AMBUSH) continue;
-        int fam = foe_family(f->kind), seen = 0;
-        for (int k = 0; k < n; k++) if (groups[k] == f->group && families[k] == fam) seen = 1;
-        for (int j = 0; j < JOB_MAX && !seen; j++)
-            if (world.jobs[j].state != JOB_FREE && world.jobs[j].kind == JOB_CULL &&
-                world.jobs[j].station == station && world.jobs[j].group == f->group &&
-                foe_family(world.jobs[j].foe_kind) == fam) seen = 1;
-        if (seen) continue;
-        groups[n] = f->group;
-        families[n++] = fam;
+    int groups[32], families[32], strongest[32], n = 0;
+    for (int p = 0; p < station_map_passage_count_in(station); p++) {
+        int kinds[8], k = deep_passage_kinds(station, p, kinds, 8);
+        int group = deep_group_of_passage(p);
+        for (int i = 0; i < k && n < 32; i++) {
+            int fam = foe_family(kinds[i]), seen = -1;
+            for (int j = 0; j < n; j++) if (groups[j] == group && families[j] == fam) seen = j;
+            if (seen >= 0) {
+                if (foe_def((FoeKind)kinds[i])->tier > foe_def((FoeKind)strongest[seen])->tier) strongest[seen] = kinds[i];
+                continue;
+            }
+            int taken = 0;
+            for (int j = 0; j < JOB_MAX; j++)
+                if (world.jobs[j].state != JOB_FREE && world.jobs[j].kind == JOB_CULL &&
+                    world.jobs[j].station == station && world.jobs[j].group == group &&
+                    foe_family(world.jobs[j].foe_kind) == fam) taken = 1;
+            if (taken) continue;
+            groups[n] = group; families[n] = fam; strongest[n] = kinds[i]; n++;
+        }
     }
     if (n == 0) return -1;
     int pick = daily_roll(n);
-    *kind = -1;
-    for (int i = 0; i < foe_count(); i++) {
-        const Foe* f = foe_get(i);
-        if (f->station != station || f->group != groups[pick] || foe_family(f->kind) != families[pick]) continue;
-        if (*kind < 0 || foe_def((FoeKind)f->kind)->tier > foe_def((FoeKind)*kind)->tier) *kind = f->kind;
-    }
+    *kind = strongest[pick];
     return groups[pick];
+}
+
+void job_tunnels_closed(void) {
+    // Old saves: a cull's group was its tunnel's first spawn line, these.
+    static const signed char OLD_PASSAGE[5] = { 0, 1, 0, 1, 0 };
+    for (int j = 0; j < JOB_MAX; j++) {
+        Job* job = &world.jobs[j];
+        if (job->state == JOB_FREE || job->kind != JOB_CULL) continue;
+        if (job->group >= 0 && job->group < 5) job->group = (signed char)deep_group_of_passage(OLD_PASSAGE[job->group]);
+    }
 }
 
 /* Beds free in `station`'s hostel, less those promised to passengers on
@@ -285,8 +291,7 @@ static int post(int district) {
             job->group = (signed char)group;
             job->foe_kind = (signed char)kind;
             // Thin them out: a handful, not every last one.
-            int alive = group_alive(g->station, group, kind), want = 3 + daily_roll(4);
-            job->needed = (short)(want < alive ? want : alive);
+            job->needed = (short)(3 + daily_roll(4));
             static const int PAY_BY_TIER[] = { 60, 60, 160, 420, 420, 600 };
             int tier = foe_def((FoeKind)kind)->tier;
             job->reward = PAY_BY_TIER[tier < 0 ? 0 : tier > 5 ? 5 : tier] + 15 * job->needed;
@@ -552,7 +557,10 @@ void job_foe_down(int foe) {
     for (int j = 0; j < JOB_MAX; j++) {
         Job* job = &world.jobs[j];
         if (job->state != JOB_ACTIVE || job->kind != JOB_CULL) continue;
-        if (job->station != f->station || job->group != f->group) continue;
+        // Down in the underways, it is the passage above that counts.
+        int station = f->station, group = f->group;
+        if (station >= STATION_MAP_DEEP) { station = deep_station_of_map(station); group = deep_group_of_passage(deep_passage()); }
+        if (job->station != station || job->group != group) continue;
         if (foe_family(f->kind) != foe_family(job->foe_kind)) continue;   // the vent rats don't count for the robots
         if (++job->killed >= job->needed) {
             journal_add("That's %d of the %s down in the %s. Time to tell %s.", job->needed,

@@ -933,8 +933,7 @@ void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
     SDL_Rect bg_rect = { 0, 0, max_width + STATION_PAD * 4,
                          pitch * (count + 1) + STATION_PAD * 3 };
     // Centre it on the play area rather than anchoring to a corner.
-    int screen_w = 0, screen_h = 0;
-    SDL_GetRendererOutputSize(renderer, &screen_w, &screen_h);
+    int screen_w = VIEW_WIDTH, screen_h = VIEW_HEIGHT;   // the view's, not the window's
     bg_rect.x = (screen_w - bg_rect.w) / 2;
     bg_rect.y = (screen_h - bg_rect.h) / 2;
 

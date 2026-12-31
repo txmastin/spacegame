@@ -1,6 +1,7 @@
 #include "scrap.h"
 #include "decor.h"
 #include "gear.h"
+#include "psionics.h"
 #include "station_map.h"
 #include "world.h"
 
@@ -146,6 +147,44 @@ void scrap_place_cave(unsigned seed, int threat, int hideout) {
     station_map_set_current(was);
 }
 
+void scrap_place_deep(int map, unsigned seed, int tier) {
+    scrap_remove_station(map);
+    rng = seed ^ 0xDEE9u;
+    int was = station_map_current();
+    station_map_set_current(map);
+    int rooms = station_map_room_count_in(map);
+    const StationPortal* hatch = station_map_find_portal(map, PORTAL_HATCH, -1, -1);
+    for (int i = 1; i < rooms; i++) {
+        int x0, y0, x1, y1;
+        station_map_room_in(map, i, &x0, &y0, &x1, &y1);
+        // The hatch's room keeps something better: what they were guarding.
+        int stash = hatch && hatch->x >= x0 && hatch->x <= x1 && hatch->y >= y0 && hatch->y <= y1;
+        int want = stash ? 2 : roll(100) < 55;
+        int w = x1 - x0 + 3, h = y1 - y0 + 3, start = roll(w * h);
+        for (int k = 0; k < w * h && want > 0; k++) {
+            int c = (start + k) % (w * h), x = x0 - 1 + c % w, y = y0 - 1 + c / w;
+            if (container_at(x, y) < 0 || scrap_at_tile(x, y) >= 0) continue;
+            if (!add(map, x, y, tier + (stash && want == 2), -1)) break;
+            want--;
+        }
+    }
+    station_map_set_current(was);
+}
+
+void scrap_remove_outside_districts(void) {
+    ScrapRecord* s = &world.scrap;
+    int kept = 0;
+    for (int i = 0; i < s->count; i++) {
+        const ScrapPile* p = &s->piles[i];
+        if (p->station >= 0 && p->station < GEO_STATION_COUNT &&
+            station_map_district_at_in(p->station, p->x, p->y) < 0)
+            continue;   // in the old tunnels
+        s->piles[kept++] = *p;
+    }
+    for (int i = kept; i < s->count; i++) memset(&s->piles[i], 0, sizeof(s->piles[i]));
+    s->count = kept;
+}
+
 int scrap_at_tile(int x, int y) {
     int ax, ay;
     if (station_map_decor_at(x, y, DECOR_PROP, &ax, &ay) < 0) return -1;
@@ -172,6 +211,8 @@ int scrap_full(int i, int today) {
     if (p->station >= GEO_STATION_COUNT) return 0;
     return today - p->searched_day >= SCRAP_REFILL_DAYS;
 }
+
+#define RECORDING_CHANCE 12   // in a hundred, a cave pile searched
 
 int scrap_search(int i, int today, char* out, int size) {
     out[0] = '\0';
@@ -206,5 +247,16 @@ int scrap_search(int i, int today, char* out, int size) {
                         count, salvage_def(found[k])->name);
     }
     if (len < size) snprintf(out + len, (size_t)(size - len), ".");
+    /* Out in the wrecks, now and then, a psionic recording someone left:
+       played through, it teaches what no Order hall does. */
+    if (p->station >= GEO_STATION_COUNT && rand() % 100 < RECORDING_CHANCE) {
+        Ability a = ability_unknown_recording();
+        if (a != ABILITY_COUNT) {
+            ability_learn(a);
+            // Said instead of the salvage (still in your pack): a notice has room for one thing.
+            snprintf(out, (size_t)size, "In the %s, with the salvage: a psionic recording. You learn %s.",
+                     scrap_noun(i), ability_def(a)->name);
+        }
+    }
     return got;
 }

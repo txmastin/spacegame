@@ -40,7 +40,14 @@ static const unsigned char DISTRICT_PALETTE[GEO_DISTRICT_COUNT] = {
 
 static int palette = PAL_FLEET;   // for whatever is being drawn now
 
+// The five underways' palettes and decks (station_map.h's DEEP_STYLE order).
+static const unsigned char DEEP_PALETTE[DEEP_STYLE_COUNT] = {
+    PAL_FLEET, PAL_DERELICT, PAL_FLEET, PAL_LUXURY, PAL_MILITARY,
+};
+
 static int palette_of(int x, int y) {
+    int style = station_map_deep_style();
+    if (style >= 0) return DEEP_PALETTE[style];
     int d = station_map_district_at(x, y);
     if (d < 0) {
         // Walls belong to no district: take the nearest floor's.
@@ -233,7 +240,7 @@ void deck_art_robot(SDL_Renderer* r, int tx, int ty, int sx, int sy, const char*
     if (wrecked) {
         // Dead and dark, sagging onto the deck.
         dst.y += TILE_SCALE * 2;
-        SDL_SetTextureColorMod(tex, 70, 64, 64);
+        SDL_SetTextureColorMod(tex, 130, 118, 112);
         SDL_RenderCopy(r, tex, &src, &dst);
         SDL_SetTextureColorMod(tex, 255, 255, 255);
         return;
@@ -389,6 +396,17 @@ static Floor theme_floor(int theme) {
 
 // What the deck is made of here: by what the place is.
 static Floor floor_at(int x, int y) {
+    static const Floor DEEP_FLOOR[DEEP_STYLE_COUNT] = {
+        FLOOR_CORRIDOR, FLOOR_GRATE, FLOOR_TREAD, FLOOR_SOIL, FLOOR_DECK_DARK,
+    };
+    int style = station_map_deep_style();
+    if (style >= 0) {
+        // The vaults' freight lanes are marked off in dark deck; the grow
+        // decks have walks of rubber across the soil.
+        if (style == 2 && x % 10 == 0) return FLOOR_DECK_DARK;
+        if (style == 3 && (y % 8 == 0 || x % 14 == 0)) return FLOOR_RUBBER;
+        return DEEP_FLOOR[style];
+    }
     if (station_map_passage_at_in(station_map_current(), x, y) >= 0) return FLOOR_CORRIDOR;
     const Building* b = building_of(x, y);
     if (!b) {
@@ -881,6 +899,31 @@ void deck_art_tile(SDL_Renderer* r, int x, int y, int sx, int sy) {
     palette = palette_of(x, y);
     int row = station_map_face_row(x, y);
 
+    /* The ways through (station_map.h portals): a closed hazard door in the
+       end wall, or a hatch let into the deck. A teleporter is a prop. */
+    int pi = station_map_portal_at(x, y);
+    if (pi >= 0) {
+        const StationPortal* p = station_map_portal_in(station_map_current(), pi);
+        if (p->kind == PORTAL_HATCH) {
+            draw_floor(r, x, y, sx, sy, floor_at(x, y));
+            int u = x - p->x, v = y - p->y;
+            put(r, art("tileset/tiles/grate_%d.png", (u + v * 2) & 3), sx, sy);
+            static const char* const RIM[2][2] = { { "tl", "bl" }, { "tr", "br" } };
+            put(r, art("tileset/tiles/hazard_%s.png", RIM[u & 1][v & 1]), sx, sy);
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(r, 0, 0, 0, 70);   // a shaft under the grate
+            SDL_Rect dark = { sx + (u ? 0 : TILE_SCREEN / 4), sy + (v ? 0 : TILE_SCREEN / 4),
+                              TILE_SCREEN * 3 / 4, TILE_SCREEN * 3 / 4 };
+            SDL_RenderFillRect(r, &dark);
+            return;
+        }
+        if (p->kind != PORTAL_TELEPORT) {
+            draw_top(r, x, y, sx, sy);
+            put(r, art("tileset/tiles/door_hazard_%d.png", (y - p->y) & 1), sx, sy);
+            return;
+        }
+    }
+
     switch (k) {
         case TILE_WALL:
             draw_top(r, x, y, sx, sy);
@@ -1133,6 +1176,64 @@ void deck_art_props_on_row(SDL_Renderer* r, int row, int x0, int x1, int cam_x, 
         if (station_map_piece_rows(x, row) == 1) piece_at(r, x, row, x0, cam_x, cam_y);
         if (station_map_piece_rows(x, row + 1) == 2) piece_at(r, x, row + 1, x0, cam_x, cam_y);
     }
+}
+
+/* ---- the first-person view's pieces (fp_view.c) ---- */
+
+int deck_art_has_standing(int x, int y, int* wide) {
+    int id = station_map_prop(x, y);
+    *wide = 1;
+    if (id == PROP_COVERED) return 0;
+    TileKind k = station_map_kind(x, y);
+    if (id) { *wide = decor_tiles_wide(id); return 1; }
+    return station_map_top(x, y) || station_map_refiner_at(x, y) >= 0 ||
+           k == TILE_CRATE || k == TILE_BED || k == TILE_TABLE || k == TILE_PLANTER;
+}
+
+void deck_art_standing(SDL_Renderer* r, int x, int y, int cam_x, int cam_y) {
+    renderer_seen = r;
+    piece_at(r, x, y, x, cam_x, cam_y);
+}
+
+void deck_art_wall_face(SDL_Renderer* r, int x, int y, int row, int variant, int sx, int sy) {
+    renderer_seen = r;
+    palette = palette_of(x, y);
+    static const int ENDS[4] = { END_M, END_M2, END_L, END_R };
+    put(r, art("tileset/tiles/face_%s_%d%s.png", FACE_NAMES[face_style(x, y)], row - 1, END_NAMES[ENDS[variant & 3]]),
+        sx, sy);
+}
+
+int deck_art_door_look(SDL_Renderer* r, int x, int top, int sx, int sy) {
+    renderer_seen = r;
+    if (station_map_kind(x, top) != TILE_DOOR || station_map_face_row(x, top) != 1) return 0;
+    if (!door_framed(x, top, 1) || !door_framed(x, top + 1, 2)) return 0;   // a wide way in: no door
+    palette = palette_of(x, top);
+    int frame = door_frame(x, top);
+    if (frame == 0) {
+        for (int row = 1; row <= 2; row++) {
+            draw_face(r, x, top + row - 1, sx, sy + (row - 1) * TILE_SCREEN, row);
+            put(r, art("tileset/tiles/%s_%d.png", door_style(x, top), row - 1), sx, sy + (row - 1) * TILE_SCREEN);
+        }
+        return 1;
+    }
+    SDL_Texture* tex = door_front_strip(r, palette_of(x, top));
+    if (!tex) return 0;
+    SDL_Rect src = { frame * 16, 0, 16, 32 };
+    SDL_Rect dst = { sx, sy, TILE_SCREEN, TILE_SCREEN * 2 };
+    SDL_RenderCopy(r, tex, &src, &dst);
+    return 1;
+}
+
+void deck_art_gate_face(SDL_Renderer* r, int x, int y, int row, int sx, int sy) {
+    renderer_seen = r;
+    palette = palette_of(x, y);
+    put(r, art("tileset/tiles/airlock_%d.png", row - 1), sx, sy);
+}
+
+void deck_art_ceiling(SDL_Renderer* r, int x, int y, int sx, int sy) {
+    renderer_seen = r;
+    palette = palette_of(x, y);
+    put(r, art("tileset/tiles/top_%s_11111111.png", white_walls(x, y) ? "white" : "hull"), sx, sy);
 }
 
 /* ---- decorate mode ---- */
@@ -1664,6 +1765,25 @@ void deck_art_character_posed(SDL_Renderer* r, int sx, int sy, const Appearance*
                      16 * TILE_SCALE + dw, 32 * TILE_SCALE + dh };
     SDL_SetTextureColorMod(t, tint.r, tint.g, tint.b);
     SDL_RenderCopy(r, t, &src, &dst);
+    SDL_SetTextureColorMod(t, 255, 255, 255);
+}
+
+/* Fallen: lying on the deck on their side, a little darker, the length of
+   them across the tile (and a bit past it), so a body reads at a glance. */
+void deck_art_character_fallen(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
+                               SDL_Color tint) {
+    renderer_seen = r;
+    int w = 0;
+    SDL_Texture* t = strip_for(look, 0, 0, &w);
+    if (!t) return;
+    int cx = sx + TILE_SCREEN / 2, cy = sy + TILE_SCREEN * 3 / 4;
+    // A shadow under the whole length.
+    fill(r, sx, sy, -6, 11, 28, 4, (SDL_Color){ 0, 0, 0, 90 });
+    SDL_Rect src = { 0, 0, 16, 32 };
+    SDL_Rect dst = { cx - 8 * TILE_SCALE, cy - 16 * TILE_SCALE, 16 * TILE_SCALE, 32 * TILE_SCALE };
+    double turn = facing == FACE_LEFT ? 90.0 : -90.0;   // head the way they faced
+    SDL_SetTextureColorMod(t, tint.r * 3 / 4, tint.g * 3 / 4, tint.b * 3 / 4);
+    SDL_RenderCopyEx(r, t, &src, &dst, turn, NULL, SDL_FLIP_NONE);
     SDL_SetTextureColorMod(t, 255, 255, 255);
 }
 

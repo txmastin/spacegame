@@ -65,6 +65,21 @@ void deck_art_door_fronts_on_row(SDL_Renderer* r, int row, int x0, int x1, int c
 void deck_art_robot(SDL_Renderer* r, int tx, int ty, int sx, int sy, const char* name,
                     int frames, int frame_ms, Uint32 phase, int mirror, int wrecked);
 
+/* For the first-person view (fp_view.c), each at TILE_SCREEN to a tile:
+   whether a standing piece is anchored at (x, y), and how many tiles wide;
+   that piece alone; a plain run of wall front (row 1 or 2, variant 0-3:
+   middle, middle again, left end, right end) in (x, y)'s style; a lift door
+   over it; and a plain wall top, for the ceiling. */
+int  deck_art_has_standing(int x, int y, int* wide);
+void deck_art_standing(SDL_Renderer* r, int x, int y, int cam_x, int cam_y);
+void deck_art_wall_face(SDL_Renderer* r, int x, int y, int row, int variant, int sx, int sy);
+void deck_art_gate_face(SDL_Renderer* r, int x, int y, int row, int sx, int sy);
+/* A door as it stands now, both rows of it, its top-left at (sx, sy): shut,
+   or sliding with the way through cut out. `top` is its upper row. 0 if
+   there is no door there (or a wide way in, with none). */
+int  deck_art_door_look(SDL_Renderer* r, int x, int top, int sx, int sy);
+void deck_art_ceiling(SDL_Renderer* r, int x, int y, int sx, int sy);
+
 // The colour a counter or shop sign of `dest` is marked in.
 SDL_Color deck_art_dest_color(StationDest dest);
 
@@ -89,6 +104,9 @@ void deck_art_character(SDL_Renderer* r, int sx, int sy, const Appearance* look,
 SDL_Surface* deck_art_character_still(const Appearance* look);
 
 // Someone asleep in the bed on that tile: just a head on the pillow.
+// Someone down, lying on their side across their tile.
+void deck_art_character_fallen(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
+                               SDL_Color tint);
 void deck_art_sleeper(SDL_Renderer* r, int sx, int sy, const Appearance* look);
 
 #endif // DECK_ART_H

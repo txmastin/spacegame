@@ -50,7 +50,24 @@ void view_begin(SDL_Renderer* r, int slot, SDL_Rect area, int takes_pointer) {
     SDL_RenderClear(r);
 }
 
+static int over = 0, merged = 0;
+void view_set_merged(int on) { merged = on; }
+int  view_merged(void) { return merged; }
+
+void view_begin_over(SDL_Renderer* r, int slot, SDL_Rect area, int takes_pointer) {
+    if (slot < 0 || slot > 1) slot = 0;
+    view_w = area.w;
+    view_h = area.h;
+    pointer = takes_pointer;
+    slot_now = slot;
+    area_now = area;
+    drawing = -1;
+    over = 1;
+    SDL_RenderSetViewport(r, &area);
+}
+
 void view_end(SDL_Renderer* r) {
+    if (over) { SDL_RenderSetViewport(r, NULL); over = 0; }
     if (drawing >= 0) {
         SDL_SetRenderTarget(r, base);
         SDL_RenderCopy(r, canvas[drawing], NULL, &area_now);

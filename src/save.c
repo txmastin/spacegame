@@ -53,6 +53,7 @@ static int read_header(int s, SaveHeader* h) {
 static size_t v35_gap(void);   // below, with the reading
 static size_t v36_size(void);
 static size_t v37_size(void);
+static size_t v38_size(void);
 
 void save_list(SaveInfo out[SAVE_SLOTS]) {
     for (int s = 0; s < SAVE_SLOTS; s++) {
@@ -61,6 +62,7 @@ void save_list(SaveInfo out[SAVE_SLOTS]) {
         if (!read_header(s, &h)) continue;
         out[s].used = 1;
         out[s].compatible = (h.version == WORLD_VERSION && h.size == sizeof(World)) ||
+                            (h.version == 38 && h.size == v38_size()) ||
                             (h.version == 37 && h.size == v37_size()) ||
                             (h.version == 36 && h.size == v36_size()) ||
                             (h.version == 35 && v35_gap() && h.size == v36_size() - v35_gap());
@@ -107,7 +109,8 @@ static int write_slot(int s, const SaveHeader* header, const World* w) {
     return 1;
 }
 
-static int guest_slot = -1;   // player 2's own slot, while they visit
+// Each visitor's own slot, while they visit (player 1's is -1: theirs is `slot`).
+static int guest_slot[SESSION_PLAYERS] = { -1, -1, -1, -1 };
 
 /* Versus is played on a world made up for the match: nothing of it is kept. */
 static int writing = 1;
@@ -133,7 +136,7 @@ int save_write(void) {
     header.credits = out.player.credits;
 
     int ok = write_slot(slot, &header, &out);
-    if (guest_slot >= 0) ok = save_write_guest() && ok;
+    ok = save_write_guest() && ok;
     return ok;
 }
 
@@ -160,6 +163,13 @@ static size_t v36_size(void) {
     struct probe { char c; World w; };
     size_t align = offsetof(struct probe, w);
     return (offsetof(World, scrap) + align - 1) / align * align;
+}
+
+// Version 39 added the quick slots after the homes, the same way.
+static size_t v38_size(void) {
+    struct probe { char c; World w; };
+    size_t align = offsetof(struct probe, w);
+    return (offsetof(World, quick) + align - 1) / align * align;
 }
 
 // Version 38 added the homes after them, the same way.
@@ -203,7 +213,8 @@ static int read_slot(int s, World* out, int* from_out, SaveHeader* header_out) {
 
     // One version back can be carried forward; anything older is retired.
     int from = WORLD_VERSION;
-    if (ok && header.version == 37 && header.size == v37_size()) from = 37;
+    if (ok && header.version == 38 && header.size == v38_size()) from = 38;
+    else if (ok && header.version == 37 && header.size == v37_size()) from = 37;
     else if (ok && header.version == 36 && header.size == v36_size()) from = 36;
     else if (ok && header.version == 35 && v35_gap() && header.size == v36_size() - v35_gap()) from = 35;
     else if (ok && (header.version != WORLD_VERSION || header.size != sizeof(World))) {
@@ -212,7 +223,7 @@ static int read_slot(int s, World* out, int* from_out, SaveHeader* header_out) {
     }
 
     if (ok && from == WORLD_VERSION) ok = fread(out, sizeof(*out), 1, f) == 1;
-    else if (ok && (from == 37 || from == 36)) ok = fread(out, header.size, 1, f) == 1;
+    else if (ok && (from == 38 || from == 37 || from == 36)) ok = fread(out, header.size, 1, f) == 1;
     else if (ok) ok = read_v35(f, header.size, out);
     fclose(f);
     // Older than the scrap piles: none yet (laid out below).
@@ -221,6 +232,11 @@ static int read_slot(int s, World* out, int* from_out, SaveHeader* header_out) {
     // (home_sync, below, hands over the starter quarters).
     if (ok && from < 38) {
         size_t end = offsetof(World, scrap) + sizeof(out->scrap);
+        memset((unsigned char*)out + end, 0, sizeof(*out) - end);
+    }
+    // Older than the quick slots: none yet (filled in from what you know, quick.c).
+    if (ok && from < 39) {
+        size_t end = offsetof(World, homes) + sizeof(out->homes);
         memset((unsigned char*)out + end, 0, sizeof(*out) - end);
     }
     if (ok) { *from_out = from; if (header_out) *header_out = header; }
@@ -247,28 +263,37 @@ int save_load(void) {
 int save_load_guest(int s, int who) {
     static World theirs;
     int from = WORLD_VERSION;
-    if (s < 0 || s >= SAVE_SLOTS || s == slot || !read_slot(s, &theirs, &from, NULL)) return 0;
+    if (who <= 0 || who >= SESSION_PLAYERS || s < 0 || s >= SAVE_SLOTS || s == slot) return 0;
+    for (int w = 1; w < SESSION_PLAYERS; w++) if (w != who && guest_slot[w] == s) return 0;   // in use already
+    if (!read_slot(s, &theirs, &from, NULL)) return 0;
     int was = session_current();
     session_use(who);
     world.player = theirs.player;
     world.ships = theirs.ships;
+    world.quick = theirs.quick;
     world.cave.inside = 0;
     ship_after_load();
     gear_after_load(from);
     session_use(was);
-    guest_slot = s;
+    guest_slot[who] = s;
     return 1;
 }
 
 int save_write_guest(void) {
+    int ok = 1;
+    for (int w = 1; w < SESSION_PLAYERS; w++) if (guest_slot[w] >= 0) ok = save_write_guest_for(w) && ok;
+    return ok;
+}
+
+int save_write_guest_for(int who) {
     if (!writing) return 0;
-    if (guest_slot < 0) return 1;
+    if (who <= 0 || who >= SESSION_PLAYERS || guest_slot[who] < 0) return 1;
     static World theirs;
     SaveHeader header;
     int from = WORLD_VERSION;
-    if (!read_slot(guest_slot, &theirs, &from, &header)) return 0;
-    const PlayerRecord* p = session_var_for(1, &world.player);
-    const FleetRecord* fleet = session_var_for(1, &world.ships);
+    if (!read_slot(guest_slot[who], &theirs, &from, &header)) return 0;
+    const PlayerRecord* p = session_var_for(who, &world.player);
+    const FleetRecord* fleet = session_var_for(who, &world.ships);
     PlayerRecord home = theirs.player;
     theirs.player = *p;
     // Where they are at home stays as it was.
@@ -279,12 +304,17 @@ int save_write_guest(void) {
     theirs.player.foot_facing = home.foot_facing;
     theirs.player.foot_valid = home.foot_valid;
     theirs.ships = *fleet;
+    theirs.quick = *(const QuickRecord*)session_var_for(who, &world.quick);
     header.version = WORLD_VERSION;
     header.size = (unsigned)sizeof(World);
     snprintf(header.name, sizeof(header.name), "%s", theirs.player.name);
     header.credits = theirs.player.credits;
-    return write_slot(guest_slot, &header, &theirs);
+    return write_slot(guest_slot[who], &header, &theirs);
 }
 
-void save_end_guest(void) { guest_slot = -1; }
-int  save_guest_slot(void) { return guest_slot; }
+void save_end_guest(int who) { if (who > 0 && who < SESSION_PLAYERS) guest_slot[who] = -1; }
+int  save_slot_visiting(int s) {
+    for (int w = 1; w < SESSION_PLAYERS; w++) if (guest_slot[w] == s && s >= 0) return 1;
+    return 0;
+}
+int  save_guest_slot(int who) { return who > 0 && who < SESSION_PLAYERS ? guest_slot[who] : -1; }

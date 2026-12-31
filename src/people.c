@@ -78,7 +78,7 @@ static Faction keeper_faction(StationDest dest, Faction home) {
 }
 
 static const char* faction_title(Faction f) {
-    static const char* const UNALIGNED[] = {
+    static const char* const ODD_JOBS[] = {
         "Miner", "Mechanic", "Cook", "Trader", "Pilot", "Drifter", "Medic", "Tinker"
     };
     switch (f) {
@@ -90,7 +90,7 @@ static const char* faction_title(Faction f) {
         case FACTION_PORT_AUTHORITY:   return "Port officer";
         case FACTION_PIRATES:          return "Salvager";
         case FACTION_GOVERNOR:         return "Records clerk";
-        default:                       return UNALIGNED[roll(COUNT(UNALIGNED))];
+        default:                       return ODD_JOBS[roll(COUNT(ODD_JOBS))];
     }
 }
 

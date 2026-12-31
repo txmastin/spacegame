@@ -283,12 +283,12 @@ int gear_overloaded(void) {
 
 void gear_init(void) {
     memset(world.player.bag, 0, sizeof(world.player.bag));
-    world.player.gear_version = 1;
+    world.player.gear_version = 2;   // techs_known its own (gear_after_load)
     bag_add(BAG_WEAPON, WEAPON_KNIFE, GRADE_STANDARD, 1);
     world.player.weapons_owned = (1u << WEAPON_FISTS) | (1u << WEAPON_KNIFE);   // read by older checks only
     world.player.weapon = WEAPON_KNIFE;
     world.player.weapon_grade = GRADE_STANDARD;
-    world.player.armors_owned = 1u << ARMOR_NONE;
+    world.player.techs_known = 0;
     world.player.armor = ARMOR_NONE;
     world.player.armor_grade = GRADE_STANDARD;
     world.player.jewels_owned = 0;
@@ -517,15 +517,30 @@ int gear_buy_armor(Armor a) {
     return 1;
 }
 
+static void gear_bag_after_load(void);
+
 void gear_after_load(int old_version) {
-    if (old_version >= 36 && world.player.gear_version) return;
+    if (!(old_version >= 36 && world.player.gear_version)) {
+        gear_bag_after_load();
+        world.player.techs_known = 0;   // was armor owned, read just now
+    }
+    /* gear_version 1 kept special attacks in the top byte of abilities_known;
+       from 2 they have a word of their own, and spells all of that one. */
+    if (world.player.gear_version < 2) {
+        world.player.techs_known = world.player.abilities_known >> 24;
+        world.player.abilities_known &= 0xFFFFFFu;
+        world.player.gear_version = 2;
+    }
+}
+
+static void gear_bag_after_load(void) {
     // Before the bag: everything owned comes over as Standard.
     memset(world.player.bag, 0, sizeof(world.player.bag));
     for (int w = 0; w < WEAPON_COUNT && w < 32; w++)
         if (w != WEAPON_FISTS && !WEAPONS[w].artifact && ((world.player.weapons_owned >> w) & 1u))
             bag_add(BAG_WEAPON, w, GRADE_STANDARD, 1);
     for (int a = 1; a < ARMOR_COUNT && a < 32; a++)
-        if (!ARMORS[a].artifact && ((world.player.armors_owned >> a) & 1u))
+        if (!ARMORS[a].artifact && ((world.player.techs_known >> a) & 1u))   // armor owned, then
             bag_add(BAG_ARMOR, a, GRADE_STANDARD, 1);
     world.player.weapon_grade = world.player.armor_grade = GRADE_STANDARD;
     world.player.gear_version = 1;

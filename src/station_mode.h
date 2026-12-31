@@ -18,7 +18,12 @@ void station_mode_set_pause_both(int who);   // from the flight pause menu
    answer. Dropped when someone leaves. */
 int  station_skip_asked_by(void);
 const char* station_skip_question(void);
-void station_skip_answer(int yes);
+// Player `who`'s yes or no to it; it goes ahead once everyone else says yes.
+void station_skip_answer_by(int who, int yes);
+// 1 if `who` has yet to answer the question.
+int  station_skip_waiting_on(int who);
+// After someone leaves: if everyone left has said yes, it's yes.
+void station_skip_recount(void);
 void station_skip_drop(void);
 // Split screen: whom this player rides with when they launch (-1: nobody).
 int  station_mode_ride_with(void);
@@ -28,6 +33,16 @@ void station_mode_board_other(void);   // aboard the other's ship, launching
 void station_mode_set_world_turn(int first);
 void update_station_mode(const InputState* input);
 void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font);
+/* Split screen, the two players together on one view (main.c): the deck and
+   player 1's things on it; then player 2's things on it (their aim, their
+   fight); then each player's bars and menus on their own half. */
+void draw_station_mode_world(SDL_Renderer* renderer, TTF_Font* font);
+void draw_station_mode_overlay(SDL_Renderer* renderer, TTF_Font* font);
+void draw_station_mode_ui(SDL_Renderer* renderer, TTF_Font* font);
+/* Where this player stands, in tiles, if they can share a view: walking or
+   in a fight or a menu on the deck; not talking, napping, in first person,
+   decorating or fading out. Returns 0 if not. */
+int  station_mode_merge_spot(float* x, float* y);
 
 // Non-zero while a counter screen is open over the room.
 int station_board_is_open(void);
@@ -55,5 +70,12 @@ void station_mode_enter_cave(void);
 // DEV: opens screen number `i` of a tour of them all, for test programs.
 // Returns 0 past the last; `label` names it.
 int station_mode_dev_tour(int i, char* label, int label_size);
+// Dev: where the player stands now, and whether mid-step.
+void station_mode_dev_where(int* x, int* y, int* moving);
+// Down in the underways, looking about: the mouse turns you (player 1's).
+int  station_mode_wants_mouse(void);
+void station_mode_dev_look(float yaw);
+void station_mode_dev_spot(float* x, float* y);
+void station_mode_dev_put(int x, int y);
 
 #endif

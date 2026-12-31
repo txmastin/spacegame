@@ -3,6 +3,7 @@
 
 #include <SDL2/SDL.h>
 #include "ship.h"
+#include "session.h"
 
 // Where the ship is currently taking its facing from. It latches to whichever
 // device the player last used, so a centred stick does not fight a still mouse.
@@ -41,6 +42,7 @@ typedef struct {
     int   aim_active;          // stick is deflected past its deadzone
     int   mouse_x, mouse_y;
     int   pointed;             // a click or tap landed on a menu item this frame
+    int   right_clicked;       // the right button, this frame (also menu_cancel)
     int   clicked;             // one landed on no menu item: on the world, at
     int   click_x, click_y;    //   these screen coordinates
 
@@ -50,7 +52,15 @@ typedef struct {
     int menu_left, menu_right;   // switching tabs on a screen
     int pause, interact, launch;
     int toggle_contracts, toggle_hold;   // collapse/expand the flight HUD boxes
-    int end_turn;              // B: waits, your turn in a fight
+    int attack;                // on foot: F, or RT or X (a left click on the world too: clicked)
+    int special;               // the special attack you have ready: Q, or LT or Y
+    int spell;                 // the spell you have ready: R, or RB (a right click too)
+    int items;                 // something to eat: Tab, or LB tapped
+    int quick;                 // a quick slot used this frame, 1-10 (keys 1-9, 0; LB's dial let go); 0 none
+    int dial_open, dial_pick;  // LB held: the dial is up, the stick on slot dial_pick (0-9; -1 at the middle)
+    int drop;                  // in the inventory: put it down (G or Delete, X on a pad)
+    int quick_dialed;          // `quick` came off the dial (it readies, rather than uses)
+    int toggle_view;           // on foot: first person or from above, V or the right stick pressed in
     int debug_credits;         // DEBUG: Select / F1 tops up the wallet
     int debug_view;            // DEBUG: F3 shows the world's artifacts and rumors
     int debug_give;            // DEBUG: F4 hands you any item or ability, on foot
@@ -61,7 +71,7 @@ typedef struct {
    has claimed; player 2 (1) has the one they claimed. With one player,
    everything is player 1's, as it always was. The calls without a player
    are player 1's. */
-#define INPUT_PLAYERS 2
+#define INPUT_PLAYERS SESSION_PLAYERS   // 2 and 3 are online: their state comes in (input_set_remote)
 
 void input_init(void);
 void input_shutdown(void);
@@ -75,8 +85,8 @@ void input_update(void);
 const InputState* input_get(void);
 const InputState* input_get_for(int who);
 
-// How many players read input (1 or 2). Going back to one gives every
-// controller to player 1.
+// How many players at the screen read input (1 or 2). Going back to one
+// gives every controller to player 1. The online seats are fed instead.
 void input_set_players(int n);
 int input_players(void);
 /* Player `who` (not player 1) takes the first of player 1's controllers on
@@ -88,6 +98,9 @@ int input_claim_pad(int who);
 // changes context (a mode switch), so one physical press cannot also be read as
 // a different action by whatever the player just switched into.
 void input_consume_edges(void);
+/* An online guest's (player 2 or 3): their input this frame, as it came in.
+   Read as their own by input_get_for until the next. */
+void input_set_remote(int who, const InputState* in);
 void input_consume_edges_for(int who);
 int input_controller_connected(void);
 int input_controller_connected_for(int who);

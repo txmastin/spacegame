@@ -32,7 +32,7 @@
 #include "mail.h"
 #include "broker.h"
 
-#define WORLD_VERSION 38
+#define WORLD_VERSION 39
 
 typedef struct {
     char name[24];           // the character's, chosen at the start
@@ -57,11 +57,14 @@ typedef struct {
     unsigned short skill_uses[SKILL_COUNT];   // toward the next level
     unsigned       weapons_owned;             // bit per Weapon
     int            weapon;
-    unsigned       armors_owned;              // bit per Armor
+    /* Bit per Technique (technique.h) from gear_version 2. Before the bag
+       (gear_version 0) it was a bit per Armor owned, read once by
+       gear_after_load; between them, techniques sat in abilities_known. */
+    unsigned       techs_known;
     int            armor;
     unsigned       jewels_owned;              // bit per Jewel (bought ones; artifacts go by holder)
     signed char    jewel[JEWEL_SLOTS];        // worn, JEWEL_COUNT for an empty slot
-    unsigned       abilities_known;           // bit per Ability (psionics.h), techniques from bit 24 (technique.h)
+    unsigned       abilities_known;           // bit per Ability (psionics.h)
     unsigned char  food[16];                  // how many of each Food you carry (food.h)
 
     /* Version 36: the bag (gear.h). Last in the record, and a multiple of 8
@@ -70,7 +73,9 @@ typedef struct {
     int            gear_version;              // 0: not filled in yet
     BagItem        bag[BAG_MAX];
     unsigned char  weapon_grade, armor_grade; // of the weapon and armor in hand (Grade)
-    unsigned char  spare[2];
+    // Ready for a fight: one special attack and one spell, each one more than
+    // its Technique or Ability; 0 for the first you know (technique.h, psionics.h).
+    unsigned char  tech_ready, ability_ready;
 } PlayerRecord;
 
 typedef struct {
@@ -117,6 +122,16 @@ typedef struct {
     int      boss_x, boss_y;   // the boss's own spot (its home), to know them by
 } CaveRecord;
 
+/* Quick slots, 1 to 0 on the keyboard and round a dial on a pad: each a
+   spell or a special attack (quick.h). Each player's own, like the record. */
+#define QUICK_SLOTS 10
+typedef struct {
+    unsigned char slot[QUICK_SLOTS];   // 0 empty; 1 + an Ability; QUICK_TECH + a Technique
+    unsigned char pad[2];
+    unsigned      seen_abilities;      // what has been offered a slot already, as learned
+    unsigned      seen_techs;
+} QuickRecord;
+
 typedef struct {
     TimeRecord    time;
     DailyRecord   daily;
@@ -140,6 +155,7 @@ typedef struct {
     BrokerRecord  broker;
     ScrapRecord   scrap;     // 37: last, so older worlds just end before it
     HomeRecord    homes;     // 38: after that, for the same reason
+    QuickRecord   quick;     // 39: the same again
 } World;
 
 extern World world;

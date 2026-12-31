@@ -693,6 +693,9 @@ void view3d_draw_world(SDL_Renderer* r, const View3dScene* s) {
     // however full the frame is.
     draw_beams_projected(r, pl, s->mining_beam, s->asteroids, s->asteroid_count,
                          s->enemies, s->enemy_count);
+    // And the other players', from their guns: mining and weapon beams alike.
+    for (int i = 0; i < s->other_count; i++)
+        draw_beams_projected(r, s->others[i], 1, s->asteroids, s->asteroid_count, s->enemies, s->enemy_count);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
 }
 

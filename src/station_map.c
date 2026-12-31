@@ -120,6 +120,10 @@ typedef struct {
     int district_count;
     int passage_count;
     int is_cave;                    // a cave's map (STATION_MAP_CAVE)
+    int deep_floor;                 // an underway floor's map: which, 1..; else 0
+    int deep_style;                 // ...and which of the five underways it is
+    StationPortal portals[MAX_DISTRICTS * 2];   // gates on a station; doors, hatches on a floor
+    int portal_count;
     int cursed;                     // ...grown over by something alien
     int cave_exit_x, cave_exit_y;   // its way out: an arch's left column, upper front row
     PersonSpot spots[PERSON_SPOTS_MAX];   // where people keep to, from the layout
@@ -128,7 +132,7 @@ typedef struct {
     int property_count;
 } StationMap;
 
-static StationMap maps[GEO_STATION_COUNT + 1];   // and a cave's, last
+static StationMap maps[STATION_MAP_COUNT];   // the stations', a cave's, then the underway floors
 static int current = 0;
 
 static const char* const PASSAGE_NAMES[] = {
@@ -171,7 +175,7 @@ static Tile* tile_at(StationMap* m, int x, int y) {
 }
 
 static const Tile* tile_in(int station, int x, int y) {
-    if (station < 0 || station > STATION_MAP_CAVE) station = 0;
+    if (station < 0 || station >= STATION_MAP_COUNT) station = 0;
     return tile_at(&maps[station], x, y);
 }
 
@@ -1763,8 +1767,42 @@ static void paint_region(StationMap* m, int x0, int y0, int x1, int y1, int regi
         }
 }
 
+/* The five underways, each its own place: what it is called, how it is laid
+   out, what its walls and junk are. (Its deck and palette are deck_art's,
+   by the same index; who lives there is deep.c's.) */
+typedef struct {
+    const char* name;
+    int spine;               // rooms along the way across
+    int big;                 // of those, the big open spaces
+    int big_w, big_h;        // a big space's least size (up to half again)
+    int hall_w, hall_h;      // a hall's
+    int sides, sides_extra;  // side rooms off the way: at least, and up to this many more
+    int side_big;            // in 4, that a side room is a big space
+    int spurs;               // tries at dead ends
+    int pillars;             // in 4, a pillar at each spot of a big space's grid
+    int crate_area;          // a crate for cover for every this many tiles of a room (0: none)
+    int edge_percent;        // of the wall's foot, what may be furnished
+    int narrow;              // in 10, that a service way is only two wide (the rest three or four)
+    Theme dressing;          // what furnishes it
+    FaceStyle face;          // its walls
+} DeepStyle;
+
+static const DeepStyle DEEP_STYLES[DEEP_STYLE_COUNT] = {
+    // The Hub to Foundry Row: the plain old service ways, halls on a long run.
+    { "Service Tunnels",  4, 1, 20, 15, 10,  9, 2, 2, 1, 14, 3, 90,  8, 2, THEME_TUNNEL,  FACE_ENGINE },
+    // Foundry Row to Far Reach: the foundry's guts, cramped, twisting, full of dead ends.
+    { "Foundry Underworks", 5, 1, 16, 13,  8,  8, 3, 3, 0, 30, 2, 120, 10, 4, THEME_ENGINE,  FACE_ENGINE },
+    // Exchange to Old Spire: freight vaults, big open floors stacked with cargo.
+    { "Freight Vaults",   3, 3, 24, 17, 12, 10, 1, 2, 3,  6, 1, 60,  8, 1, THEME_STORAGE, FACE_CARGO },
+    // Old Spire to Lantern Deck: the old grow decks, gone wild.
+    { "Overgrown Hydroponics", 4, 2, 18, 15, 12, 11, 2, 2, 2, 10, 1, 0, 10, 2, THEME_HYDRO, FACE_HYDRO },
+    // Gate Ward to Drift End: a sealed military annex, long halls of pillars.
+    { "Sealed Annex",     5, 2, 22, 16,  9,  9, 2, 1, 1, 10, 4, 0,  6, 1, THEME_SERVERS, FACE_BULKHEAD },
+};
+
 static FaceStyle face_style_of(const StationMap* m, int x, int y) {
     const Tile* t = tile_at((StationMap*)m, x, y);
+    if (m->deep_floor > 0) return DEEP_STYLES[m->deep_style].face;
     if (t->passage >= 0) return FACE_ENGINE;
     switch (t->theme) {
         case THEME_STORAGE: return FACE_CARGO;
@@ -2043,8 +2081,15 @@ static void pools(StationMap* m, int rooms) {
     }
 }
 
+static unsigned made_serial[STATION_MAP_COUNT];
+static unsigned edit_serial;   // any deck's decor or furniture changed: what was drawn of it is stale
+unsigned station_map_made_serial(int map) {
+    return (map >= 0 && map < STATION_MAP_COUNT ? made_serial[map] : 0u) + edit_serial * 7919u;
+}
+
 void station_map_generate_cave(unsigned seed, int cursed) {
     StationMap* m = &maps[STATION_MAP_CAVE];
+    made_serial[STATION_MAP_CAVE]++;
     unsigned saved = rng;
     rng = seed * 2654435761u + 0x5EEDu;
 
@@ -2500,6 +2545,7 @@ int station_map_decor_put(int layer, int id, int orient, int nudge, int kind, in
 }
 
 void station_map_decor_remove(int layer, int x, int y) {
+    edit_serial++;
     editor_remove(&maps[current], layer, x, y);
     if (layer == DECOR_PROP) rebuild_beds(&maps[current]);
 }
@@ -2514,6 +2560,7 @@ static int footprint(int layer, int id, int orient) {
 }
 
 int station_map_decor_swap(int layer, int x, int y, int id, int orient) {
+    edit_serial++;
     StationMap* m = &maps[current];
     int ax, ay, old = station_map_decor_at(x, y, layer, &ax, &ay);
     if (old < 0 || ax != x || ay != y || (layer != DECOR_PROP && !decor_prop(id))) return 0;
@@ -2635,6 +2682,7 @@ void station_map_decor_state_get(void* out) {
 }
 
 void station_map_decor_state_set(const void* in) {
+    edit_serial++;
     const EditState* s = in;
     StationMap* m = &maps[current];
     memcpy(m->tiles, s->tiles, sizeof(s->tiles));
@@ -3073,7 +3121,9 @@ int station_map_quiet_spot(int station, unsigned pick, int* x, int* y) {
         for (int ty = 0; ty < m->h; ty++)
             for (int tx = 0; tx < m->w; tx++) {
                 const Tile* t = tile_at(m, tx, ty);
-                if (t->passage < 0 || t->kind != TILE_FLOOR || t->prop || must_stay_clear(m, tx, ty)) continue;
+                // Out of doors in a district, off the main street (the tunnels are shut).
+                if (t->district < 0 || t->building >= 0 || t->kind != TILE_FLOOR || t->prop ||
+                    m->street[ty][tx] != 1 || must_stay_clear(m, tx, ty)) continue;
                 // Floor on at least two sides: on the way through, not in a corner.
                 int open = 0;
                 for (int d = 0; d < 4; d++) {
@@ -3219,6 +3269,7 @@ int station_map_property_inside(int station, int building, int x, int y) {
 }
 
 void station_map_property_reset(int station, int building) {
+    edit_serial++;
     if (station < 0 || station >= GEO_STATION_COUNT) return;
     StationMap* m = &maps[station];
     const Property* p = property_of(m, building);
@@ -3262,6 +3313,7 @@ int station_map_property_read(int station, int building, HomePiece* out, int max
 }
 
 int station_map_property_write(int station, int building, const HomePiece* in, int n) {
+    edit_serial++;
     if (station < 0 || station >= GEO_STATION_COUNT) return 0;
     StationMap* m = &maps[station];
     if (!property_of(m, building)) return 0;
@@ -3300,6 +3352,394 @@ int station_map_piece_inside(int building, int layer, int id, int orient, int x,
     if (layer == DECOR_PROP) to = x + floor_width(id) - 1;
     if (layer == DECOR_WALL) { int reach = wall_reach(id, orient); from = x - reach; to = x + reach; }
     return inside_building(bd, from, y) && inside_building(bd, to, y);
+}
+
+
+/* ---- the underways ----
+
+   The back ways between districts are shut off now: a closed door in each
+   district's wall where its tunnel met it, and behind it, rather than one
+   fixed tunnel, a floor made afresh each time you go through (deep.h). The
+   tunnels are still laid out above, so the dice run as they always have and
+   every station (and every hand layout) comes out as before; here they are
+   cleared away. */
+
+static void add_portal(StationMap* m, PortalKind kind, int x, int y, int w, int h,
+                       int passage, int side, int fx, int fy, Facing face) {
+    if (m->portal_count >= (int)(sizeof(m->portals) / sizeof(m->portals[0]))) return;
+    StationPortal* p = &m->portals[m->portal_count++];
+    *p = (StationPortal){ kind, x, y, w, h, passage, side, fx, fy, (int)face };
+}
+
+static void close_passages(StationMap* m) {
+    m->portal_count = 0;
+    for (int k = 0; k + 1 < m->district_count; k++) {
+        const DistrictLayout* a = &m->layout[k];
+        const DistrictLayout* b = &m->layout[k + 1];
+        for (int y = 0; y < m->h; y++)
+            for (int x = a->x1 + 1; x <= b->x0 - 1; x++)
+                m->tiles[y][x] = (Tile){ .kind = TILE_VOID, .dest = DEST_NONE, .district = -1,
+                                         .passage = -1, .building = -1 };
+        int ya = a->east_y0 + FACE_ROWS, yb = b->street_y0 + FACE_ROWS;
+        for (int r = 0; r < 2; r++) {
+            Tile* t = &m->tiles[ya + r][a->x1];
+            t->kind = TILE_WALL; t->face = 0;
+            t = &m->tiles[yb + r][b->x0];
+            t->kind = TILE_WALL; t->face = 0;
+        }
+        add_portal(m, PORTAL_GATE, a->x1, ya, 1, 2, k, 0, a->x1 - 1, ya, FACE_RIGHT);
+        add_portal(m, PORTAL_GATE, b->x0, yb, 1, 2, k, 1, b->x0 + 1, yb, FACE_LEFT);
+    }
+}
+
+int station_map_portal_count_in(int map) {
+    return map >= 0 && map < STATION_MAP_COUNT ? maps[map].portal_count : 0;
+}
+
+const StationPortal* station_map_portal_in(int map, int i) {
+    if (i < 0 || i >= station_map_portal_count_in(map)) return NULL;
+    return &maps[map].portals[i];
+}
+
+int station_map_portal_at(int x, int y) {
+    const StationMap* m = &maps[current];
+    for (int i = 0; i < m->portal_count; i++) {
+        const StationPortal* p = &m->portals[i];
+        if (x >= p->x && x < p->x + p->w && y >= p->y && y < p->y + p->h) return i;
+    }
+    return -1;
+}
+
+const StationPortal* station_map_find_portal(int map, PortalKind kind, int passage, int side) {
+    for (int i = 0; i < station_map_portal_count_in(map); i++) {
+        const StationPortal* p = &maps[map].portals[i];
+        if (p->kind != kind) continue;
+        if (passage >= 0 && p->passage != passage) continue;
+        if (side >= 0 && p->side != side) continue;
+        return p;
+    }
+    return NULL;
+}
+
+int station_map_passage_count_in(int station) {
+    return station >= 0 && station < GEO_STATION_COUNT ? maps[station].passage_count : 0;
+}
+
+int station_map_deep_style_of(int station, int passage) {
+    int k = passage < 0 ? 0 : passage;
+    for (int s = 0; s < station && s < GEO_STATION_COUNT; s++) k += maps[s].passage_count;
+    return k % DEEP_STYLE_COUNT;
+}
+
+const char* station_map_deep_style_name(int style) {
+    return DEEP_STYLES[(style % DEEP_STYLE_COUNT + DEEP_STYLE_COUNT) % DEEP_STYLE_COUNT].name;
+}
+
+const char* station_map_passage_name_in(int station, int passage) {
+    return station_map_deep_style_name(station_map_deep_style_of(station, passage));
+}
+
+void station_map_passage_ends_in(int station, int passage, int* west, int* east) {
+    *west = *east = -1;
+    if (station < 0 || station >= GEO_STATION_COUNT) return;
+    const StationMap* m = &maps[station];
+    if (passage < 0 || passage + 1 >= m->district_count) return;
+    *west = m->layout[passage].district;
+    *east = m->layout[passage + 1].district;
+}
+
+#define DEEP_W     124
+#define DEEP_H      60
+#define DEEP_SPINE_MAX 6
+
+
+static void deep_room(StationMap* m, Rect* r, int cx, int cy, int w, int h) {
+    r->x0 = cx - w / 2; r->x1 = r->x0 + w - 1;
+    r->y0 = cy - h / 2; r->y1 = r->y0 + h - 1;
+    if (r->x0 < 3) { r->x1 += 3 - r->x0; r->x0 = 3; }
+    if (r->x1 > m->w - 4) { r->x0 -= r->x1 - (m->w - 4); r->x1 = m->w - 4; }
+    if (r->y0 < 2) { r->y1 += 2 - r->y0; r->y0 = 2; }
+    if (r->y1 > m->h - 3) { r->y0 -= r->y1 - (m->h - 3); r->y1 = m->h - 3; }
+    carve_tunnel(m, r->x0, r->y0, r->x1, r->y1, 0);
+}
+
+/* Pillars through a big room, in a loose grid: something to fight round.
+   Each is two wide, and its front takes the two rows under it. */
+static void pillars(StationMap* m, const Rect* r, int odds) {
+    for (int py = r->y0 + FACE_ROWS + 3; py + FACE_ROWS + 3 <= r->y1; py += 6)
+        for (int px = r->x0 + 4; px + 5 <= r->x1; px += 6 + roll(2))
+            if (roll(4) < odds) {
+                set_kind(m, px, py, TILE_WALL);
+                set_kind(m, px + 1, py, TILE_WALL);
+            }
+}
+
+/* Service ways down here: two wide now and then, mostly three or four. An
+   east-west run is walked on rows y .. y + w - 1, its wall's front above. */
+static int way_width(const DeepStyle* S) {
+    if (roll(10) < S->narrow) return 2;
+    return roll(5) < 3 ? 3 : 4;
+}
+
+static void wide_hrun(StationMap* m, int xa, int xb, int y, int w) {
+    carve_tunnel(m, xa, y - FACE_ROWS, xb + w - 2, y + w - 1, 0);
+}
+
+static void wide_vrun(StationMap* m, int x, int ya, int yb, int w) {
+    carve_tunnel(m, x, ya, x + w - 1, yb + w - 2, 0);
+}
+
+// A tile's distance from the west door, along the floor; -1 cut off.
+static int walk_distance(const StationMap* m, int sx, int sy, int tx, int ty) {
+    static short dist[MAP_MAX_H][MAP_MAX_W];
+    static short qx[MAP_MAX_W * MAP_MAX_H], qy[MAP_MAX_W * MAP_MAX_H];
+    for (int y = 0; y < m->h; y++) for (int x = 0; x < m->w; x++) dist[y][x] = -1;
+    int head = 0, tail = 0;
+    dist[sy][sx] = 0; qx[tail] = (short)sx; qy[tail++] = (short)sy;
+    while (head < tail) {
+        int x = qx[head], y = qy[head++];
+        if (x == tx && y == ty) return dist[y][x];
+        static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+        for (int k = 0; k < 4; k++) {
+            int nx = x + DX[k], ny = y + DY[k];
+            if (!in_map(m, nx, ny) || dist[ny][nx] >= 0 || !tile_open(&m->tiles[ny][nx])) continue;
+            dist[ny][nx] = (short)(dist[y][x] + 1);
+            qx[tail] = (short)nx; qy[tail++] = (short)ny;
+        }
+    }
+    return -1;
+}
+
+// A 2 x 2 patch of bare floor in the room, nearest its middle, or 0.
+static int clear_patch(const StationMap* m, const Rect* r, int* hx, int* hy) {
+    int cx = (r->x0 + r->x1) / 2, cy = (r->y0 + r->y1) / 2, best = -1;
+    for (int y = r->y0 + 1; y < r->y1; y++)
+        for (int x = r->x0 + 1; x < r->x1; x++) {
+            int ok = 1;
+            for (int dy = -1; dy <= 2 && ok; dy++)
+                for (int dx = -1; dx <= 2 && ok; dx++) {
+                    const Tile* t = tile_at((StationMap*)m, x + dx, y + dy);
+                    if (t->kind != TILE_FLOOR || t->prop || reserved[y + dy][x + dx]) ok = 0;
+                }
+            if (!ok) continue;
+            int d = abs(x - cx) + abs(y - cy);
+            if (best < 0 || d < best) { best = d; *hx = x; *hy = y; }
+        }
+    return best >= 0;
+}
+
+void station_map_generate_deep(int floor, unsigned seed, int style, int hatch, int teleport) {
+    if (floor < 1 || floor > DEEP_FLOORS) return;
+    made_serial[STATION_MAP_DEEP + floor - 1]++;
+    style = (style % DEEP_STYLE_COUNT + DEEP_STYLE_COUNT) % DEEP_STYLE_COUNT;
+    const DeepStyle* S = &DEEP_STYLES[style];
+    StationMap* m = &maps[STATION_MAP_DEEP + floor - 1];
+    unsigned saved = rng;
+    rng = seed * 2654435761u + 0xD0u + (unsigned)floor * 0x9E3779B1u;
+
+    memset(m, 0, sizeof(*m));
+    m->w = DEEP_W;
+    m->h = DEEP_H;
+    m->deep_floor = floor;
+    m->deep_style = style;
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++)
+            m->tiles[y][x] = (Tile){ .kind = TILE_VOID, .dest = DEST_NONE, .district = -1, .passage = -1, .building = -1 };
+
+    /* The way across: rooms one after another west to east, a big open
+       space or two among them (the rest halls), joined by service ways two
+       wide that climb and drop between them. */
+    Rect rooms[MAX_STORES];
+    int count = 0;
+    const int SPINE = S->spine < 2 ? 2 : S->spine > DEEP_SPINE_MAX ? DEEP_SPINE_MAX : S->spine;
+    int is_big[DEEP_SPINE_MAX] = { 0 };
+    for (int made = 0, tries = 0; made < S->big && made < SPINE && tries < 50; tries++) {
+        int i = roll(SPINE);
+        if (!is_big[i]) { is_big[i] = 1; made++; }
+    }
+    int ys[DEEP_SPINE_MAX];
+    int span = (m->w - 32) / (SPINE - 1);
+    for (int i = 0; i < SPINE; i++) {
+        int cx = 16 + i * span;
+        int big = is_big[i];
+        int w = big ? S->big_w + roll(S->big_w / 2 + 1) : S->hall_w + roll(S->hall_w / 2 + 1);
+        int h = big ? S->big_h + roll(S->big_h / 3 + 1) : S->hall_h + roll(S->hall_h / 3 + 1);
+        if (w > span - 5) w = span - 5;   // never into the next
+        ys[i] = 12 + roll(m->h - 24);
+        deep_room(m, &rooms[count], cx, ys[i], w, h);
+        ys[i] = (rooms[count].y0 + rooms[count].y1) / 2 + 1;   // walked across here
+        if (big) pillars(m, &rooms[count], S->pillars);
+        count++;
+    }
+    for (int i = 0; i + 1 < SPINE; i++) {
+        const Rect* a = &rooms[i];
+        const Rect* b = &rooms[i + 1];
+        int xa = (a->x0 + a->x1) / 2, xb = (b->x0 + b->x1) / 2;
+        int lo = a->x1 + 2, hi = b->x0 - 3;
+        int bend = hi > lo ? lo + roll(hi - lo + 1) : (a->x1 + b->x0) / 2;
+        int w = way_width(S);
+        wide_hrun(m, xa, bend + 1, ys[i], w);
+        wide_vrun(m, bend, ys[i] < ys[i + 1] ? ys[i] : ys[i + 1], ys[i] > ys[i + 1] ? ys[i] : ys[i + 1], w);
+        wide_hrun(m, bend, xb, ys[i + 1], w);
+    }
+    // In at the west end; out at the east, on floor 1.
+    int yw = ys[0], ye = ys[SPINE - 1];
+    // The doors are two tall: the way up to them is three, its foot at the door's.
+    carve_tunnel(m, 2, yw - FACE_ROWS, rooms[0].x0, yw + 2, 0);
+    if (floor == 1) carve_tunnel(m, rooms[SPINE - 1].x1, ye - FACE_ROWS, m->w - 3, ye + 2, 0);
+
+    // Side rooms off the way, down service ways of their own: halls, and now
+    // and then one more big space.
+    int side_first = count;
+    for (int n = 0, made = 0, want = S->sides + roll(S->sides_extra + 1); n < 60 && made < want && count < MAX_STORES; n++) {
+        int big = roll(4) < S->side_big;
+        int w = big ? S->big_w - 4 + roll(5) : S->hall_w - 2 + roll(5), h = big ? S->big_h - 2 + roll(3) : S->hall_h - 1 + roll(3);
+        int x0 = 3 + roll(m->w - w - 6), y0 = 2 + roll(m->h - h - 4);
+        if (!void_box(m, x0 - 2, y0 - 2, x0 + w + 1, y0 + h + 1)) continue;
+        int hx = x0 + w / 2, hy = y0 + h / 2 + 1, fx = 0, fy = 0;
+        if (!nearest_way(m, 0, hx, hy, &fx, &fy)) break;
+        Rect* r = &rooms[count];
+        *r = (Rect){ x0, y0, x0 + w - 1, y0 + h - 1 };
+        carve_tunnel(m, r->x0, r->y0, r->x1, r->y1, 0);
+        if (big) pillars(m, r, S->pillars);
+        int ry = fy < r->y0 + FACE_ROWS ? fy : fy > r->y1 ? fy : hy, ww = way_width(S);
+        if (fy < r->y0 + FACE_ROWS || fy > r->y1) {
+            wide_vrun(m, hx, hy < fy ? hy : fy, hy > fy ? hy : fy, ww);
+            ry = fy;
+        }
+        if (fx != hx) wide_hrun(m, hx < fx ? hx : fx, hx < fx ? fx + 1 : hx + 1, ry, ww);
+        count++;
+        made++;
+    }
+
+    // Dead ends: short spurs off the ways, now and then into a little room.
+    for (int n = 0; n < S->spurs; n++) {
+        int x = 4 + roll(m->w - 8), y = 2 + roll(m->h - 4);
+        if (m->tiles[y][x].passage != 0) continue;
+        static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+        int k = roll(4), len = 3 + roll(5), sw = way_width(S) - 1;   // across: 1..3 more
+        int x0 = x + DX[k] * 2, y0 = y + DY[k] * 2;
+        int x1 = x + DX[k] * (len + 1) + (DY[k] ? sw : 0);
+        int y1 = y + DY[k] * (len + 1) + (DX[k] ? sw : 0);
+        if (!void_box(m, x0, y0, x1, y1)) continue;
+        carve_tunnel(m, x + DX[k], y + DY[k], x1, y1, 0);
+        if (roll(2)) {
+            int rx0 = x1 - 2 + DX[k] * 2, ry0 = y1 - 3 + DY[k] * 3;
+            if (void_box(m, rx0, ry0, rx0 + 4, ry0 + 5)) carve_tunnel(m, rx0, ry0, rx0 + 4, ry0 + 5, 0);
+        }
+    }
+
+    finish_walls(m);
+    add_faces(m);
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++)
+            if (m->tiles[y][x].kind != TILE_VOID) {
+                m->tiles[y][x].passage = 0;
+                m->tiles[y][x].theme = (unsigned char)S->dressing;
+            }
+
+    // The ways in and out: doors in the end walls, the rows of the way.
+    memset(reserved, 0, sizeof(reserved));
+    add_portal(m, floor == 1 ? PORTAL_EXIT : PORTAL_UP, 1, yw, 1, 2, -1, 0, 2, yw, FACE_LEFT);
+    for (int dy = -1; dy <= 2; dy++) for (int dx = 2; dx <= 4; dx++) reserve(m, dx, yw + dy);
+    if (floor == 1) {
+        set_kind(m, m->w - 2, ye, TILE_WALL);
+        set_kind(m, m->w - 2, ye + 1, TILE_WALL);
+        add_portal(m, PORTAL_EXIT, m->w - 2, ye, 1, 2, -1, 1, m->w - 3, ye, FACE_RIGHT);
+        for (int dy = -1; dy <= 2; dy++) for (int dx = 3; dx <= 5; dx++) reserve(m, m->w - dx, ye + dy);
+    }
+    set_kind(m, 1, yw, TILE_WALL);
+    set_kind(m, 1, yw + 1, TILE_WALL);
+
+    // The rooms' open floor, below their own wall's front, for who and what is in them.
+    for (int i = 0; i < count; i++) {
+        m->stores[i].r = rooms[i];
+        m->stores[i].r.y0 += FACE_ROWS;
+    }
+    m->store_count = count;
+
+    /* The hatch down: in whichever room is the longest walk from the way
+       in, a side room if it has one; the teleporter, on deep floors that have
+       one, in another. Both stand clear of everything. */
+    int far = -1, far_d = -1, second = -1, second_d = -1;
+    for (int i = 1; i < count; i++) {
+        int hx, hy;
+        if (!clear_patch(m, &m->stores[i].r, &hx, &hy)) continue;
+        int d = walk_distance(m, 2, yw, hx, hy);
+        if (d < 0) continue;
+        if (i >= side_first) d += 40;   // tucked away rather than on the way
+        if (d > far_d) { second = far; second_d = far_d; far = i; far_d = d; }
+        else if (d > second_d) { second = i; second_d = d; }
+    }
+    int ax = 3, ay = yw;
+    if (hatch && far >= 0) {
+        int hx, hy;
+        clear_patch(m, &m->stores[far].r, &hx, &hy);
+        add_portal(m, PORTAL_HATCH, hx, hy, 2, 2, -1, -1, hx, hy + 2, FACE_UP);
+        for (int dy = -1; dy <= 3; dy++) for (int dx = -1; dx <= 2; dx++) reserve(m, hx + dx, hy + dy);
+    }
+    int pad_room = hatch ? second : far;
+    if (teleport && pad_room >= 0) {
+        int hx, hy, id = decor_find("teleporter_pad");
+        if (id > 0 && clear_patch(m, &m->stores[pad_room].r, &hx, &hy) &&
+            place_prop(m, id, hx, hy, NULL, ax, ay, -2)) {
+            int tw = decor_tiles_wide(id);
+            add_portal(m, PORTAL_TELEPORT, hx, hy, tw, 1, -1, -1, hx, hy + 1, FACE_UP);
+            for (int dy = -1; dy <= 2; dy++) for (int dx = -1; dx <= tw; dx++) reserve(m, hx + dx, hy + dy);
+        }
+    }
+
+    // Dressed as the old tunnels were: pipes on the walls, junk along them,
+    // and crates to duck behind out in the big spaces.
+    Theme dress = S->dressing;
+    int decals = decor_theme_list_size(dress, LIST_DECAL) > 0;
+    int n = 0;
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w && n < SPOTS_MAX; x++) {
+            Tile* t = &m->tiles[y][x];
+            if (t->kind == TILE_FACE && t->face == 1 && roll(100) < 22)
+                hang_dealt(m, roll(3) ? dress : THEME_TUNNEL, x, y);
+            if (t->kind == TILE_FLOOR && !reserved[y][x] && roll(100) < 2)
+                t->decal = (unsigned short)deal(decals && roll(2) ? dress : THEME_TUNNEL, LIST_DECAL);
+            if (free_floor(m, x, y) && against_wall(m, x, y) && roll(100) < S->edge_percent) {
+                spot_x[n] = x; spot_y[n] = y; n++;
+            }
+        }
+    furnish_theme(m, dress, NULL, n, ax, ay, -2);
+    // A centrepiece in a big space, if the kind of place has one.
+    if (decor_theme_list_size(dress, LIST_MIDDLE) > 0)
+        for (int i = 0; i < count; i++) {
+            const Rect* r = &m->stores[i].r;
+            if ((r->x1 - r->x0) < 16 || roll(3)) continue;
+            int hx, hy;
+            if (clear_patch(m, r, &hx, &hy)) place_prop(m, deal(dress, LIST_MIDDLE), hx, hy, NULL, ax, ay, -2);
+        }
+    for (int i = 0; i < count && S->crate_area > 0; i++) {
+        const Rect* r = &m->stores[i].r;
+        int area = (r->x1 - r->x0 + 1) * (r->y1 - r->y0 + 1);
+        for (int k = area / S->crate_area, tries = 0; k > 0 && tries < 80; tries++) {
+            int x = r->x0 + 1 + roll(r->x1 - r->x0 - 1), y = r->y0 + 1 + roll(r->y1 - r->y0 - 1);
+            if (!free_floor(m, x, y)) continue;
+            if (place_furniture(m, x, y, TILE_CRATE, ax, ay, -2)) k--;
+        }
+    }
+    name_crates(m);
+
+    rng = saved;
+}
+
+int station_map_is_deep(void)    { return maps[current].deep_floor > 0; }
+int station_map_deep_style(void) { return maps[current].deep_floor > 0 ? maps[current].deep_style : -1; }
+int station_map_deep_floor(void) { return maps[current].deep_floor; }
+int station_map_is_away(void)    { return maps[current].is_cave || maps[current].deep_floor > 0; }
+
+int station_map_room_count_in(int map) {
+    return map >= 0 && map < STATION_MAP_COUNT ? maps[map].store_count : 0;
+}
+
+void station_map_room_in(int map, int i, int* x0, int* y0, int* x1, int* y1) {
+    const Rect* r = &maps[map].stores[i].r;
+    *x0 = r->x0; *y0 = r->y0; *x1 = r->x1; *y1 = r->y1;
 }
 
 static void generate_station(int station) {
@@ -3370,6 +3810,7 @@ static void generate_station(int station) {
     if (station == 0) build_starter_home(m);   // Kestrel Port: where everyone starts
     recount_shoves(m);   // pieces the layout nudged half onto their neighbours
     register_properties(m);
+    close_passages(m);
 }
 
 void station_map_init(void) {
@@ -3380,7 +3821,7 @@ void station_map_init(void) {
 }
 
 void station_map_set_current(int station) {
-    if (station >= 0 && station <= STATION_MAP_CAVE) current = station;
+    if (station >= 0 && station < STATION_MAP_COUNT) current = station;
 }
 
 int station_map_current(void) { return current; }

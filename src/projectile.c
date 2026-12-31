@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "session.h"
 #include "projectile.h"
 #include "anim.h"

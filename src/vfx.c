@@ -63,6 +63,7 @@ static const VfxDef DEFS[VFX_COUNT] = {
     [VFX_HEAL]            = { "holy/holy-heal",            64,  96, 21, 80, 0,  32, 86, 0, 1.0f },
     [VFX_CAST_SHADOW]     = { "shadow/shadow-cast",        64,  64, 13, 70, 0,  32, 36, 0, 0.8f },
     [VFX_CURSE]           = { "shadow/curse",              96, 112, 28, 80, 0,  48, 66, 0, 0.8f },
+    [VFX_FEAR_WISP]       = { "shadow/ghost-wisp",         48,  48, 16, 75, 1,  24, 30, 0, 1.0f },
     [VFX_AFRAID]          = { "status/confused",           50,  52, 16, 75, 1,  25, 48, 0, 1.0f },
     [VFX_CAST_ARCANE]     = { "arcane/arcane-cast",        64,  64, 13, 70, 0,  32, 34, 0, 0.8f },
     [VFX_AIR_BURST]       = { "wind/air-burst",           112,  74, 17, 60, 0,   8, 44, 1, 0.8f },
@@ -86,6 +87,69 @@ static const VfxDef DEFS[VFX_COUNT] = {
     [VFX_TELEPORT]        = { "scifi/teleport-beam",       48,  72, 13, 60, 0,  24, 40, 0, 1.0f },
     // The warp's second half only: the flash and its ring, without the figure.
     [VFX_DOCK_FLASH]      = { "scifi/warp-jump",           64,  96, 13, 70, 0,  32, 62, 0, 2.2f, 6 },
+    [VFX_X_SLASH]         = { "melee/x-slash", 80, 80, 11, 65, 0, 40, 40, 1, 1.0f },
+    [VFX_RAPIER]          = { "melee/rapier-flurry", 64, 48, 16, 60, 0, 6, 24, 1, 1.0f },
+    [VFX_AXE_SMEAR]       = { "melee/axe-smear", 128, 104, 9, 80, 0, 66, 50, 1, 0.8f },
+    [VFX_BLADE_BEAM]      = { "melee/blade-beam-slash", 96, 64, 11, 65, 0, 48, 32, 1, 1.0f },
+    [VFX_CLEAVE]          = { "melee/heavy-cleave", 96, 80, 14, 70, 0, 46, 46, 0, 1.0f },
+    [VFX_GREATSWORD]      = { "melee/greatsword-sweep", 104, 64, 15, 70, 0, 52, 34, 1, 1.0f },
+    [VFX_PUNCH_RING]      = { "impacts/heavy-punch-ring", 80, 64, 9, 60, 0, 18, 32, 1, 1.0f },
+    [VFX_PALM]            = { "melee/palm-strike-burst", 80, 64, 10, 65, 0, 22, 32, 1, 1.0f },
+    [VFX_POMMEL]          = { "melee/pommel-stun", 64, 64, 11, 65, 0, 32, 32, 0, 1.0f },
+    [VFX_GROUND_SLAM]     = { "impacts/ground-slam", 128, 64, 19, 70, 0, 64, 44, 0, 1.0f },
+    [VFX_LASER_SWORD]     = { "scifi/laser-sword-slash", 96, 80, 10, 60, 0, 48, 37, 1, 1.0f },
+    [VFX_SHADOW_CLAW]     = { "melee/shadow-claw", 56, 56, 12, 50, 0, 28, 28, 1, 1.0f },
+    [VFX_SWORD_COMBO]     = { "melee/sword-combo", 104, 64, 14, 70, 0, 52, 30, 1, 1.0f },
+    [VFX_SPEAR]           = { "melee/spear-thrust", 72, 32, 10, 60, 0, 12, 16, 1, 1.0f },
+    [VFX_BACKSTAB]        = { "melee/backstab-flash", 64, 64, 10, 65, 0, 32, 32, 0, 1.0f },
+    [VFX_UPPERCUT]        = { "melee/uppercut", 48, 76, 10, 60, 0, 24, 62, 0, 1.0f },
+    [VFX_LAUNCHER]        = { "impacts/launcher-burst", 64, 80, 10, 65, 0, 32, 66, 0, 1.0f },
+    [VFX_GUARD_CRUSH]     = { "impacts/guard-crush-shatter", 80, 80, 11, 60, 0, 40, 40, 0, 1.0f },
+    [VFX_BLOOD_SLASH]     = { "shadow/blood-slash", 80, 80, 15, 65, 0, 40, 42, 1, 1.0f },
+    [VFX_FLURRY]          = { "melee/flurry-strikes", 80, 64, 13, 60, 0, 32, 32, 1, 1.0f },
+    [VFX_COUNTER]         = { "impacts/counter-hit-burst", 96, 96, 10, 65, 0, 48, 48, 0, 0.8f },
+    [VFX_KICK]            = { "melee/kick-arc", 80, 64, 10, 65, 0, 40, 34, 1, 1.0f },
+    [VFX_LANCE]           = { "melee/lance-charge-cone", 96, 48, 12, 60, 0, 48, 24, 1, 1.0f },
+    [VFX_CRATER]          = { "impacts/crater-impact", 96, 64, 17, 70, 0, 48, 40, 0, 1.0f },
+    [VFX_GLINT]           = { "melee/weapon-charge-glint", 64, 64, 12, 65, 0, 32, 32, 0, 1.0f },
+    [VFX_IAIJUTSU]        = { "melee/iaijutsu-sheathe-flash", 96, 48, 12, 70, 0, 48, 24, 1, 1.0f },
+    [VFX_STAGGER]         = { "impacts/stagger-flash", 64, 64, 10, 65, 0, 32, 32, 0, 1.0f },
+    [VFX_MAGIC_HIT]       = { "impacts/magic-hit", 48, 48, 14, 60, 0, 24, 24, 0, 1.0f },
+    [VFX_BLEEDING]        = { "status/bleeding", 40, 56, 20, 80, 1, 20, 49, 0, 1.0f },
+    [VFX_SLOWED]          = { "status/slowed", 48, 56, 16, 80, 1, 24, 50, 0, 1.0f },
+    [VFX_BURNING]         = { "status/burning-aura", 48, 64, 12, 75, 1, 24, 54, 0, 1.0f },
+    [VFX_REGEN]           = { "holy/regen-aura", 48, 64, 16, 80, 1, 24, 57, 0, 1.0f },
+    [VFX_AEGIS]           = { "holy/aegis-ward", 64, 64, 20, 75, 1, 32, 33, 0, 1.0f },
+    [VFX_CHARMED]         = { "status/charm-hearts", 40, 40, 20, 80, 1, 20, 23, 0, 1.0f },
+    [VFX_BERSERK]         = { "status/berserk", 56, 64, 16, 70, 1, 28, 61, 0, 1.0f },
+    [VFX_CAST_ICE]        = { "ice/ice-cast", 64, 64, 16, 60, 0, 32, 28, 0, 0.8f },
+    [VFX_BOLT_ICE]        = { "projectiles/ice-shard-flight", 68, 32, 6, 70, 1, 50, 16, 1, 1.0f },
+    [VFX_ICE_HIT]         = { "projectiles/ice-shard-impact", 70, 66, 14, 70, 0, 48, 31, 1, 1.0f },
+    [VFX_BOLT_ARCANE]     = { "projectiles/arcane-bolt-flight", 68, 32, 8, 60, 1, 50, 16, 1, 1.0f },
+    [VFX_ARCANE_HIT]      = { "projectiles/arcane-bolt-impact", 66, 64, 15, 60, 0, 40, 32, 1, 1.0f },
+    [VFX_FIRE_NOVA]       = { "explosions/fire-nova", 96, 64, 19, 60, 0, 48, 44, 0, 1.0f },
+    [VFX_CLEANSE]         = { "holy/cleanse-wave", 96, 64, 16, 70, 0, 48, 39, 0, 1.0f },
+    [VFX_SPIRIT_MEND]     = { "holy/spirit-mend", 64, 64, 19, 70, 0, 32, 54, 0, 1.0f },
+    [VFX_ENRAGE]          = { "telegraphs/enrage-flare", 64, 64, 12, 75, 0, 32, 54, 0, 1.0f },
+    [VFX_BLINK_OUT]       = { "arcane/blink-out", 64, 80, 19, 60, 0, 32, 72, 0, 1.0f },
+    [VFX_BLINK_IN]        = { "arcane/teleport-in", 40, 64, 19, 60, 0, 20, 57, 0, 1.0f },
+    [VFX_LOOT_GLINT]      = { "ui/treasure-glint", 48, 48, 16, 75, 1, 24, 24, 0, 1.0f },
+    [VFX_TIDAL_WAVE]      = { "water/tidal-wave", 96, 56, 20, 70, 0, 48, 47, 1, 1.0f },
+    [VFX_WATER_PRISON]    = { "water/water-prison-bubble", 64, 64, 16, 75, 1, 32, 32, 0, 1.0f },
+    [VFX_CAST_WATER]      = { "water/water-cast", 64, 64, 13, 70, 0, 32, 28, 0, 0.8f },
+    [VFX_VINE_SNARE]      = { "nature/vine-snare", 56, 56, 19, 70, 1, 28, 46, 0, 1.0f },
+    [VFX_POISON_CLOUD]    = { "nature/poison-cloud", 64, 48, 24, 80, 1, 32, 45, 0, 1.0f },
+    [VFX_CAST_NATURE]     = { "nature/nature-cast", 64, 64, 13, 70, 0, 32, 36, 0, 0.8f },
+    [VFX_HOLY_SMITE]      = { "holy/holy-smite", 80, 120, 14, 80, 0, 40, 108, 0, 1.0f },
+    [VFX_SOUL_DRAIN]      = { "shadow/soul-drain", 96, 48, 23, 65, 0, 0, 24, 1, 1.0f },
+    [VFX_SHADOW_STEP]     = { "shadow/shadow-step", 96, 60, 22, 70, 0, 48, 50, 0, 1.0f },
+    [VFX_GALE]            = { "wind/gale-tunnel", 128, 48, 24, 60, 0, 64, 24, 1, 1.0f },
+    [VFX_FROST_NOVA]      = { "ice/frost-nova", 120, 76, 18, 80, 0, 60, 50, 0, 1.0f },
+    [VFX_FROZEN]          = { "status/frozen-chill", 40, 48, 14, 70, 1, 20, 42, 0, 1.0f },
+    [VFX_THUNDERCLAP]     = { "lightning/thunderclap", 128, 112, 11, 60, 0, 64, 72, 0, 1.0f },
+    [VFX_GRAVITY_WELL]    = { "arcane/gravity-well", 112, 100, 24, 70, 0, 56, 50, 0, 1.0f },
+    [VFX_POISONED]        = { "status/poisoned", 64, 80, 18, 80, 1, 32, 72, 0, 1.0f },
+    [VFX_BLINK_DASH]      = { "arcane/blink-dash", 128, 48, 22, 60, 0, 64, 24, 1, 1.0f },
     [VFX_SCANNER]         = { "scifi/scanner-sweep",      104,  64, 24, 70, 1,  52, 30, 0, 1.0f },
     [VFX_HOLOGRAM]        = { "scifi/hologram-glitch",     48,  64, 16, 75, 1,  24, 34, 0, 1.0f },
     [VFX_LASER_BEAM]      = { "scifi/laser-beam",         128,  24,  8, 40, 1,  12, 12, 1, 1.0f },
@@ -119,7 +183,22 @@ typedef struct {
     int      life_ms;         // a loop's end, else 0 to play once (or forever)
     Uint32   start;
     SDL_Color tint;
+    int      anchor;          // whose it is, going where they go (vfx_follow); -1 none
+    float    off_x, off_y;    // from them
 } Instance;
+
+static int (*anchor_where)(int id, float* x, float* y) = NULL;
+static int pending_anchor = -1;
+void vfx_set_anchors(int (*where)(int id, float* x, float* y)) { anchor_where = where; }
+void vfx_follow(int id) { pending_anchor = id; }
+
+// Where it is now: with whoever it belongs to, if they are still about.
+static void follow(Instance* in) {
+    float ax, ay;
+    if (in->anchor < 0 || !anchor_where || !anchor_where(in->anchor, &ax, &ay)) return;
+    in->x = ax + in->off_x;
+    in->y = ay + in->off_y;
+}
 
 // The way a directed effect points as drawn, where that is not +x.
 static float native_facing(Vfx kind) {
@@ -183,6 +262,14 @@ static Instance* place(VfxLayer layer, Vfx kind, float x, float y, float angle,
     slot->scale = scale > 0.0f ? scale : 1.0f;
     slot->start = now + delay_ms;
     slot->tint = tint;
+    slot->anchor = -1;
+    float ax, ay;
+    if (pending_anchor >= 0 && anchor_where && anchor_where(pending_anchor, &ax, &ay)) {
+        slot->anchor = pending_anchor;
+        slot->off_x = x - ax;
+        slot->off_y = y - ay;
+    }
+    pending_anchor = -1;   // one spawn's worth
     return slot;
 }
 
@@ -198,14 +285,47 @@ void vfx_spawn(VfxLayer layer, Vfx kind, float x, float y, float angle,
     place(layer, kind, x, y, angle, scale, delay_ms, WHITE);
 }
 
+static Uint32 bolt(VfxLayer layer, Vfx kind, float x0, float y0, float x1, float y1,
+                   float speed, float scale, Uint32 delay_ms, SDL_Color tint);
+
 Uint32 vfx_spawn_bolt(VfxLayer layer, Vfx kind, float x0, float y0, float x1, float y1,
                       float speed, float scale) {
+    return bolt(layer, kind, x0, y0, x1, y1, speed, scale, 0, WHITE);
+}
+
+Uint32 vfx_spawn_bolt_tinted(VfxLayer layer, Vfx kind, float x0, float y0, float x1, float y1,
+                             float speed, float scale, Uint32 delay_ms, SDL_Color tint) {
+    return bolt(layer, kind, x0, y0, x1, y1, speed, scale, delay_ms, tint);
+}
+
+void vfx_hold(VfxLayer layer, Vfx kind, int anchor, float off_x, float off_y, float scale, Uint32 ms) {
+    if (layer < 0 || layer >= VFX_LAYER_COUNT || kind < 0 || kind >= VFX_COUNT) return;
+    Uint32 now = SDL_GetTicks();
+    for (int i = 0; i < VFX_MAX; i++) {
+        Instance* in = &pool[layer][i];
+        if (in->live && in->kind == kind && in->anchor == anchor && anchor >= 0) {
+            in->life_ms = (int)(now - in->start + ms);
+            in->scale = scale;
+            in->off_x = off_x; in->off_y = off_y;
+            return;
+        }
+    }
+    float ax, ay;
+    if (anchor < 0 || !anchor_where || !anchor_where(anchor, &ax, &ay)) return;
+    pending_anchor = anchor;
+    // Each starts somewhere in its loop, so a row of them doesn't pulse as one.
+    Instance* in = place(layer, kind, ax + off_x, ay + off_y, 0.0f, scale, 0, WHITE);
+    if (in) { in->start -= (Uint32)(rand() % 600); in->life_ms = (int)(now - in->start + ms); }
+}
+
+static Uint32 bolt(VfxLayer layer, Vfx kind, float x0, float y0, float x1, float y1,
+                   float speed, float scale, Uint32 delay_ms, SDL_Color tint) {
     float dx = x1 - x0, dy = y1 - y0;
     float dist = sqrtf(dx * dx + dy * dy);
     if (dist < 0.01f || speed <= 0.0f) return 0;
     Uint32 ms = (Uint32)(dist / speed * 1000.0f);
     if (ms < 1) ms = 1;
-    Instance* in = place(layer, kind, x0, y0, atan2f(dy, dx), scale, 0, WHITE);
+    Instance* in = place(layer, kind, x0, y0, atan2f(dy, dx), scale, delay_ms, tint);
     if (in) {
         in->vx = dx / dist * speed;
         in->vy = dy / dist * speed;
@@ -247,9 +367,10 @@ void vfx_spawn_moving(VfxLayer layer, Vfx kind, float x, float y, float vx, floa
     if (in) { in->vx = vx; in->vy = vy; }
 }
 
-// One cell, its anchor at (sx, sy), turned by `angle` about the anchor.
-static void draw_cell(SDL_Renderer* r, Vfx kind, int frame, float sx, float sy,
-                      float angle, float scale, SDL_Color tint) {
+// One cell, its anchor at (sx, sy), turned by `angle` about the anchor, and
+// mirrored first (about the anchor) across its own upright (flip_x) or level.
+static void draw_cell_flipped(SDL_Renderer* r, Vfx kind, int frame, float sx, float sy,
+                              float angle, float scale, SDL_Color tint, int flip_x, int flip_y) {
     SDL_Texture* tex = sheet(r, kind);
     if (!tex) return;
     const VfxDef* d = &DEFS[kind];
@@ -272,7 +393,7 @@ static void draw_cell(SDL_Renderer* r, Vfx kind, int frame, float sx, float sy,
        copies into a target texture, and space is drawn into one. */
     SDL_Vertex quad[4];
     for (int i = 0; i < 4; i++) {
-        float px = lx[i] * k, py = ly[i] * k;
+        float px = lx[i] * k * (flip_x ? -1.0f : 1.0f), py = ly[i] * k * (flip_y ? -1.0f : 1.0f);
         quad[i].position.x = sx + px * ca - py * sa;
         quad[i].position.y = sy + px * sa + py * ca;
         quad[i].tex_coord.x = u[i];
@@ -281,6 +402,11 @@ static void draw_cell(SDL_Renderer* r, Vfx kind, int frame, float sx, float sy,
     }
     static const int order[6] = { 0, 1, 2, 0, 2, 3 };
     SDL_RenderGeometry(r, tex, quad, 4, order, 6);
+}
+
+static void draw_cell(SDL_Renderer* r, Vfx kind, int frame, float sx, float sy,
+                      float angle, float scale, SDL_Color tint) {
+    draw_cell_flipped(r, kind, frame, sx, sy, angle, scale, tint, 0, 0);
 }
 
 void vfx_draw(SDL_Renderer* r, VfxLayer layer, float ox, float oy, float unit, float turn) {
@@ -305,10 +431,24 @@ void vfx_draw_one(SDL_Renderer* r, VfxLayer layer, int i, float ox, float oy, fl
         }
         // Directed effects keep their heading; the rest stand up on screen.
         float angle = d->directed ? in->angle - native_facing(in->kind) : -turn;
+        /* On the deck, art with a way it faces is mirrored rather than stood
+           on its head: a directed effect going left keeps its top up, and the
+           rest (a hammer, a spin) turn to face left or right, up or down, by
+           the angle they were given (0, the default, leaves them be). */
+        int flip_x = 0, flip_y = 0;
+        if (layer == VFX_DECK) {
+            float c = cosf(in->angle), sn = sinf(in->angle);
+            if (d->directed) flip_y = c < -0.01f;
+            else {
+                flip_x = c < -0.3f;
+                flip_y = sn < -0.7f;
+            }
+        }
+        follow(in);
         float x = in->x + in->vx * elapsed / 1000.0f;
         float y = in->y + in->vy * elapsed / 1000.0f;
-        draw_cell(r, in->kind, frame, (x - ox) * unit, (y - oy) * unit,
-                  angle, in->scale, in->tint);
+        draw_cell_flipped(r, in->kind, frame, (x - ox) * unit, (y - oy) * unit,
+                          angle, in->scale, in->tint, flip_x, flip_y);
     }
 }
 
@@ -322,11 +462,12 @@ int vfx_heading(VfxLayer layer, int i, float* angle) {
 
 int vfx_where(VfxLayer layer, int i, float* x, float* y, float* z, float* reach) {
     if (layer < 0 || layer >= VFX_LAYER_COUNT || i < 0 || i >= VFX_MAX) return 0;
-    const Instance* in = &pool[layer][i];
+    Instance* in = &pool[layer][i];
     if (!in->live) return 0;
     int elapsed = (int)(SDL_GetTicks() - in->start);
     if (elapsed < 0) return 0;
     const VfxDef* d = &DEFS[in->kind];
+    follow(in);
     *x = in->x + in->vx * elapsed / 1000.0f;
     *y = in->y + in->vy * elapsed / 1000.0f;
     *z = in->z + in->vz * elapsed / 1000.0f;

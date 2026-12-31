@@ -56,6 +56,7 @@ typedef enum {
     VFX_HEAL,
     VFX_CAST_SHADOW,
     VFX_CURSE,
+    VFX_FEAR_WISP,         // a slow shadow, drifting out (fear)
     VFX_AFRAID,            // loops
     VFX_CAST_ARCANE,
     VFX_AIR_BURST,         // a shove along its angle
@@ -94,6 +95,71 @@ typedef enum {
     VFX_SHOCKWAVE,
     VFX_WIRE_SPARKS,       // loops
     VFX_DOCK_FLASH,        // a ship blinking into or out of a port's traffic: the warp's flash and ring
+    // Fights: each weapon, special attack and spell its own (fight_draw.c).
+    VFX_X_SLASH,
+    VFX_RAPIER,
+    VFX_AXE_SMEAR,
+    VFX_BLADE_BEAM,
+    VFX_CLEAVE,
+    VFX_GREATSWORD,
+    VFX_PUNCH_RING,
+    VFX_PALM,
+    VFX_POMMEL,
+    VFX_GROUND_SLAM,
+    VFX_LASER_SWORD,
+    VFX_SHADOW_CLAW,
+    VFX_SWORD_COMBO,
+    VFX_SPEAR,
+    VFX_BACKSTAB,
+    VFX_UPPERCUT,
+    VFX_LAUNCHER,
+    VFX_GUARD_CRUSH,
+    VFX_BLOOD_SLASH,
+    VFX_FLURRY,
+    VFX_COUNTER,
+    VFX_KICK,
+    VFX_LANCE,
+    VFX_CRATER,
+    VFX_GLINT,
+    VFX_IAIJUTSU,
+    VFX_STAGGER,
+    VFX_MAGIC_HIT,
+    VFX_BLEEDING,
+    VFX_SLOWED,
+    VFX_BURNING,
+    VFX_REGEN,
+    VFX_AEGIS,
+    VFX_CHARMED,
+    VFX_BERSERK,
+    VFX_CAST_ICE,
+    VFX_BOLT_ICE,
+    VFX_ICE_HIT,
+    VFX_BOLT_ARCANE,
+    VFX_ARCANE_HIT,
+    VFX_FIRE_NOVA,
+    VFX_CLEANSE,
+    VFX_SPIRIT_MEND,
+    VFX_ENRAGE,
+    VFX_BLINK_OUT,
+    VFX_BLINK_IN,
+    VFX_BLINK_DASH,
+    VFX_LOOT_GLINT,        // loops: something on the floor worth picking up
+    // The later spells (psionics.h).
+    VFX_TIDAL_WAVE,
+    VFX_WATER_PRISON,
+    VFX_CAST_WATER,
+    VFX_VINE_SNARE,
+    VFX_POISON_CLOUD,
+    VFX_CAST_NATURE,
+    VFX_HOLY_SMITE,
+    VFX_SOUL_DRAIN,
+    VFX_SHADOW_STEP,
+    VFX_GALE,
+    VFX_FROST_NOVA,
+    VFX_FROZEN,
+    VFX_THUNDERCLAP,
+    VFX_GRAVITY_WELL,
+    VFX_POISONED,
     VFX_COUNT
 } Vfx;
 
@@ -130,6 +196,13 @@ Uint32 vfx_length_ms(Vfx kind);
    sets off at the far end. */
 Uint32 vfx_spawn_bolt(VfxLayer layer, Vfx kind, float x0, float y0, float x1, float y1,
                       float speed, float scale);
+// The same, coloured (the art multiplied by it), and setting off after delay_ms.
+Uint32 vfx_spawn_bolt_tinted(VfxLayer layer, Vfx kind, float x0, float y0, float x1, float y1,
+                             float speed, float scale, Uint32 delay_ms, SDL_Color tint);
+/* A loop kept going on someone (an anchor, as vfx_follow's) for as long as
+   something lasts: call it every frame; it plays on `ms` past the last call.
+   One per kind and anchor; off_x, off_y from the anchor's spot. */
+void vfx_hold(VfxLayer layer, Vfx kind, int anchor, float off_x, float off_y, float scale, Uint32 ms);
 
 // A hull coming apart: a big blast drifting with the wreck, a few late ones round it.
 void vfx_blast(VfxLayer layer, float x, float y, float vx, float vy, float size);
@@ -145,6 +218,11 @@ void vfx_draw(SDL_Renderer* r, VfxLayer layer, float ox, float oy, float unit, f
 // One effect of a layer, and where it is and how far it can spread (3D view).
 void vfx_draw_one(SDL_Renderer* r, VfxLayer layer, int i, float ox, float oy, float unit, float turn);
 int  vfx_where(VfxLayer layer, int i, float* x, float* y, float* z, float* reach);
+/* Effects that go where someone goes: `where` gives anchor `id`'s spot now
+   (0 if it has none: the effect stays where it last was), and vfx_follow
+   ties the next effect spawned to an anchor, keeping its offset from it. */
+void vfx_set_anchors(int (*where)(int id, float* x, float* y));
+void vfx_follow(int id);
 // 1 if the effect points a way (a muzzle flash, a bolt), which it puts in `angle`.
 int  vfx_heading(VfxLayer layer, int i, float* angle);
 /* Space is 3D: the height (and climb, units a second) the next effect spawned

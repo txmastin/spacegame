@@ -43,6 +43,14 @@ int view_frame_area(int slot, SDL_Rect* area);
 void view_set_size(int w, int h);
 void view_window_size(void);
 
+/* The two players together on one view: the world drawn once across the
+   window (slot 0), then each player's own bars and menus straight onto the
+   frame over their half, `area`, as if it were all of it. view_end ends it. */
+void view_begin_over(SDL_Renderer* r, int slot, SDL_Rect area, int pointer);
+// Set by main while the two share a view, for the mouse's aim (station_mode.c).
+void view_set_merged(int on);
+int  view_merged(void);
+
 void view_shutdown(void);
 
 #endif // VIEW_H

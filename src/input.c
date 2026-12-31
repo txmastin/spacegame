@@ -28,6 +28,11 @@ static SDL_GameController* lever_pad[INPUT_PLAYERS][SDL_CONTROLLER_AXIS_MAX];
    when), so a second player claiming a pad never takes the one player 1 is
    playing on. */
 static Uint32 keys_used_at = 0, pad_used_at[PAD_MAX];
+/* When each pad was in use before its latest burst of presses: the press
+   that claims a pad for player 2 is its latest use, and must not count as
+   player 1 playing on it. */
+static Uint32 pad_used_before[PAD_MAX];
+#define PAD_BURST_MS 500
 
 static int join_held[PAD_MAX], join_pressed[PAD_MAX];   // A or Start, for claiming
 /* An axis counts once it has moved from where it sat when its controller
@@ -50,13 +55,16 @@ typedef enum {
     EDGE_LAUNCH,
     EDGE_TOGGLE_CONTRACTS,
     EDGE_TOGGLE_HOLD,
+    EDGE_TOGGLE_VIEW,
     EDGE_DEBUG_CREDITS,
     EDGE_DEBUG_VIEW,
-    EDGE_END_TURN,
+    EDGE_ATTACK, EDGE_SPECIAL, EDGE_SPELL, EDGE_ITEMS,
     EDGE_DEBUG_GIVE,
     EDGE_STEP_UP, EDGE_STEP_DOWN, EDGE_STEP_LEFT, EDGE_STEP_RIGHT,
     EDGE_ABILITY_1, EDGE_ABILITY_2, EDGE_ABILITY_3, EDGE_ABILITY_4,
-    EDGE_COUNT
+    EDGE_DROP,
+    EDGE_QUICK_1,   // ... through EDGE_QUICK_1 + 9: the number keys 1 to 0, on foot
+    EDGE_COUNT = EDGE_QUICK_1 + 10
 } EdgeAction;
 
 /* What one player's devices add up to this frame, and what is kept from
@@ -68,6 +76,8 @@ typedef struct {
     int bank;              // which pair of hardpoints a pad's triggers fire
     int target_was;
     int last_mouse_x, last_mouse_y;
+    // The quick-slot dial: L1 held, the right stick picking; L1 let go uses it.
+    int l1_was, dial_pick;   // dial_pick -1: the stick at the middle
 } PlayerInput;
 static PlayerInput players[INPUT_PLAYERS];
 
@@ -116,7 +126,8 @@ static void close_controller(int p) {
     join_held[p] = join_held[pad_count];
     join_pressed[p] = join_pressed[pad_count];
     pad_used_at[p] = pad_used_at[pad_count];
-    pad_used_at[pad_count] = 0;
+    pad_used_before[p] = pad_used_before[pad_count];
+    pad_used_at[pad_count] = pad_used_before[pad_count] = 0;
     memcpy(axis_start[p], axis_start[pad_count], sizeof(axis_start[p]));
     memcpy(axis_live[p], axis_live[pad_count], sizeof(axis_live[p]));
 }
@@ -139,7 +150,11 @@ void input_handle_event(const SDL_Event* event) {
     if (event->type == SDL_KEYDOWN || event->type == SDL_MOUSEBUTTONDOWN) keys_used_at = SDL_GetTicks() | 1;
     if (event->type == SDL_CONTROLLERBUTTONDOWN) {
         int p = holding(event->cbutton.which);
-        if (p >= 0) pad_used_at[p] = SDL_GetTicks() | 1;
+        if (p >= 0) {
+            Uint32 now = SDL_GetTicks() | 1;
+            if (now - pad_used_at[p] > PAD_BURST_MS) pad_used_before[p] = pad_used_at[p];
+            pad_used_at[p] = now;
+        }
     }
     if (binds_capturing()) {   // the next press is being bound, not acted on
         binds_handle_event(event);
@@ -249,7 +264,9 @@ static void update_pointing(void) {
     state.pointed = 0;
     state.clicked = 0;
     state.menu_jump = 0;
-    if (cancel_pending) { state.menu_cancel = 1; cancel_pending = 0; }
+    // A right click backs out of menus; on foot it casts (station_mode.c).
+    state.right_clicked = 0;
+    if (cancel_pending) { state.menu_cancel = 1; state.right_clicked = 1; cancel_pending = 0; }
     if (press_pending) {
         press_pending = 0;
         int item = tap_find(press_x, press_y);
@@ -447,7 +464,48 @@ static void update_player(int who) {
 
     held[EDGE_DEBUG_VIEW] = keys[SDL_SCANCODE_F3];
     held[EDGE_DEBUG_GIVE] = keys[SDL_SCANCODE_F4];
-    held[EDGE_END_TURN]   = keys[SDL_SCANCODE_B];
+    /* On foot: strike, the special attack and the spell you have ready, and
+       (in a fight) something to eat. A and E stay talking and using things. */
+    // Twin-stick: the right thumb aims, so the triggers strike (X and Y too).
+    int rt = axis_raw(who, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > TRIGGER_THRESHOLD;
+    int lt = axis_raw(who, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > TRIGGER_THRESHOLD;
+    held[EDGE_ATTACK]  = keys[SDL_SCANCODE_F] || rt;   // R2
+    held[EDGE_SPECIAL] = keys[SDL_SCANCODE_Q] || lt;   // L2
+    held[EDGE_SPELL]   = keys[SDL_SCANCODE_R] || button_down(who, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    held[EDGE_ITEMS]   = keys[SDL_SCANCODE_TAB];
+    held[EDGE_DROP]    = keys[SDL_SCANCODE_G] || keys[SDL_SCANCODE_DELETE] || button_down(who, SDL_CONTROLLER_BUTTON_X);
+    // Quick slots: 1 to 9 and 0 on foot (in flight the numbers are the ship's).
+    static const SDL_Scancode DIGIT[10] = { SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4, SDL_SCANCODE_5,
+                                            SDL_SCANCODE_6, SDL_SCANCODE_7, SDL_SCANCODE_8, SDL_SCANCODE_9, SDL_SCANCODE_0 };
+    for (int k = 0; k < 10; k++) held[EDGE_QUICK_1 + k] = !flying && keys[DIGIT[k]];
+    /* L1: held, the dial of the quick slots, the right stick picking one;
+       let go with the stick still out, that slot; back at the middle, nothing. */
+    int l1 = button_down(who, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    state.dial_open = 0;
+    state.dial_pick = -1;
+    state.quick = 0;
+    state.quick_dialed = 0;
+    int l1_tap = 0;
+    if (l1 && !flying) {
+        pi->dial_pick = -1;
+        if (ax * ax + ay * ay > 0.35f) {
+            // Slot 1 straight up, then round clockwise.
+            float a = atan2f(ax, -ay);
+            if (a < 0.0f) a += 6.2831853f;
+            pi->dial_pick = (int)(a / 6.2831853f * 10.0f + 0.5f) % 10;
+        }
+        state.dial_open = 1;
+        state.dial_pick = pi->dial_pick;
+        // The stick is the dial's while it is up, not the aim.
+        state.aim_active = 0; state.aim_x = state.aim_y = 0.0f;
+    } else if (pi->l1_was && !flying) {
+        if (pi->dial_pick >= 0) { state.quick = pi->dial_pick + 1; state.quick_dialed = 1; }
+        pi->dial_pick = -1;
+    }
+    if (l1 && flying) l1_tap = !pi->l1_was;
+    pi->l1_was = l1;
+    // The view: V (the hold's panel in flight), or the right stick pressed in (the target lock in flight).
+    held[EDGE_TOGGLE_VIEW] = !flying && (keys[SDL_SCANCODE_V] || button_down(who, SDL_CONTROLLER_BUTTON_RIGHTSTICK));
 
     held[EDGE_STEP_UP]    = held[EDGE_UP]    || keys[SDL_SCANCODE_W];
     held[EDGE_STEP_DOWN]  = held[EDGE_DOWN]  || keys[SDL_SCANCODE_S];
@@ -468,7 +526,13 @@ static void update_player(int who) {
     state.debug_credits = held[EDGE_DEBUG_CREDITS] && !prev_held[EDGE_DEBUG_CREDITS];
     state.debug_view    = held[EDGE_DEBUG_VIEW]    && !prev_held[EDGE_DEBUG_VIEW];
     state.debug_give    = held[EDGE_DEBUG_GIVE]    && !prev_held[EDGE_DEBUG_GIVE];
-    state.end_turn      = held[EDGE_END_TURN]      && !prev_held[EDGE_END_TURN];
+    state.attack  = held[EDGE_ATTACK]  && !prev_held[EDGE_ATTACK];
+    state.special = held[EDGE_SPECIAL] && !prev_held[EDGE_SPECIAL];
+    state.spell   = held[EDGE_SPELL]   && !prev_held[EDGE_SPELL];
+    state.items   = (held[EDGE_ITEMS]   && !prev_held[EDGE_ITEMS]) || l1_tap;
+    for (int k = 0; k < 10; k++) if (held[EDGE_QUICK_1 + k] && !prev_held[EDGE_QUICK_1 + k]) state.quick = k + 1;
+    state.toggle_view = held[EDGE_TOGGLE_VIEW] && !prev_held[EDGE_TOGGLE_VIEW];
+    state.drop = held[EDGE_DROP] && !prev_held[EDGE_DROP];
 
 #define PRESSED(e) (held[e] && !prev_held[e])
     state.step_x = PRESSED(EDGE_STEP_RIGHT) - PRESSED(EDGE_STEP_LEFT);
@@ -502,6 +566,8 @@ void input_consume_edges_for(int who) {
     st->pause = st->interact = st->launch = 0;
     st->debug_credits = 0;
     st->toggle_contracts = st->toggle_hold = 0;
+    st->attack = st->special = st->spell = st->items = 0;
+    st->quick = 0;
 }
 
 const InputState* input_get(void) { return input_get_for(session_current()); }
@@ -513,13 +579,18 @@ int input_pad_button(SDL_GameControllerButton button) { return button_down(0, bu
 
 /* ---- players ---- */
 
+void input_set_remote(int who, const InputState* in) {
+    if (who < 2 || who >= INPUT_PLAYERS || !in) return;   // only the online seats
+    players[who].state = *in;
+}
+
 void input_set_players(int n) {
     if (n < 1) n = 1;
-    if (n > INPUT_PLAYERS) n = INPUT_PLAYERS;
+    if (n > 2) n = 2;   // at the screen: the online seats read nothing here
     if (n == player_count) return;
     // Anyone leaving gives their controllers back to player 1.
     for (int p = 0; p < pad_count; p++) if (pad_owner[p] >= n) pad_owner[p] = 0;
-    for (int w = n; w < INPUT_PLAYERS; w++) {
+    for (int w = n; w < 2; w++) {
         memset(&players[w].state, 0, sizeof(players[w].state));
         memset(players[w].prev_held, 0, sizeof(players[w].prev_held));
         for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
@@ -537,8 +608,10 @@ int input_claim_pad(int who) {
     // Player 1's own pad, if a pad is what they are playing with.
     int theirs = -1;
     Uint32 latest = keys_used_at;
-    for (int p = 0; p < pad_count; p++)
-        if (pad_owner[p] == 0 && pad_used_at[p] > latest) { latest = pad_used_at[p]; theirs = p; }
+    for (int p = 0; p < pad_count; p++) {
+        Uint32 used = join_pressed[p] ? pad_used_before[p] : pad_used_at[p];   // not counting this press
+        if (pad_owner[p] == 0 && used > latest) { latest = used; theirs = p; }
+    }
     for (int p = 0; p < pad_count; p++) {
         if (pad_owner[p] != 0 || !join_pressed[p] || p == theirs) continue;
         pad_owner[p] = who;

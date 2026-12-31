@@ -259,4 +259,58 @@ int  station_map_cave_exit(int* x, int* y);
 int  station_map_cave_room_count(void);
 void station_map_cave_room(int i, int* x0, int* y0, int* x1, int* y1);
 
+/* The underways (deep.h): what lies behind the closed doors between
+   districts, a floor to a map slot after the cave's. Floor 1 runs from one
+   district's door to the next's; hatches go down a floor at a time. */
+#define DEEP_FLOORS       8
+#define STATION_MAP_DEEP  (GEO_STATION_COUNT + 1)            // floor 1's slot; floor n's is + n - 1
+#define STATION_MAP_COUNT (STATION_MAP_DEEP + DEEP_FLOORS)
+
+typedef enum {
+    PORTAL_GATE,       // a station's closed door into the underway between two districts
+    PORTAL_EXIT,       // floor 1's door back out to a district
+    PORTAL_UP,         // a deeper floor's way back up
+    PORTAL_HATCH,      // down a floor
+    PORTAL_TELEPORT    // a deep floor's pad straight back to floor 1
+} PortalKind;
+
+typedef struct {
+    PortalKind kind;
+    int x, y, w, h;          // its tiles: face any of them to use it
+    int passage;             // a gate's: which passage it opens on
+    int side;                // gates and exits: 0 the passage's west end, 1 its east end
+    int front_x, front_y;    // where you stand to use it, and come out by it
+    int face;                // ...facing it (a Facing, walker.h)
+} StationPortal;
+
+int  station_map_portal_count_in(int map);
+const StationPortal* station_map_portal_in(int map, int i);
+// The current map's portal covering (x, y), or -1.
+int  station_map_portal_at(int x, int y);
+// The first of a kind (and, for gates and exits, side; else pass -1) on `map`.
+const StationPortal* station_map_find_portal(int map, PortalKind kind, int passage, int side);
+
+int  station_map_passage_count_in(int station);
+const char* station_map_passage_name_in(int station, int passage);
+// The districts at the passage's two ends (geo.h indices): west, east.
+void station_map_passage_ends_in(int station, int passage, int* west, int* east);
+
+/* An underway floor, `floor` 1..DEEP_FLOORS, made in its slot from `seed`:
+   halls and big open spaces, laid out and dressed after `style` (one of the
+   five underways, station_map_deep_style_of). Floor 1 has a door at each end; deeper ones a
+   way up at the west end. `hatch`: a way down; `teleport`: a pad to floor 1. */
+#define DEEP_STYLE_COUNT 5
+void station_map_generate_deep(int floor, unsigned seed, int style, int hatch, int teleport);
+// Which of the five underways is under a station's passage; its name.
+int  station_map_deep_style_of(int station, int passage);
+const char* station_map_deep_style_name(int style);
+int  station_map_deep_style(void);    // the current floor's, or -1
+int  station_map_is_deep(void);       // the current map is an underway floor
+// Counts up each time map slot `map` is made afresh (underway floors), for what is built from it.
+unsigned station_map_made_serial(int map);
+int  station_map_deep_floor(void);    // ...which, 1.., or 0
+int  station_map_is_away(void);       // a cave's or an underway's: no people, shops or homes
+int  station_map_room_count_in(int map);
+void station_map_room_in(int map, int i, int* x0, int* y0, int* x1, int* y1);
+
 #endif // STATION_MAP_H

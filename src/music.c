@@ -272,6 +272,8 @@ void music_play_combat(void) {
     switch_to(&combat_song, COMBAT_SONG, 500, 300);
     if (combat_song) remember_place(combat_song, 0.0);
 }
+// The underways: the fight's song as their own, carried on from where it was rather than started over.
+void music_play_underway(int fade_out_ms) { switch_to(&combat_song, COMBAT_SONG, fade_out_ms, 2000); }
 void music_play_asteroid(int fade_out_ms) { switch_to(&asteroid_song, ASTEROID_SONG, fade_out_ms, 2000); }
 
 void music_update(void) {

@@ -145,4 +145,7 @@ void job_board_line(int j, int here, char* out, int size);   // here: the board'
 // How the giver puts it, when you ask for work.
 void job_pitch(int j, char* out, int size);
 
+// After a load (deep.c): old culls' tunnel groups, as the floors' groups.
+void job_tunnels_closed(void);
+
 #endif // JOB_H

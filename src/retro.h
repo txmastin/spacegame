@@ -29,9 +29,10 @@ void retro_veil(SDL_Renderer* r);
 
 /* What this frame shows, for how the filter lights it: a station deck by
    day (its whites and glow held down) or by night (its lights glowing a
-   little more). Anything else -- space, a cave, a menu -- needs no call;
-   each frame starts as RETRO_PLAIN. */
-typedef enum { RETRO_PLAIN, RETRO_DECK_DAY, RETRO_DECK_NIGHT } RetroScene;
+   little more), or none of it at all (on foot by day: the frame as drawn).
+   Anything else -- space, a menu -- needs no call; each frame starts as
+   RETRO_PLAIN. */
+typedef enum { RETRO_PLAIN, RETRO_DECK_DAY, RETRO_DECK_NIGHT, RETRO_NONE } RetroScene;
 void retro_scene(RetroScene scene);
 // The filter's texture: scan lines (0..1), blue-noise dither or Bayer, its strength.
 void retro_style(float scan, int blue, int amp);

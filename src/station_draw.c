@@ -1,3 +1,4 @@
+#include "loot.h"
 #include "station_draw.h"
 #include "home.h"
 #include "story.h"
@@ -51,10 +52,17 @@ static float lift_now = 0.0f;
 void station_draw_set_lift(int pixels) { lift_target = pixels; }
 int  station_draw_lift_now(void) { return (int)lift_now; }
 
+/* Two players together, one view (main.c): it looks at the point between
+   them, not at either. Everyone's, not a player's. */
+static int   share_on = 0;
+static float share_x = 0.0f, share_y = 0.0f;
+void station_draw_share_camera(int on, float tx, float ty) { share_on = on; share_x = tx; share_y = ty; }
+
 static void update_camera(const Walker* player) {
     if (cam_held || !player) return;
     float px, py;
     walker_position(player, &px, &py);
+    if (share_on) { px = share_x; py = share_y; }
 
     int map_w = station_map_width()  * TILE_SCREEN;
     int map_h = station_map_height() * TILE_SCREEN;
@@ -83,6 +91,8 @@ static void update_camera(const Walker* player) {
     if (lift_now - lift_target < 0.5f && lift_now - lift_target > -0.5f) lift_now = (float)lift_target;
     cam_y += (int)lift_now;
 }
+
+void station_draw_follow(const Walker* player) { update_camera(player); }
 
 // Fills a rectangle given in art pixels, relative to a tile's screen corner.
 static void art_fill(SDL_Renderer* r, int sx, int sy, int ax, int ay, int aw, int ah,
@@ -114,41 +124,62 @@ static int foe_draw_spot(int i, float* tx, float* ty, Facing* facing, int* down)
     int f = combat_fighter_of_foe(i);
     if (f >= 0) {
         const Fighter* fi = combat_fighter(f);
-        float t = fi->step > 1.0f ? 1.0f : fi->step;
-        *tx = fi->from_x + (fi->x - fi->from_x) * t;
-        *ty = fi->from_y + (fi->y - fi->from_y) * t;
+        *tx = fi->px;
+        *ty = fi->py;
         *facing = fi->facing;
         *down = fi->down != DOWN_NOT;
         return 1;
     }
-    if (!foe->alive || foe->station != station_map_current()) return 0;
+    if (foe->station != station_map_current()) return 0;
+    if (!foe->alive) {
+        // Fallen, with something still on them to search: lying where they went down.
+        if (loot_body_of_foe(i) < 0) return 0;
+        *tx = foe->x; *ty = foe->y;
+        *facing = foe->facing;
+        *down = 1;
+        return 1;
+    }
     *tx = foe->x; *ty = foe->y;
     *facing = foe->facing;
     *down = 0;
     return 1;
 }
 
-static void draw_foes_on_row(SDL_Renderer* r, int row) {
-    for (int i = 0; i < foe_count(); i++) {
-        float tx, ty;
-        Facing facing;
-        int down;
-        if (!foe_draw_spot(i, &tx, &ty, &facing, &down)) continue;
-        if ((int)(ty + 0.5f) != row) continue;
-        const FoeDef* d = foe_def((FoeKind)foe_get(i)->kind);
-        SDL_Color body = { d->r, d->g, d->b, 255 };
-        int sx = (int)(tx * TILE_SCREEN) - cam_x, sy = (int)(ty * TILE_SCREEN) - cam_y;
-        if (d->art) {
-            deck_art_robot(r, (int)(tx + 0.5f), (int)(ty + 0.5f), sx, sy, d->art, d->frames, d->frame_ms,
-                           (Uint32)i * 211u, facing == FACE_LEFT, down);
-            continue;
-        }
-        if (down) {
-            // Fallen: flat on the deck.
-            art_fill(r, sx, sy, 2, 10, 12, 4, body.r / 2, body.g / 2, body.b / 2, 255);
-            continue;
-        }
-        if (d->small) { draw_critter(r, sx, sy, facing, body); continue; }
+int station_draw_foe_spot(int i, float* tx, float* ty, Facing* facing, int* down) {
+    return foe_draw_spot(i, tx, ty, facing, down);
+}
+
+/* A body left to search, out of a fight: a slow gold glint over it, so it
+   isn't lost on a dark deck. */
+static void body_glint(SDL_Renderer* r, int i, int sx, int sy) {
+    if (foe_get(i)->alive || combat_fighter_of_foe(i) >= 0 || loot_body_of_foe(i) < 0) return;
+    float t = (float)(SDL_GetTicks() % 1400u) / 1400.0f;
+    int a = (int)(140.0f + 115.0f * sinf(t * 6.2831853f));
+    int bob = (int)(sinf(t * 6.2831853f) * 1.5f);
+    // A small diamond, two art pixels above the body.
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    art_fill(r, sx, sy, 7, 3 + bob, 2, 1, 255, 210, 70, (Uint8)a);
+    art_fill(r, sx, sy, 6, 4 + bob, 4, 2, 255, 210, 70, (Uint8)a);
+    art_fill(r, sx, sy, 7, 6 + bob, 2, 1, 255, 210, 70, (Uint8)a);
+}
+
+void station_draw_foe_at(SDL_Renderer* r, int i, int tile_x, int tile_y, int sx, int sy, Facing facing, int down) {
+    const FoeDef* d = foe_def((FoeKind)foe_get(i)->kind);
+    SDL_Color body = { d->r, d->g, d->b, 255 };
+    if (d->art) {
+        deck_art_robot(r, tile_x, tile_y, sx, sy, d->art, d->frames, d->frame_ms,
+                       (Uint32)i * 211u, facing == FACE_LEFT, down);
+        body_glint(r, i, sx, sy);
+        return;
+    }
+    if (down && d->small) {
+        // Fallen: flat on the deck.
+        art_fill(r, sx, sy, 2, 10, 12, 4, body.r / 2, body.g / 2, body.b / 2, 255);
+        body_glint(r, i, sx, sy);
+        return;
+    }
+    if (d->small) { draw_critter(r, sx, sy, facing, body); return; }
+    {
         // Hired muscle and pirates, in a harsher light than the crew.
         Look look = LOOK_MECHANIC;   // the pack's own crew, in a harsher light
         SDL_Color tint = { 255, 200, 190, 255 };
@@ -160,7 +191,20 @@ static void draw_foes_on_row(SDL_Renderer* r, int row) {
         int walking = combat_fighter_of_foe(i) >= 0 && combat_fighter(combat_fighter_of_foe(i))->state == FIGHTER_MOVING;
         Appearance plain = appearance_plain(look);
         if (story_foe_look(i, &plain)) tint = (SDL_Color){ 255, 255, 255, 255 };   // a story's: as they are
-        deck_art_character(r, sx, sy, &plain, facing, walking, (Uint32)i * 137u, tint);
+        if (down) { deck_art_character_fallen(r, sx, sy, &plain, facing, tint); body_glint(r, i, sx, sy); }
+        else      deck_art_character(r, sx, sy, &plain, facing, walking, (Uint32)i * 137u, tint);
+    }
+}
+
+static void draw_foes_on_row(SDL_Renderer* r, int row) {
+    for (int i = 0; i < foe_count(); i++) {
+        float tx, ty;
+        Facing facing;
+        int down;
+        if (!foe_draw_spot(i, &tx, &ty, &facing, &down)) continue;
+        if ((int)(ty + 0.5f) != row) continue;
+        int sx = (int)(tx * TILE_SCREEN) - cam_x, sy = (int)(ty * TILE_SCREEN) - cam_y;
+        station_draw_foe_at(r, i, (int)(tx + 0.5f), (int)(ty + 0.5f), sx, sy, facing, down);
     }
 }
 
@@ -263,12 +307,15 @@ static SDL_Color sign_color(const Sign* sg) {
     return ACCENT;
 }
 
+static int placards_w = 0, placards_h = 0;   // the area drawn into, if not the view
+
 static void draw_placards(SDL_Renderer* r) {
     if (signs_station != station_map_current() || signs_owned != homes_owned_here()) build_signs();
+    int vw = placards_w ? placards_w : VIEW_WIDTH, vh = placards_h ? placards_h : VIEW_HEIGHT;
     for (int i = 0; i < sign_count; i++) {
         if (!signs[i].placard) continue;
         int sx = signs[i].px * TILE_SCREEN - cam_x, sy = signs[i].py * TILE_SCREEN - cam_y;
-        if (sx < -TILE_SCREEN || sx > VIEW_WIDTH || sy < -TILE_SCREEN || sy > VIEW_HEIGHT) continue;
+        if (sx < -TILE_SCREEN || sx > vw || sy < -TILE_SCREEN || sy > vh) continue;
         // A hologram plate by the door, lit in the colour of what is inside.
         SDL_Rect plate = { sx + 12, sy + 16, 40, 36 };
         SDL_SetRenderDrawColor(r, 2, 12, 14, 235);
@@ -399,44 +446,60 @@ static void draw_job_markers(SDL_Renderer* r, int x0, int y0, int x1, int y1) {
 
 /* The ships on the bay's pads. Yours sit on a lit pad with your name for
    them; the one you fly is brighter still. */
+/* Berth b's ship, if one sits there (a big ship's second pad: none), drawn
+   with its middle at (cx, cy) on screen. Its pads, in tiles, either way. */
+static float ship_tall = 0.0f;   // the last ship drawn, nose to tail, in tiles
+static int berth_ship(SDL_Renderer* r, int b, int draw, float cx, float cy, int* x0, int* y0, int* x1, int* y1) {
+    BerthShip ship;
+    bay_berth(b, &ship);
+    if (ship.first != b) return 0;   // the second pad of a big ship: drawn with the first
+    // A big ship's two pads count as one.
+    int ex0, ey0;
+    station_map_berth_rect(b, x0, y0, x1, y1);
+    if (ship.span == 2) station_map_berth_rect(b + 1, &ex0, &ey0, x1, y1);
+    if (ship.kind == BERTH_EMPTY || !ship.art.path) return 0;
+    if (!draw) return 1;
+    int w = (*x1 - *x0 + 1) * TILE_SCREEN, h = (*y1 - *y0 + 1) * TILE_SCREEN;
+    int fx, fy, toward;
+    station_map_berth_front(b, &fx, &fy, &toward);
+    SDL_Texture* tex = sprite_load(r, ship.flashy ? sprite_flashy(ship.art.path) : ship.art.path);
+    if (!tex) return 0;
+    // The art has empty margin round the hull, so let the frame
+    // overhang the pad a little; the ship itself stays inside.
+    /* Parked nose to the aisle, its length down the pad; on a
+       large pad, sideways along it, nose toward the way out. */
+    int sideways = station_map_berth_is_large(b);
+    float across = sideways ? (float)(h - 24) : (float)(w - 24);
+    float along  = sideways ? (float)(w - 24) : (float)(h - 24);
+    float fit = 1.4f * across / (float)ship.art.frame_w;
+    float deep = 1.2f * along / (float)ship.art.frame_h;
+    if (deep < fit) fit = deep;
+    float scale = fit < 1.5f * TILE_SCALE ? fit : 1.5f * TILE_SCALE;
+    float angle = sideways ? 0.0f : toward < 0 ? 1.5707963f : -1.5707963f;
+    if (draw == 2) angle = 0.0f;   // stood up, nose high (first person)
+    SDL_Color tint = { 255, 255, 255, 255 };
+    sprite_draw_frame(r, tex, ship.art.frame_w, ship.art.frame_h, 0, cx, cy, scale, angle, tint);
+    ship_tall = ship.art.frame_h * scale / TILE_SCREEN;
+    return 1;
+}
+
 static void draw_bay(SDL_Renderer* r) {
     for (int b = 0; b < station_map_berth_count(); b++) {
-        BerthShip ship;
-        bay_berth(b, &ship);
-        if (ship.first != b) continue;   // the second pad of a big ship: drawn with the first
-
-        // A big ship's two pads count as one.
-        int x0, y0, x1, y1, ex0, ey0;
-        station_map_berth_rect(b, &x0, &y0, &x1, &y1);
-        if (ship.span == 2) station_map_berth_rect(b + 1, &ex0, &ey0, &x1, &y1);
+        int x0, y0, x1, y1;
+        if (!berth_ship(r, b, 0, 0, 0, &x0, &y0, &x1, &y1)) continue;
         int sx0 = x0 * TILE_SCREEN - cam_x, sy0 = y0 * TILE_SCREEN - cam_y;
         int w = (x1 - x0 + 1) * TILE_SCREEN, h = (y1 - y0 + 1) * TILE_SCREEN;
         if (sx0 > VIEW_WIDTH || sy0 > VIEW_HEIGHT || sx0 + w < 0 || sy0 + h < 0) continue;
-        int fx, fy, toward;
-        station_map_berth_front(b, &fx, &fy, &toward);
-
-        if (ship.kind != BERTH_EMPTY && ship.art.path) {
-            SDL_Texture* tex = sprite_load(r, ship.flashy ? sprite_flashy(ship.art.path) : ship.art.path);
-            if (tex) {
-                // The art has empty margin round the hull, so let the frame
-                // overhang the pad a little; the ship itself stays inside.
-                /* Parked nose to the aisle, its length down the pad; on a
-                   large pad, sideways along it, nose toward the way out. */
-                int sideways = station_map_berth_is_large(b);
-                float across = sideways ? (float)(h - 24) : (float)(w - 24);
-                float along  = sideways ? (float)(w - 24) : (float)(h - 24);
-                float fit = 1.4f * across / (float)ship.art.frame_w;
-                float deep = 1.2f * along / (float)ship.art.frame_h;
-                if (deep < fit) fit = deep;
-                float scale = fit < 1.5f * TILE_SCALE ? fit : 1.5f * TILE_SCALE;
-                float angle = sideways ? 0.0f : toward < 0 ? 1.5707963f : -1.5707963f;
-                SDL_Color tint = { 255, 255, 255, 255 };
-                sprite_draw_frame(r, tex, ship.art.frame_w, ship.art.frame_h, 0,
-                                  sx0 + w / 2.0f, sy0 + h / 2.0f, scale, angle, tint);
-            }
-        }
-
+        berth_ship(r, b, 1, sx0 + w / 2.0f, sy0 + h / 2.0f, &x0, &y0, &x1, &y1);
     }
+}
+
+int station_draw_berth_ship(SDL_Renderer* r, int berth, int draw, float cx, float cy,
+                            int* x0, int* y0, int* x1, int* y1, float* tall) {
+    ship_tall = 0.0f;
+    int got = berth_ship(r, berth, draw, cx, cy, x0, y0, x1, y1);
+    if (tall) *tall = ship_tall;
+    return got;
 }
 
 /* ---- "+1 Athletics", "+1 level": what just went up, rising off your head ----
@@ -643,6 +706,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
         retro_veil(r);
         deck_art_cave_light(r, (int)(px * TILE_SCREEN) - cam_x + TILE_SCREEN / 2,
                             (int)(py * TILE_SCREEN) - cam_y + TILE_SCREEN / 2);
+        retro_scene(RETRO_NONE);   // on foot, the filter is for the night (and space)
     } else if (clock_is_night()) {
         SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
         // Night: down to a deep indigo, so the lights are what you see.
@@ -651,7 +715,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
         retro_veil(r);
         retro_scene(RETRO_DECK_NIGHT);
     } else {
-        retro_scene(RETRO_DECK_DAY);
+        retro_scene(RETRO_NONE);   // on foot by day: no filter, only space and the night have it
     }
     deck_art_glows(r, x0, y0, x1, y1, cam_x, cam_y);
     deck_art_air(r, x0, y0, x1, y1, cam_x, cam_y);
@@ -666,6 +730,49 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
 
     // A sign being read, over everything, so nobody stands in front of it.
     draw_sign_reading(r, font, px, py);
+}
+
+void station_draw_placards_at(SDL_Renderer* r, int at_x, int at_y, int w, int h) {
+    int keep_x = cam_x, keep_y = cam_y;
+    cam_x = at_x; cam_y = at_y;
+    placards_w = w; placards_h = h;
+    draw_placards(r);
+    placards_w = placards_h = 0;
+    cam_x = keep_x; cam_y = keep_y;
+}
+
+void station_draw_fp_overlay(SDL_Renderer* r, TTF_Font* font, float px, float py,
+                             int (*project)(float x, float y, float h, float* sx, float* sy)) {
+    // What hangs over you, and a sign in reach, round the middle of the view.
+    int keep_x = cam_x, keep_y = cam_y;
+    cam_x = (int)((px + 0.5f) * TILE_SCREEN) - VIEW_WIDTH / 2;
+    cam_y = (int)(py * TILE_SCREEN) - VIEW_HEIGHT / 3;
+    draw_popups(r, font, px, py);
+    if (signs_station != station_map_current() || signs_owned != homes_owned_here()) build_signs();
+    draw_sign_reading(r, font, px, py);
+    cam_x = keep_x; cam_y = keep_y;
+
+    // Work to be had, over the heads of those who have it.
+    int station = station_map_current();
+    float sx, sy;
+    int dx[8], dy[8], drops = job_drop_spots(station, dx, dy, 8);
+    for (int k = 0; k < drops; k++)
+        if (project(dx[k] + 0.5f, dy[k] + 0.5f, 0.6f, &sx, &sy))
+            draw_marker(r, (int)sx - TILE_SCREEN / 2, (int)sy + 24, 1);
+    for (int i = 0; i < people_count(); i++) {
+        const Person* p = people_get(i);
+        if (p->station != station || !p->alive) continue;
+        int step = job_step_with(i) >= 0;
+        int story = story_marker(i);
+        if (story >= 0) step = step || story;
+        else if (!step && job_offered_by(i) < 0) continue;
+        float fx, fy;
+        Facing facing;
+        int moving;
+        if (!people_draw_spot(i, &fx, &fy, &facing, &moving)) continue;
+        if (project(fx + 0.5f, fy + 0.5f, 2.0f, &sx, &sy))
+            draw_marker(r, (int)sx - TILE_SCREEN / 2, (int)sy + 24, step);
+    }
 }
 
 static void draw_backing(SDL_Renderer* r, int x, int y, int w, int h) {

@@ -705,6 +705,24 @@ void retro_end(SDL_Renderer* r, TTF_Font* font) {
     if (!drawing) return;
     view_set_base(NULL);
 
+    // Views that want none of it are copied over as drawn; if that is all of them, nothing is filtered.
+    SDL_Rect bare[2];
+    int bare_count = 0, views = 0;
+    for (int v = 0; v < 2; v++) {
+        SDL_Rect area;
+        if (!view_frame_area(v, &area)) continue;
+        views++;
+        if (scene_of[v] == RETRO_NONE) bare[bare_count++] = area;
+    }
+    if (views == 0 && scene_of[0] == RETRO_NONE) { bare[0] = (SDL_Rect){ 0, 0, VIEW_WIDTH, VIEW_HEIGHT }; bare_count = views = 1; }
+    if (views > 0 && bare_count == views) {
+        SDL_SetRenderTarget(r, NULL);
+        SDL_RenderCopy(r, full, NULL, NULL);
+        flush_text(r);
+        drawing = 0;
+        return;
+    }
+
     // The average of each block: k*k samples of it, each at 1/(k*k) strength.
     int k = grid, w = VIEW_WIDTH / k, h = VIEW_HEIGHT / k;
     SDL_SetRenderTarget(r, coarse);
@@ -737,6 +755,7 @@ void retro_end(SDL_Renderer* r, TTF_Font* font) {
         SDL_Rect line = { 0, y, VIEW_WIDTH, k >= 4 ? 2 : 1 };
         SDL_RenderFillRect(r, &line);
     }
+    for (int i = 0; i < bare_count; i++) SDL_RenderCopy(r, full, &bare[i], &bare[i]);
     flush_text(r);   // the words, sharp, over it all
     drawing = 0;
 }

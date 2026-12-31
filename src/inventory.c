@@ -17,6 +17,11 @@
 #include "deck_art.h"
 #include "world.h"
 #include "retro.h"
+#include "technique.h"
+#include "psionics.h"
+#include "quick.h"
+#include "combat.h"
+#include "loot.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -33,8 +38,9 @@
 
 /* ---- what is shown ---- */
 
-typedef enum { E_WEAPON, E_ARMOR, E_JEWEL, E_FOOD, E_SALVAGE, E_ARTIFACT, E_PARCEL, E_STORY } EntryKind;
+typedef enum { E_WEAPON, E_ARMOR, E_JEWEL, E_FOOD, E_SALVAGE, E_ARTIFACT, E_PARCEL, E_STORY, E_TECH, E_SPELL } EntryKind;
 
+// Special attacks and psionics have their own screen now (abilities_menu.c).
 typedef enum { TAB_ALL, TAB_WEAPONS, TAB_ARMOR, TAB_JEWELRY, TAB_FOOD, TAB_SALVAGE, TAB_OTHER, TAB_COUNT } Tab;
 static const char* const TAB_NAMES[TAB_COUNT] = { "ALL", "WEAPONS", "ARMOR", "JEWELRY", "FOOD", "SALVAGE", "OTHER" };
 
@@ -80,7 +86,7 @@ const char* inventory_message(void) {
 
 static int in_tab(EntryKind k) {
     switch (tab) {
-        case TAB_ALL:     return 1;
+        case TAB_ALL:     return k != E_TECH && k != E_SPELL;   // things you carry
         case TAB_WEAPONS: return k == E_WEAPON;
         case TAB_ARMOR:   return k == E_ARMOR;
         case TAB_JEWELRY: return k == E_JEWEL;
@@ -197,8 +203,9 @@ static SDL_Rect cell_rect(int i) {
 }
 
 static SDL_Rect tab_rect(int t) {
-    if (ui_narrow()) return (SDL_Rect){ GRID_X + t * 124, TAB_Y, 118, 56 };
-    return (SDL_Rect){ GRID_X + t * 172, TAB_Y, 164, 56 };
+    // Across the grid's width, however many there are.
+    int pitch = (GRID_COLS * (CELL + CELL_GAP) - CELL_GAP + 6) / TAB_COUNT;
+    return (SDL_Rect){ GRID_X + t * pitch, TAB_Y, pitch - 6, 56 };
 }
 
 // Round the figure: jewelry high, weapon and armor lower, either side.
@@ -313,7 +320,11 @@ static int describe(const Entry* e, char lines[8][112], SDL_Color colors[8]) {
             char effect[112];
             food_effect_text((Food)e->type, effect, sizeof(effect));
             LINE(WHITE, "%.100s", effect);
-            LINE(DIM, "Eat or drink it in a fight, from Items");
+            {
+                int s = quick_slot_of(QUICK_EAT, e->type);
+                if (s >= 0) LINE(DIM, "Enter: eat or drink it   Quick slot %d", (s + 1) % 10);
+                else        LINE(DIM, "Enter: eat or drink it   1-0: a quick slot");
+            }
             break;
         }
         case E_SALVAGE: {
@@ -342,6 +353,21 @@ static int describe(const Entry* e, char lines[8][112], SDL_Color colors[8]) {
         case E_STORY:
             LINE(DIM, "Not yours. The journal says where it goes");
             break;
+        case E_TECH: {
+            const TechniqueDef* d = technique_def((Technique)e->type);
+            LINE(WHITE, "%s", d->blurb);
+            LINE(GOLD, "%s", d->with);
+            LINE(TEAL, "Special attack, %d fatigue", d->cost);
+            LINE(DIM, "%s", e->equipped ? "Ready: Q, or L2 on a controller" : "Enter: make it the one ready");
+            break;
+        }
+        case E_SPELL: {
+            const AbilityDef* d = ability_def((Ability)e->type);
+            LINE(WHITE, "%s", d->blurb);
+            LINE(TEAL, "%s, %d psi", skill_name(d->skill), ability_cost((Ability)e->type));
+            LINE(DIM, "%s", e->equipped ? "Ready: R or right click, or R1" : "Enter: make it the one ready");
+            break;
+        }
     }
     float kg = entry_weight(e);
     int value = entry_value(e);
@@ -352,6 +378,8 @@ static int describe(const Entry* e, char lines[8][112], SDL_Color colors[8]) {
         LINE(TEAL, "%s%s", wt, vl);
     }
     if (e->count > 1) LINE(DIM, "You have %d", e->count);
+    if (!e->artifact && (e->kind == E_WEAPON || e->kind == E_ARMOR || e->kind == E_SALVAGE || e->kind == E_FOOD) && n < 8)
+        LINE(DIM, "G, or X on a pad: put it down");
     #undef LINE
     return n;
 }
@@ -394,8 +422,23 @@ static void use_entry(const Entry* e, int* changed) {
             *changed = 1;
             break;
         }
-        case E_FOOD:
-            say("Save it for a fight: Items, when it's your turn.");
+        case E_FOOD: {
+            char said[96];
+            if (combat_eat_walking((Food)e->type, said, sizeof(said))) { say(said); *changed = 1; }
+            else say("You don't need that right now.");
+            break;
+        }
+        case E_TECH:
+            technique_make_ready((Technique)e->type);
+            snprintf(line, sizeof(line), "%s is ready.", e->name);
+            say(line);
+            *changed = 1;
+            break;
+        case E_SPELL:
+            ability_make_ready((Ability)e->type);
+            snprintf(line, sizeof(line), "%s is ready.", e->name);
+            say(line);
+            *changed = 1;
             break;
         case E_SALVAGE:
             say("Salvage: sell it at an armory or a trader.");
@@ -495,6 +538,24 @@ static void move(const InputState* input) {
     keep_cell_visible();
 }
 
+static float feet_x, feet_y;
+void inventory_set_feet(float x, float y) { feet_x = x; feet_y = y; }
+
+// Down on the floor where you stand: one of it (all of a stack of salvage or food).
+static void drop_entry(const Entry* e, int* changed) {
+    char line[160];
+    int kind = e->kind == E_WEAPON ? BAG_WEAPON : e->kind == E_ARMOR ? BAG_ARMOR
+             : e->kind == E_SALVAGE ? BAG_SALVAGE : e->kind == E_FOOD ? LOOT_FOOD : -1;
+    if (kind < 0 || e->artifact) { say("You'd better hold on to that."); return; }
+    int n = (kind == BAG_SALVAGE || kind == LOOT_FOOD) ? e->count : 1;
+    if (n > 255) n = 255;
+    if (!loot_put_down(kind, e->type, (Grade)e->grade, n, feet_x, feet_y)) return;
+    if (n > 1) snprintf(line, sizeof(line), "You put down %d x %s.", n, e->name);
+    else       snprintf(line, sizeof(line), "You put down the %s.", e->name);
+    say(line);
+    *changed = 1;
+}
+
 void inventory_open(void) {
     tab = TAB_ALL;
     cell = 0;
@@ -512,6 +573,21 @@ int inventory_update(const InputState* input, int* changed, int* look) {
     if (input->menu_jump) jump_to(input->menu_jump - 1);
     else move(input);
     build();
+    if (input->drop && focus == FOCUS_GRID && cell < entry_count) { drop_entry(&entries[cell], changed); build(); }
+    // A number key, or LB's dial, on something to eat: it goes in that quick slot.
+    if (input->quick && focus == FOCUS_GRID && cell < entry_count && entries[cell].kind == E_FOOD) {
+        int s = input->quick - 1, i;
+        char line[120];
+        if (quick_get(s, &i) == QUICK_EAT && i == entries[cell].type) {
+            quick_clear(s);
+            snprintf(line, sizeof(line), "%s taken out of quick slot %d.", entries[cell].name, (s + 1) % 10);
+        } else {
+            quick_set(s, QUICK_EAT, entries[cell].type);
+            snprintf(line, sizeof(line), "%s in quick slot %d.", entries[cell].name, (s + 1) % 10);
+        }
+        say(line);
+        *changed = 1;
+    }
     if (!input->menu_confirm) return 1;
 
     if (focus == FOCUS_SLOTS) clear_slot(slot, changed);

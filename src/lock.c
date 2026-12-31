@@ -43,6 +43,30 @@ const char* lock_civilian(void) {
 
 void lock_clear(void) { kind = LOCK_NONE; locked = -1; }
 
+/* The other players' ships (session.h's numbering in `who`): shared, set
+   by space mode for whoever is about to pick or draw. */
+#define LOCK_OTHERS 4
+static const PlayerShip* others[LOCK_OTHERS];
+static int other_who[LOCK_OTHERS], other_count = 0, others_hostile = 0;
+
+void lock_set_others(const PlayerShip* const ships[], const int who[], int count, int hostile) {
+    if (count > LOCK_OTHERS) count = LOCK_OTHERS;
+    other_count = count < 0 ? 0 : count;
+    for (int i = 0; i < other_count; i++) { others[i] = ships[i]; other_who[i] = who[i]; }
+    others_hostile = hostile;
+}
+
+// Player `who`'s ship, out there and whole, or NULL.
+static const PlayerShip* other_ship(int who) {
+    for (int i = 0; i < other_count; i++)
+        if (other_who[i] == who && !others[i]->destroyed) return others[i];
+    return NULL;
+}
+static Vec3 ship_at(const PlayerShip* s) { return v3(s->x + s->width / 2.0f, s->y + s->height / 2.0f, s->z); }
+
+int lock_player(void) { return kind == LOCK_PLAYER && other_ship(locked) ? locked : -1; }
+int lock_player_hostile(void) { return others_hostile; }
+
 static Vec3 rock_at(const Asteroid* a) { return v3(a->x, a->y, a->z); }
 static Vec3 enemy_at(const Enemy* e)   { return v3(e->x, e->y, e->z); }
 static Vec3 station_at(int i)          { return v3(station_x(i), station_y(i), 0.0f); }   // ports hang at height 0
@@ -82,6 +106,14 @@ void lock_pick(const PlayerShip* p, const Asteroid rocks[], int rock_count,
         float score = off - 0.05f;   // a pirate still wins a near tie
         if (score < best_score) { best_score = score; best = i; best_kind = LOCK_CIVILIAN; }
     }
+    // The other players, as easy to pick as anyone, and first on a near tie.
+    for (int i = 0; i < other_count; i++) {
+        if (others[i]->destroyed) continue;
+        float dist, off = off_line(eye, p->fwd, ship_at(others[i]), 30.0f, &dist);
+        if (dist > LOCK_RANGE || off > 0.22f) continue;
+        float score = off - 0.07f;
+        if (score < best_score) { best_score = score; best = other_who[i]; best_kind = LOCK_PLAYER; }
+    }
     for (int i = 0; i < rock_count; i++) {
         const Asteroid* a = &rocks[i];
         if (!a->alive) continue;
@@ -107,6 +139,7 @@ void lock_pick(const PlayerShip* p, const Asteroid rocks[], int rock_count,
     kind = best_kind;
     locked = best;
     if (kind == LOCK_CIVILIAN) civilian(locked, &last, NULL);
+    else if (kind == LOCK_PLAYER) last = ship_at(other_ship(locked));
     else last = kind == LOCK_ENEMY ? enemy_at(&enemies[locked])
               : kind == LOCK_STATION ? station_at(locked) : rock_at(&rocks[locked]);
 }
@@ -123,6 +156,12 @@ int lock_where(const Asteroid rocks[], int rock_count, const Enemy enemies[], in
     } else if (kind == LOCK_CIVILIAN) {
         if (!civilian(locked, &now, NULL)) { lock_clear(); return 0; }   // docked, or gone
         r = 30.0f;
+    } else if (kind == LOCK_PLAYER) {
+        const PlayerShip* o = other_ship(locked);
+        if (!o) { lock_clear(); return 0; }   // docked, wrecked or gone
+        now = ship_at(o);
+        r = 30.0f;
+        last = now;   // a player's ship is theirs alone: no slot to be taken
     } else if (kind == LOCK_ENEMY) {
         if (locked >= enemy_count || !enemies[locked].alive) { lock_clear(); return 0; }
         now = enemy_at(&enemies[locked]);
@@ -153,6 +192,10 @@ int lock_station(void) {
 Vec3 lock_velocity(const Asteroid rocks[], const Enemy enemies[]) {
     if (kind == LOCK_ENEMY) return v3(enemies[locked].vx, enemies[locked].vy, enemies[locked].vz);
     if (kind == LOCK_ROCK)  return v3(rocks[locked].vx, rocks[locked].vy, rocks[locked].vz);
+    if (kind == LOCK_PLAYER) {
+        const PlayerShip* o = other_ship(locked);
+        return o ? v3(o->vx, o->vy, o->vz) : v3(0.0f, 0.0f, 0.0f);
+    }
     if (kind == LOCK_CIVILIAN) {
         Vec3 v = v3(0.0f, 0.0f, 0.0f);
         civilian(locked, NULL, &v);

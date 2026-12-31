@@ -7,6 +7,7 @@
 
 #include "decorate_mode.h"
 #include "cave.h"
+#include "deep.h"
 #include "game_mode.h"
 #include "station_mode.h"
 #include "combat.h"
@@ -29,6 +30,7 @@
 #include "reputation.h"
 #include "station.h"
 #include "station_map.h"
+#include "station_draw.h"
 #include "save.h"
 #include "world.h"
 #include "scrap.h"
@@ -97,6 +99,7 @@ static int load_world(void) {
     if (world.player.weapons_owned == 0) gear_init();
     if (world.player.health <= 0) world.player.health = 1;
     people_apply_layout();   // the shared layout says where people keep to
+    deep_after_load();       // no underway floors, nor anything left in the old tunnels
     station_mode_restore();
     return 1;
 }
@@ -111,12 +114,55 @@ typedef struct {
     int         wreck_showing, wreck_towed;
     SpaceAction action;          // what their flight asked for this frame
     int         riding;          // a passenger: the seat whose ship they are aboard, else -1
+    int         used;            // someone is in this seat
 } Seat;
 
-#define SPLIT_BAR 6   // px: the black bar between split views
+#define SPLIT_BAR 2   // px: the black bar between split views
 
-static Seat seat[SESSION_PLAYERS];
+static Seat seat[SESSION_PLAYERS] = { [0].used = 1 };
 static int  seats = 1;   // players in the game
+/* Seats 0 and 1 are at the screen (player 1, and the couch's player 2);
+   2 and 3 are online guests, whose views are drawn off it. Any can be empty
+   but player 1's. */
+#define FOR_SEATS(i) for (int i = 0; i < SESSION_PLAYERS; i++) if (seat[i].used)
+static int local_seats(void) { return seat[1].used ? 2 : 1; }
+
+static void seat_taken(int who, int on) {
+    seat[who].used = on;
+    session_set_present(who, on);
+    seats = 0;
+    for (int i = 0; i < SESSION_PLAYERS; i++) seats += seat[i].used;
+    if (who == 1) input_set_players(on ? 2 : 1);
+    station_mode_clear_pause_both();
+}
+
+/* The two players on foot together, close enough: one view between them
+   instead of two halves. Wider apart than the window allows, it splits
+   again; it only comes back together a good way inside that, so it doesn't
+   flicker at the edge. */
+static int   together = 0;
+static float together_x, together_y;   // the tile between them
+
+static void update_together(void) {
+    int was = together;
+    together = 0;
+    if (!seat[1].used || seat[0].mode != MODE_STATION || seat[1].mode != MODE_STATION) return;
+    if (station_map_current_for(0) != station_map_current_for(1)) return;
+    float x[2], y[2];
+    for (int i = 0; i < 2; i++) {
+        session_use(i);
+        int ok = station_mode_merge_spot(&x[i], &y[i]);
+        session_use(0);
+        if (!ok) return;
+    }
+    // How far apart, in screen pixels, against the whole window (with room for the bars).
+    float dx = fabsf(x[0] - x[1]) * TILE_SCREEN, dy = fabsf(y[0] - y[1]) * TILE_SCREEN;
+    float keep_w = SCREEN_WIDTH - 2 * 140, keep_h = SCREEN_HEIGHT - 2 * 170;   // stay together inside this
+    float join_w = SCREEN_WIDTH - 2 * 360, join_h = SCREEN_HEIGHT - 2 * 300;   // come together inside this
+    together = was ? (dx < keep_w && dy < keep_h) : (dx < join_w && dy < join_h);
+    together_x = (x[0] + x[1]) * 0.5f;
+    together_y = (y[0] + y[1]) * 0.5f;
+}
 
 // Whether seat i has their pause menu up (in their session).
 static int seat_paused(int i) {
@@ -126,44 +172,39 @@ static int seat_paused(int i) {
     return p;
 }
 
-/* Player 2 joins, from a save slot of theirs, while player 1 is docked: they
-   come aboard on player 1's station, in its hangar, with their own ship. */
-static void join_player(int slot) {
-    if (seats > 1 || seat[0].mode != MODE_STATION) return;
-    session_reset(1);   // a clean session: nothing left of whoever was here last
-    if (!save_load_guest(slot, 1)) { SDL_Log("Player 2 could not load slot %d", slot + 1); return; }
+/* Someone joins (player 2 at the screen, or an online guest), from a save
+   slot of theirs, while player 1 is docked: they come aboard on player 1's
+   station, in its hangar, with their own ship. */
+static void join_player(int who, int slot) {
+    if (who <= 0 || who >= SESSION_PLAYERS || seat[who].used || seat[0].mode != MODE_STATION) return;
+    session_reset(who);   // a clean session: nothing left of whoever was here last
+    if (!save_load_guest(slot, who)) { SDL_Log("Player %d could not load slot %d", who + 1, slot + 1); return; }
     int station = *(int*)session_var_for(0, &world.player.station);
-    session_use(1);
+    session_use(who);
     world.player.station = station;
     world.player.visited |= 1u << station;
     station_mode_reset();   // in the hangar, by their ship
     session_use(0);
-    seat[1] = (Seat){ .mode = MODE_STATION, .riding = -1 };
-    seats = 2;
-    session_set_players(2);
-    input_set_players(2);
-    station_mode_clear_pause_both();
-    SDL_Log("Player 2 joins from slot %d", slot + 1);
+    seat[who] = (Seat){ .mode = MODE_STATION, .riding = -1 };
+    seat_taken(who, 1);
+    SDL_Log("Player %d joins from slot %d", who + 1, slot + 1);
 }
 
-/* Player 2 joins while player 1 flies: aboard player 1's ship, as a
+/* Someone joins while player 1 flies: aboard player 1's ship, as a
    passenger. Their station, for the record, is the nearest port. */
-static void join_player_flying(int slot) {
-    if (seats > 1 || seat[0].mode != MODE_SPACE || seat[0].riding >= 0) return;
-    session_reset(1);
-    if (!save_load_guest(slot, 1)) { SDL_Log("Player 2 could not load slot %d", slot + 1); return; }
+static void join_player_flying(int who, int slot) {
+    if (who <= 0 || who >= SESSION_PLAYERS || seat[who].used || seat[0].mode != MODE_SPACE || seat[0].riding >= 0) return;
+    session_reset(who);
+    if (!save_load_guest(slot, who)) { SDL_Log("Player %d could not load slot %d", who + 1, slot + 1); return; }
     const PlayerShip* ship = &seat[0].ship;
     int near = station_nearest(ship->x + ship->width / 2.0f, ship->y + ship->height / 2.0f);
-    session_use(1);
+    session_use(who);
     if (near >= 0) world.player.station = near;
     start_space_mode();
     session_use(0);
-    seat[1] = (Seat){ .mode = MODE_SPACE, .riding = 0 };
-    seats = 2;
-    session_set_players(2);
-    input_set_players(2);
-    station_mode_clear_pause_both();
-    SDL_Log("Player 2 joins from slot %d, aboard player 1's ship", slot + 1);
+    seat[who] = (Seat){ .mode = MODE_SPACE, .riding = 0 };
+    seat_taken(who, 1);
+    SDL_Log("Player %d joins from slot %d, aboard player 1's ship", who + 1, slot + 1);
 }
 
 /* Versus: two players from the start menu, ship against ship. A world is
@@ -236,17 +277,14 @@ static void start_versus(void) {
     session_use(0);
     space_mode_drop_field();
     space_mode_set_versus(1);
-    seats = 2;
-    session_set_players(2);
-    input_set_players(2);
-    station_mode_clear_pause_both();
     for (int i = 0; i < 2; i++) {
         session_use(i);
-        seat[i] = (Seat){ .mode = MODE_SPACE, .riding = -1 };
+        seat[i] = (Seat){ .mode = MODE_SPACE, .riding = -1, .used = 1 };
         start_space_mode();
         init_space_mode(&seat[i].ship);
     }
     session_use(0);
+    seat_taken(1, 1);
     pick_arena();
     versus = 1;
     versus_score[0] = versus_score[1] = 0;
@@ -265,12 +303,9 @@ static void end_versus(void) {
     session_reset(0);
     session_use(0);
     session_reset(1);
-    seats = 1;
-    session_set_players(1);
-    input_set_players(1);
-    seat[0] = (Seat){ .mode = MODE_STATION, .riding = -1 };
+    seat[0] = (Seat){ .mode = MODE_STATION, .riding = -1, .used = 1 };
     seat[1] = (Seat){ .mode = MODE_STATION, .riding = -1 };
-    station_mode_clear_pause_both();
+    seat_taken(1, 0);
     save_set_writing(1);
     versus = 0;
 }
@@ -303,7 +338,7 @@ enum { OFF_DOCK, OFF_LAND, OFF_TOW };
 static void riders_off(int pilot, int how, float x, float y) {
     int port = *(int*)session_var_for(pilot, &world.player.station);
     int was = session_current();
-    for (int k = 0; k < seats; k++) {
+    FOR_SEATS(k) {
         if (seat[k].riding != pilot) continue;
         session_use(k);
         seat[k].riding = -1;
@@ -319,26 +354,26 @@ static void riders_off(int pilot, int how, float x, float y) {
     }
 }
 
-// Player 2 goes home: their character back to their own slot, as they stand.
-static void leave_player(void) {
-    if (seats < 2) return;
-    // Player 1 aboard their ship: towed in with it gone.
-    if (seat[1].mode == MODE_SPACE && seat[1].riding < 0)
-        riders_off(1, OFF_TOW, seat[1].ship.x + seat[1].ship.width / 2.0f, seat[1].ship.y + seat[1].ship.height / 2.0f);
-    session_use(1);
-    int docked = seat[1].mode == MODE_STATION;   // a passenger in flight is not banked either
-    combat_end();   // out of any fight (the other's goes on)
+// A visitor goes home: their character back to their own slot, as they stand.
+static void leave_player(int who) {
+    if (who <= 0 || who >= SESSION_PLAYERS || !seat[who].used) return;
+    // Anyone aboard their ship: towed in with it gone.
+    if (seat[who].mode == MODE_SPACE && seat[who].riding < 0)
+        riders_off(who, OFF_TOW, seat[who].ship.x + seat[who].ship.width / 2.0f, seat[who].ship.y + seat[who].ship.height / 2.0f);
+    session_use(who);
+    int docked = seat[who].mode == MODE_STATION;   // a passenger in flight is not banked either
+    combat_end();   // out of any fight (the others' go on)
     if (cave_is_inside()) cave_leave();
+    deep_drop();
+    if (station_skip_asked_by() == who) station_skip_drop();   // their question goes with them
     session_use(0);
-    if (docked) save_write_guest();   // a run in flight is not banked, as for anyone
-    save_end_guest();
-    station_skip_drop();   // nobody left to ask
-    session_reset(1);
-    seats = 1;
-    session_set_players(1);
-    input_set_players(1);
-    station_mode_clear_pause_both();
-    SDL_Log("Player 2 leaves");
+    if (docked) save_write_guest_for(who);   // a run in flight is not banked, as for anyone
+    save_end_guest(who);
+    session_reset(who);
+    seat[who] = (Seat){ .riding = -1 };
+    seat_taken(who, 0);
+    station_skip_recount();   // they may have been the last to answer
+    SDL_Log("Player %d leaves", who + 1);
 }
 
 /* What seat i's frame asked for: a launch, a dock, a landing, a wreck, a quit.
@@ -357,10 +392,10 @@ static int seat_after_update(int i, int* running) {
             st->mode = MODE_SPACE;
             // Whoever said they'd ride with you, on this station with you, comes aboard.
             int map = station_map_current();
-            for (int k = 0; k < seats; k++) {
+            FOR_SEATS(k) {
                 if (k == i || seat[k].mode != MODE_STATION) continue;
                 session_use(k);
-                if (station_mode_ride_with() == i && station_map_current() == map && !station_map_is_cave()) {
+                if (station_mode_ride_with() == i && station_map_current() == map && !station_map_is_away()) {
                     station_mode_board_other();
                     start_space_mode();
                     seat[k].mode = MODE_SPACE;
@@ -384,7 +419,7 @@ static int seat_after_update(int i, int* running) {
     }
     PlayerShip* ship = &st->ship;
     int alone_out = 1;   // the only ship out there
-    for (int k = 0; k < seats; k++) if (k != i && seat[k].mode == MODE_SPACE) alone_out = 0;
+    FOR_SEATS(k) if (k != i && seat[k].mode == MODE_SPACE) alone_out = 0;
     if (st->wreck_towed) {
         // Ship destroyed: contracts and hull are both forfeit. You are
         // towed to the nearest port still standing. Together, the
@@ -427,6 +462,47 @@ static int seat_after_update(int i, int* running) {
         *running = 0;
     }
     return 0;
+}
+
+/* Over a player's view: what they are waiting on (the other's question, a
+   pause), and the versus score. */
+static void draw_waiting_on(SDL_Renderer* renderer, TTF_Font* font, int v, int in_menu, int pause_both) {
+    // Over a player's view: what they are waiting on.
+    const char* says = NULL;
+    char line[160];
+    if (!in_menu && v == 1 && !input_controller_connected_for(1)) says = "Player 2: press A on a controller";
+    else if (!in_menu && seats > 1 && station_skip_waiting_on(v)) {
+        snprintf(line, sizeof(line), "%s  Yes: confirm   No: back", station_skip_question());
+        says = line;
+    }
+    else if (!in_menu && pause_both >= 0 && pause_both != v) {
+        snprintf(line, sizeof(line), "Paused by player %d", pause_both + 1);
+        says = line;
+    }
+    if (!in_menu && versus) {
+        // The score, top middle, yours first.
+        char score[48];
+        snprintf(score, sizeof(score), "You %d   Them %d   (first to %d)", versus_score[v],
+                 versus_score[1 - v], VERSUS_WINS);
+        int tw = 0, th = 0;
+        TTF_SizeText(font, score, &tw, &th);
+        draw_text(renderer, font, score, VIEW_WIDTH / 2 - tw / 2, 80, SKIN_ACCENT, 0);
+        if (versus_over_at && !says) {
+            if (versus_winner == v)
+                snprintf(line, sizeof(line), "You win, %d to %d", versus_score[v], versus_score[1 - v]);
+            else
+                snprintf(line, sizeof(line), "Player %d wins, %d to %d", versus_winner + 1,
+                         versus_score[versus_winner], versus_score[v]);
+            says = line;
+        }
+    }
+    if (says) {
+        int tw = 0, th = 0;
+        TTF_SizeText(font, says, &tw, &th);
+        SDL_Rect back = { VIEW_WIDTH / 2 - tw / 2 - 24, VIEW_HEIGHT / 2 - th / 2 - 14, tw + 48, th + 28 };
+        skin_panel(renderer, back, SKIN_CARD, 235);
+        draw_text(renderer, font, says, back.x + 24, back.y + 14, SKIN_ACCENT, 0);
+    }
 }
 
 int main(int argc, char** argv) {
@@ -492,11 +568,18 @@ int main(int argc, char** argv) {
            movement. Anywhere else, or paused, it is a pointer again. The
            mouse is player 1's. */
         {
-            SDL_bool capture = (!in_menu && seat[0].mode == MODE_SPACE && seat[0].riding < 0 && !space_mode_is_paused() &&
-                                !seat[0].ship.destroyed) ? SDL_TRUE : SDL_FALSE;
+            int looking = 0;
+            if (!in_menu && seat[0].mode == MODE_STATION) {
+                int was = session_current();
+                session_use(0);
+                looking = station_mode_wants_mouse();
+                session_use(was);
+            }
+            SDL_bool capture = ((!in_menu && seat[0].mode == MODE_SPACE && seat[0].riding < 0 && !space_mode_is_paused() &&
+                                 !seat[0].ship.destroyed) || looking) ? SDL_TRUE : SDL_FALSE;
             if (SDL_GetRelativeMouseMode() != capture) SDL_SetRelativeMouseMode(capture);
-            input_set_flying(capture == SDL_TRUE);
-            if (seats > 1) {
+            input_set_flying(capture == SDL_TRUE && !looking);   // looking about on foot is not flying
+            if (seat[1].used) {
                 session_use(1);
                 input_set_flying_for(1, seat[1].mode == MODE_SPACE && seat[1].riding < 0 &&
                                         !space_mode_is_paused() && !seat[1].ship.destroyed);
@@ -505,7 +588,7 @@ int main(int argc, char** argv) {
         }
         input_update();
         // Player 2 in, without a controller yet: the first free one to press A or Start is theirs.
-        if (seats > 1 && !input_controller_connected_for(1)) input_claim_pad(1);
+        if (seat[1].used && !input_controller_connected_for(1)) input_claim_pad(1);
         people_motion_frame();   // the frame's count, for moving each station's people once
         combat_frame();          // and each fight on foot
 
@@ -539,12 +622,12 @@ int main(int argc, char** argv) {
            update and drawing run in their own session (session.h), at the size
            of their own view (view.h). */
         StartChoice choice = START_NOTHING;
-        int view_w = seats > 1 ? SCREEN_WIDTH / 2 : SCREEN_WIDTH;
+        int view_w = local_seats() > 1 ? SCREEN_WIDTH / 2 : SCREEN_WIDTH;   // at the screen; online, the whole
         if (in_menu) {
             choice = start_menu_update(input_get());
         } else {
             int world_turn = 1;   // the first player on foot moves the world's own things
-            for (int i = 0; i < seats; i++) {
+            FOR_SEATS(i) {
                 Seat* st = &seat[i];
                 st->action = SPACE_ACTION_NONE;
                 st->wreck_showing = st->wreck_towed = 0;
@@ -552,16 +635,15 @@ int main(int argc, char** argv) {
                 if (pause_both >= 0 && pause_both != i) continue;
                 // The other wants to sleep or wait: this player's yes or no, and
                 // that press is spent on it.
-                int asker = seats > 1 ? station_skip_asked_by() : -1;
-                if (asker >= 0 && asker != i) {
+                if (seats > 1 && station_skip_waiting_on(i)) {
                     const InputState* in = input_get_for(i);
                     if (in->menu_confirm || in->menu_cancel) {
-                        station_skip_answer(in->menu_confirm);
+                        station_skip_answer_by(i, in->menu_confirm);
                         input_consume_edges_for(i);
                     }
                 }
                 session_use(i);
-                view_set_size(view_w, SCREEN_HEIGHT);
+                view_set_size(i < 2 ? view_w : SCREEN_WIDTH, SCREEN_HEIGHT);
                 const InputState* in = input_get_for(i);
                 if (st->mode == MODE_STATION) {
                     station_mode_set_world_turn(world_turn);
@@ -601,7 +683,7 @@ int main(int argc, char** argv) {
             if (pause_both < 0) {
                 PlayerShip* flying[SESSION_PLAYERS];
                 int who[SESSION_PLAYERS], n = 0;
-                for (int i = 0; i < seats; i++)
+                FOR_SEATS(i)
                     if (seat[i].mode == MODE_SPACE && seat[i].riding < 0 && !seat[i].ship.destroyed) {
                         flying[n] = &seat[i].ship; who[n] = i; n++;
                     }
@@ -613,11 +695,32 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
         SDL_RenderClear(renderer);
 
-        int view_count = in_menu ? 1 : seats;
+        if (!in_menu) update_together(); else together = 0;
+        view_set_merged(together);
+        station_draw_share_camera(together, together_x, together_y);
+        int view_count = in_menu ? 1 : local_seats();   // the online seats' views are drawn off the screen
         view_frame_begin();
         // TRYING OUT: the whole frame through the retro filter (F7), anywhere.
         // Once for the whole window, however many views are on it.
         int retro = retro_begin(renderer);
+        if (together) {
+            // One view of the deck for both, then each one's bars and menus on their half.
+            view_begin(renderer, 0, (SDL_Rect){ 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT }, 1);
+            draw_station_mode_world(renderer, font);
+            session_use(1);
+            draw_station_mode_overlay(renderer, font);
+            session_use(0);
+            view_end(renderer);
+            for (int v = 0; v < 2; v++) {
+                view_begin_over(renderer, v, (SDL_Rect){ v * SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2, SCREEN_HEIGHT }, v == 0);
+                session_use(v);
+                draw_station_mode_ui(renderer, font);
+                draw_waiting_on(renderer, font, v, 0, pause_both);
+                session_use(0);
+                view_end(renderer);
+            }
+            view_count = 0;   // drawn
+        }
         for (int v = 0; v < view_count; v++) {
             SDL_Rect area = view_count == 1 ? (SDL_Rect){ 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT }
                                             : (SDL_Rect){ v * SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2, SCREEN_HEIGHT };
@@ -642,42 +745,7 @@ int main(int argc, char** argv) {
                     draw_space_passenger(renderer, font, pilot);
                 }
             }
-            // Over a player's view: what they are waiting on.
-            const char* says = NULL;
-            char line[160];
-            if (!in_menu && v == 1 && !input_controller_connected_for(1)) says = "Player 2: press A on a controller";
-            else if (!in_menu && seats > 1 && station_skip_asked_by() >= 0 && station_skip_asked_by() != v) {
-                snprintf(line, sizeof(line), "%s  Yes: confirm   No: back", station_skip_question());
-                says = line;
-            }
-            else if (!in_menu && pause_both >= 0 && pause_both != v) {
-                snprintf(line, sizeof(line), "Paused by player %d", pause_both + 1);
-                says = line;
-            }
-            if (!in_menu && versus) {
-                // The score, top middle, yours first.
-                char score[48];
-                snprintf(score, sizeof(score), "You %d   Them %d   (first to %d)", versus_score[v],
-                         versus_score[1 - v], VERSUS_WINS);
-                int tw = 0, th = 0;
-                TTF_SizeText(font, score, &tw, &th);
-                draw_text(renderer, font, score, VIEW_WIDTH / 2 - tw / 2, 80, SKIN_ACCENT, 0);
-                if (versus_over_at && !says) {
-                    if (versus_winner == v)
-                        snprintf(line, sizeof(line), "You win, %d to %d", versus_score[v], versus_score[1 - v]);
-                    else
-                        snprintf(line, sizeof(line), "Player %d wins, %d to %d", versus_winner + 1,
-                                 versus_score[versus_winner], versus_score[v]);
-                    says = line;
-                }
-            }
-            if (says) {
-                int tw = 0, th = 0;
-                TTF_SizeText(font, says, &tw, &th);
-                SDL_Rect back = { VIEW_WIDTH / 2 - tw / 2 - 24, VIEW_HEIGHT / 2 - th / 2 - 14, tw + 48, th + 28 };
-                skin_panel(renderer, back, SKIN_CARD, 235);
-                draw_text(renderer, font, says, back.x + 24, back.y + 14, SKIN_ACCENT, 0);
-            }
+            draw_waiting_on(renderer, font, v, in_menu, pause_both);
             session_use(0);
             view_end(renderer);
         }
@@ -685,7 +753,7 @@ int main(int argc, char** argv) {
         /* Split: a thin black bar down the middle, so the two halves read
            as two screens. Drawn last, over the filtered frame, so it stays
            sharp and black. */
-        if (view_count > 1) {
+        if (view_count > 1 && !together) {
             SDL_Rect bar = { SCREEN_WIDTH / 2 - SPLIT_BAR / 2, 0, SPLIT_BAR, SCREEN_HEIGHT };
             SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
@@ -725,41 +793,46 @@ int main(int argc, char** argv) {
                 music_play_menu();
             }
         } else {
-            for (int i = 0; i < seats && running; i++) {
+            for (int i = 0; i < SESSION_PLAYERS && running; i++) {
+                if (!seat[i].used) continue;
                 session_use(i);
                 int leaving = seat_after_update(i, &running);
                 session_use(0);
-                if (leaving) { leave_player(); break; }
+                if (leaving) leave_player(i);
             }
             if (running) {
                 // Player 1 asking a second player in.
                 int slot = station_take_join_request();
-                if (slot >= 0) join_player(slot);
+                if (slot >= 0) join_player(1, slot);
                 slot = space_take_join_request();
-                if (slot >= 0) join_player_flying(slot);
+                if (slot >= 0) join_player_flying(1, slot);
             }
             // Nobody flying: the field goes, and the next launch makes a new one.
             int anyone_out = 0;
-            for (int i = 0; i < seats; i++) if (seat[i].mode == MODE_SPACE) anyone_out = 1;
+            FOR_SEATS(i) if (seat[i].mode == MODE_SPACE) anyone_out = 1;
             if (!anyone_out && space_mode_field_live()) space_mode_drop_field();
         }
 
         SDL_RenderPresent(renderer);
-        /* The song for the room: a fight, wherever either of you is in one;
-           else the asteroid's, if anyone is walking about on one; else the
-           game's (stations, and flying, till space has its own). */
+        /* The song for the room: down the underways, the fight's song, all
+           the time, fights or none; else the asteroid's, if anyone is walking
+           about on one (its fights leave it be too); else a fight's, wherever
+           either of you is in one; else the game's (stations, and flying,
+           till space has its own). */
         if (!in_menu) {
-            int fight = 0, cave = 0;
-            for (int i = 0; i < seats; i++) {
+            int fight = 0, cave = 0, deep = 0;
+            FOR_SEATS(i) {
                 session_use(i);
                 if ((seat[i].mode == MODE_STATION && combat_active()) ||
                     (seat[i].mode == MODE_SPACE && seat[i].riding < 0 && space_mode_in_combat())) fight = 1;
-                if (seat[i].mode == MODE_STATION && station_map_is_cave()) cave = 1;
+                if (seat[i].mode == MODE_STATION && station_map_is_deep()) deep = 1;
+                else if (seat[i].mode == MODE_STATION && station_map_is_away()) cave = 1;
                 session_use(0);
             }
-            if (fight)     music_play_combat();
-            else if (cave) music_play_asteroid(1500);
-            else           music_play_game(1500);
+            if (deep)       music_play_underway(1500);
+            else if (cave)  music_play_asteroid(1500);
+            else if (fight) music_play_combat();
+            else            music_play_game(1500);
         }
         music_update();
         tap_frame_end();   // what was drawn is what a click lands on

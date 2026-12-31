@@ -698,6 +698,7 @@ static const SDL_Color LOCK_WHITE = { 235, 235, 235, 255 };
 // A lock's colour: green on a port or a civilian ship, white on a rock, red on a hostile.
 static SDL_Color lock_color(LockKind kind) {
     if (kind == LOCK_STATION || kind == LOCK_CIVILIAN) return LOCK_GREEN;
+    if (kind == LOCK_PLAYER) return lock_player_hostile() ? LOCK_RED : LOCK_GREEN;   // a partner, or versus
     return kind == LOCK_ROCK ? LOCK_WHITE : LOCK_RED;
 }
 
@@ -761,7 +762,7 @@ static void lock_bracket(SDL_Renderer* r, TTF_Font* font, const View3dScene* s) 
     const PlayerShip* pl = s->player;
     Vec3 eye = v3(pl->x + pl->width / 2.0f, pl->y + pl->height / 2.0f, pl->z);
     const char* civilian = lock_civilian();
-    if (kind == LOCK_ENEMY || civilian) lead_marker(r, s, at, eye, lc);   // rocks barely move: no lead
+    if (kind == LOCK_ENEMY || kind == LOCK_PLAYER || civilian) lead_marker(r, s, at, eye, lc);   // rocks barely move: no lead
     if (!font || kind == LOCK_STATION) return;   // a port's gold marker already names it, with its range
     char label[64];
     int range = (int)v3len(v3sub(at, eye));
@@ -770,10 +771,13 @@ static void lock_bracket(SDL_Renderer* r, TTF_Font* font, const View3dScene* s) 
         snprintf(label, sizeof(label), "T%d %dm", e->rank < 1 ? 1 : e->rank, range);
     else if (civilian)
         snprintf(label, sizeof(label), "%s %dm", civilian, range);
+    else if (kind == LOCK_PLAYER)
+        snprintf(label, sizeof(label), "Player %d %dm", lock_player() + 1, range);
     else
         snprintf(label, sizeof(label), "%dm", range);
     int w = ui_text_width(font, label);
-    SDL_Color tc = civilian ? (SDL_Color){ 140, 245, 150, 200 }
+    int friendly = civilian || (kind == LOCK_PLAYER && !lock_player_hostile());
+    SDL_Color tc = friendly ? (SDL_Color){ 140, 245, 150, 200 }
                  : kind == LOCK_ROCK ? (SDL_Color){ 235, 235, 235, 200 } : (SDL_Color){ 255, 120, 110, 200 };
     draw_text(r, font, label, x + U / 2 - w / 2 + 2, y + half + U + 8, (SDL_Color){ 0, 0, 0, 160 }, 0);
     draw_text(r, font, label, x + U / 2 - w / 2, y + half + U + 6, tc, 0);
@@ -816,6 +820,13 @@ static void radar(SDL_Renderer* r, const View3dScene* s, Uint32 now) {
         const Enemy* e = &s->enemies[i];
         if (!e->alive || e->bounty_id) continue;
         blip(r, cx, cy, pl, e->x - px, e->y - py, e->z - pz, U, (SDL_Color){ 255, 85, 75, 255 });
+    }
+    // The other players, green, always: on the rim when they are out of range.
+    for (int i = 0; i < s->other_count; i++) {
+        const PlayerShip* o = s->others[i];
+        if (o->destroyed) continue;
+        blip(r, cx, cy, pl, o->x + o->width / 2.0f - px, o->y + o->height / 2.0f - py, o->z - pz, 2 * U,
+             (SDL_Color){ 110, 235, 120, 255 });
     }
     // The lock, on top of all: a mark a size up from a contact's, in the lock's colour.
     Vec3 at;

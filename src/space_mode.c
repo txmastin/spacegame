@@ -1,5 +1,7 @@
+#include <stdio.h>
 #include "session.h"
 #include "space_mode.h"
+#include "combat.h"
 #include "journal_view.h"
 #include "anim.h"
 #include "render.h"
@@ -80,7 +82,7 @@ static void build_pause_options(const char* labels[PAUSE_OPTION_COUNT]) {
     labels[PAUSE_JOURNAL] = "Journal";
     labels[PAUSE_FLIGHT] = pause_flight_label;
     labels[PAUSE_CONTROLS] = "Flight controls";
-    labels[PAUSE_COOP] = session_players() < 2         ? "Player 2: join"
+    labels[PAUSE_COOP] = session_current() == 0 && !session_present(1) ? "Player 2: join"
                        : station_mode_pause_both() >= 0 ? "Pause both: on" : "Pause both: off";
     labels[PAUSE_EXIT]   = session_current() > 0 ? "Leave" : "Exit Game";   // player 2 goes home
 }
@@ -128,7 +130,17 @@ static void set_paused(int value) {
 static int field_live = 0;
 // Every ship out there, as the last field update had them: for drawing.
 static PlayerShip* flying[FIELD_SHIPS];
-static int flying_look[FIELD_SHIPS], flying_count = 0;
+static int flying_look[FIELD_SHIPS], flying_who[FIELD_SHIPS], flying_count = 0;
+static int versus = 0;   // see space_mode_set_versus
+
+/* The lock's list of the other players' ships, for whoever is up (lock.h). */
+static void lock_others_for(const PlayerShip* player) {
+    const PlayerShip* ships[FIELD_SHIPS];
+    int who[FIELD_SHIPS], n = 0;
+    for (int i = 0; i < flying_count; i++)
+        if (flying[i] != player) { ships[n] = flying[i]; who[n] = flying_who[i]; n++; }
+    lock_set_others(ships, who, n, versus);
+}
 void space_mode_drop_field(void) { field_live = 0; }
 int  space_mode_field_live(void) { return field_live; }
 
@@ -257,6 +269,7 @@ static void draw_world(SDL_Renderer* renderer, const PlayerShip* player, int bea
     for (int i = 0; i < flying_count; i++)
         if (flying[i] != player) { others[n] = flying[i]; looks[n] = flying_look[i]; n++; }
     scene.others = others; scene.other_looks = looks; scene.other_count = n;
+    lock_others_for(player);
     view3d_draw_world(renderer, &scene);
     docking_draw(renderer);   // the approach's gates, over the world and under the dash
     cockpit_draw(renderer, cockpit_font, &scene);
@@ -304,7 +317,8 @@ static void open_join(void) {
     save_list(info);
     join_count = 0;
     for (int s = 0; s < SAVE_SLOTS; s++)
-        if (info[s].used && info[s].compatible && s != save_current_slot()) join_slots[join_count++] = s;
+        if (info[s].used && info[s].compatible && s != save_current_slot() && !save_slot_visiting(s))
+            join_slots[join_count++] = s;
     join_selected = 0;
 }
 
@@ -356,7 +370,7 @@ static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceA
                     }
                     break;
                 case PAUSE_COOP:
-                    if (session_players() > 1) {
+                    if (session_current() != 0 || session_present(1)) {
                         station_mode_set_pause_both(station_mode_pause_both() >= 0 ? -1 : session_current());
                         break;
                     }
@@ -379,7 +393,7 @@ static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceA
    their own is the pause menu. */
 SpaceAction update_space_passenger(const InputState* input) {
     SpaceAction action = SPACE_ACTION_NONE;
-    update_pause_menu(NULL, input, &action);
+    if (!update_pause_menu(NULL, input, &action)) combat_tick_at(SDL_GetTicks());   // fatigue and psi come back aboard
     return action;
 }
 
@@ -388,6 +402,7 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     update_combat(player);
 
     if (update_pause_menu(player, input, &action)) return action;
+    combat_tick_at(SDL_GetTicks());   // fatigue and psi come back while you fly
 
     if (input->toggle_contracts) ui_toggle_contracts_panel();
     if (input->toggle_hold)      ui_toggle_hold_panel();
@@ -491,6 +506,7 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     // Everything else on the hardpoints, and the ability keys. A on a pad
     // docks when there is a port to dock at, so it waits its turn then.
     traffic_put_hulls(&npc_miners[NPC_MAX_MINERS]);   // where the traffic is, for this frame's shooting
+    lock_others_for(player);
     if (input->target) lock_pick(player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
     arms_fire(player, input, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT,
               npc_miners, CIVILIANS, input->interact);
@@ -544,7 +560,6 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
    what they earn is theirs. Not for a ship that is gone. */
 /* Versus: just the two of you out there -- no pirates or police come, and
    your shots hit each other (collision.h). */
-static int versus = 0;
 void space_mode_set_versus(int on) { versus = on; collision_set_versus(on); }
 
 // Versus, a new round: nothing left in flight from the last.
@@ -718,6 +733,7 @@ void space_mode_update_field(PlayerShip* const ships[], const int who[], int n) 
     for (int i = 0; i < n; i++) {
         session_use(who[i]);
         flying[i] = ships[i];
+        flying_who[i] = who[i];
         flying_look[i] = ship_is_owned() ? ship_look_of(ship_get()) : -1;
         field_set_pass(i);
         collision_set_pass(who[i], i == 0, n == 1);

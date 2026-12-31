@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include "sprite.h"
 
 #include <SDL_image.h>

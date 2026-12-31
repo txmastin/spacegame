@@ -8,4 +8,4 @@ World world;
    The rest of the world is everyone's. Player 1's go in the save;
    player 2's go home to their own slot (save.h). */
 SESSION_STATE(world,
-    SESSION_VAR(world.player) SESSION_VAR(world.ships) SESSION_VAR(world.cave.inside))
+    SESSION_VAR(world.player) SESSION_VAR(world.ships) SESSION_VAR(world.cave.inside) SESSION_VAR(world.quick))

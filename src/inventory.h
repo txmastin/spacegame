@@ -10,6 +10,8 @@
    artifact, and what you're carrying for someone else. */
 
 void inventory_open(void);
+// Where you stand (tiles), for what you drop.
+void inventory_set_feet(float x, float y);
 // 0 once it is closed. `changed`: gear was put on or taken off (save).
 // `look`: the equipment outline was asked for.
 int  inventory_update(const InputState* input, int* changed, int* look);

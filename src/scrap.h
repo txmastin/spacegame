@@ -32,6 +32,10 @@ void scrap_generate(void);
 void scrap_remove_station(int station);
 // A cave's: the cave's map must be the one generated.
 void scrap_place_cave(unsigned seed, int threat, int hideout);
+// An underway floor's (deep.h), in the containers about its rooms.
+void scrap_place_deep(int map, unsigned seed, int tier);
+// After a load: none left in the tunnels that were shut.
+void scrap_remove_outside_districts(void);
 
 int  scrap_count(void);
 const ScrapPile* scrap_get(int i);

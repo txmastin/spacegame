@@ -43,14 +43,17 @@ int save_load(void);
 void save_set_writing(int on);
 int save_write(void);
 
-/* Split screen: player 2 visits from a slot of their own. Their character
-   (the record and the ships) is read into session `who`, and written back
-   on every save_write, and save_write_guest; the rest of their world is
-   left alone. Not the chosen slot itself. 0 if it would not load. */
+/* Split screen: player 2 (or another visitor, `who` 1 to 3) visits from a
+   slot of their own. Their character (the record and the ships) is read
+   into session `who`, and written back on every save_write, and
+   save_write_guest; the rest of their world is left alone. Not the chosen
+   slot itself, nor another visitor's. 0 if it would not load. */
 int  save_load_guest(int slot, int who);
-int  save_write_guest(void);
-void save_end_guest(void);    // they have gone: no more writing back
-int  save_guest_slot(void);   // -1 with no one visiting
+int  save_write_guest(void);          // every visitor's
+int  save_write_guest_for(int who);
+void save_end_guest(int who);         // they have gone: no more writing back
+int  save_guest_slot(int who);        // -1 with no one visiting there
+int  save_slot_visiting(int slot);    // 1 if a visitor is playing out of `slot` now
 
 // Where the chosen slot lives, for log messages.
 const char* save_path(void);

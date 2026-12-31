@@ -19,6 +19,7 @@ void music_play_game(int fade_out_ms);
 void music_play_combat(void);
 
 // Landed on an asteroid: its own song, looping, the same way (nothing if it's on already).
+void music_play_underway(int fade_out_ms);   // down the underways: the fight song, as their music
 void music_play_asteroid(int fade_out_ms);
 
 // Once a frame: starts the next song when the last has faded.

@@ -27,7 +27,10 @@
    at file scope, after the statics it names. Each starts, for every player,
    at the value it has when the program starts. */
 
-#define SESSION_PLAYERS 2
+/* Up to four: 0 and 1 at the screen (player 1 and the couch's player 2),
+   2 and 3 online guests (docs/online-plan.md). A seat can be empty while a
+   higher one is taken: whoever is playing is session_present. */
+#define SESSION_PLAYERS 4
 
 // Which player's state is in the statics now (0 or 1).
 int session_current(void);
@@ -43,9 +46,13 @@ void session_reset(int who);
 // joining where the other already is. Not the current player.
 void session_copy_current(int to);
 
-// How many are playing (1 or 2): set by main as players join and leave.
-void session_set_players(int n);
+// Who is playing: set by main as players join and leave. Player 1 always is.
+void session_set_present(int who, int on);
+int  session_present(int who);
+// How many are playing.
 int  session_players(void);
+// Players 1 to n present, the rest not (for test harnesses, and versus).
+void session_set_players(int n);
 
 // Player `who`'s copy of a listed static (or of a part of one): `var`
 // itself for the current player, or for anything shared.

@@ -83,6 +83,8 @@ int  foe_add(FoeKind kind, int station, int x, int y, int group);
 #define FOE_GROUP_AMBUSH 120
 int  foe_add_ambusher(FoeKind kind, int station, int x, int y);
 
+// Takes one off the list (later ones move down: never with a fight on).
+void foe_remove(int i);
 // Takes every foe off `station`'s map, alive or not.
 void foes_remove_station(int station);
 
