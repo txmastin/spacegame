@@ -65,9 +65,13 @@ static uint32_t build_print(void) {
         station_map_layout_path(st, path, sizeof(path));
         FILE* f = fopen(path, "rb");
         if (!f) { h = fnv(h, "none", 4); continue; }
-        unsigned char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) h = fnv(h, buf, n);
+        // Line endings left out: Git on Windows checks text out with CRLF.
+        int ch;
+        while ((ch = fgetc(f)) != EOF) {
+            if (ch == '\r') continue;
+            unsigned char c = (unsigned char)ch;
+            h = fnv(h, &c, 1);
+        }
         fclose(f);
     }
     return h;
