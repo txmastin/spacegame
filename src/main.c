@@ -53,6 +53,11 @@
 #include "home.h"
 #include "home_view.h"
 #include "view.h"
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <unistd.h>
+#endif
 
 #define DEBUG_CREDIT_GRANT 10000   // DEBUG: handed out by Select / F1
 
@@ -505,7 +510,33 @@ static void draw_waiting_on(SDL_Renderer* renderer, TTF_Font* font, int v, int i
     }
 }
 
+/* Every path is from the game's own folder (assets/...). Started from
+   elsewhere -- a shortcut, a file manager, another directory -- go there:
+   the exe's own folder, or up from it to the one with the assets (the repo's
+   build/win64/game.exe plays from the repo as it is). */
+static int assets_here(void) {
+    FILE* f = fopen("assets/fonts/VCR_OSD_MONO_1.001.ttf", "rb");
+    if (f) fclose(f);
+    return f != NULL;
+}
+static int go_to(const char* dir) {
+#ifdef _WIN32
+    return _chdir(dir) == 0;
+#else
+    return chdir(dir) == 0;
+#endif
+}
+static void find_game_folder(void) {
+    if (assets_here()) return;
+    char* base = SDL_GetBasePath();
+    if (!base) return;
+    if (go_to(base) && !assets_here() && go_to("..") && !assets_here() && go_to("..") && !assets_here())
+        SDL_Log("No assets found near %s", base);
+    SDL_free(base);
+}
+
 int main(int argc, char** argv) {
+    find_game_folder();
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
     if (TTF_Init() < 0) {
         fprintf(stderr, "TTF_Init failed: %s\n", TTF_GetError());

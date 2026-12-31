@@ -3,3 +3,4 @@ game
 DESIGN.md
 .gitignore
 sim
+/obj-win/
