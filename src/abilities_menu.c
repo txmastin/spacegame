@@ -183,18 +183,29 @@ void abilities_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         const AbilityDef* d = ability_def((Ability)w->index);
         snprintf(line, sizeof(line), "%s: %s", d->name, d->blurb);
         draw_text(r, mid, line, LIST_X, y, WHITE, 0);
-        snprintf(line, sizeof(line), "%s, %d psi", skill_name(d->skill), ability_cost((Ability)w->index));
-        draw_text(r, small, line, LIST_X, y + 30, GOLD, 0);
+        Ability a = (Ability)w->index;
+        char needs[64];
+        ability_needs(a, needs, sizeof(needs));
+        if (ability_skilled(a)) snprintf(line, sizeof(line), "%s, %d psi", needs, ability_cost(a));
+        else snprintf(line, sizeof(line), "%s: your %s is %d, not enough to cast it yet", needs, skill_name(d->skill), skill_level(d->skill));
+        draw_text(r, small, line, LIST_X, y + 30, ability_skilled(a) ? GOLD : (SDL_Color){ 230, 110, 100, 255 }, 0);
     }
     draw_text(r, small, "Enter: make it the one ready     1-0, or hold LB and tilt the right stick: put it in a quick slot (again: take it out)",
               LIST_X, y + 56, DIM, 0);
     draw_bar(r, VIEW_HEIGHT - BAR_CELL - 50);
 }
 
-void abilities_draw_dial(SDL_Renderer* r, int pick) {
+void abilities_draw_dial(SDL_Renderer* r, int pick) { abilities_draw_dial_at(r, pick, VIEW_WIDTH / 2, VIEW_HEIGHT / 2); }
+
+void abilities_draw_dial_at(SDL_Renderer* r, int pick, int cx, int cy) {
     TTF_Font* small = font_sized(16);
-    int cx = VIEW_WIDTH / 2, cy = VIEW_HEIGHT / 2;
     int radius = VIEW_HEIGHT / 4, cell = 64;
+    // All of it on screen, wherever it is centred.
+    int reach = radius + cell / 2 + 4;
+    if (cx < reach) cx = reach;
+    if (cx > VIEW_WIDTH - reach) cx = VIEW_WIDTH - reach;
+    if (cy < reach) cy = reach;
+    if (cy > VIEW_HEIGHT - reach) cy = VIEW_HEIGHT - reach;
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     for (int s = 0; s < QUICK_SLOTS; s++) {
         // Slot 1 straight up, round clockwise, as the stick picks them (input.c).

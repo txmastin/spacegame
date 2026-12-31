@@ -7,9 +7,9 @@
    common ones in its halls; rarer ones will come from recordings found out
    in the world.
 
-   Casting costs psi, which is full at the start of every fight (it refills
-   when one ends). Low skill makes an ability cost more and sometimes fizzle,
-   which still burns half the psi. */
+   Casting costs psi; low skill makes an ability cost more. Each one has a
+   tier, and you need its school's skill up to that tier to cast it at all
+   (you can learn it before then). Once you can cast it, it always works. */
 
 typedef enum {
     ABILITY_SPARK,
@@ -80,8 +80,16 @@ void    ability_make_ready(Ability a);
 int   ability_winds_up(Ability a);
 // What casting it costs you now, with your skill as it stands.
 int   ability_cost(Ability a);
-// The chance it fizzles, 0..1.
-float ability_fizzle_chance(Ability a);
+/* Its tier: Novice from the start, then Apprentice, Adept and Expert as the
+   school's skill gets to ability_tier_skill. */
+typedef enum { TIER_NOVICE, TIER_APPRENTICE, TIER_ADEPT, TIER_EXPERT, TIER_COUNT } AbilityTier;
+AbilityTier ability_tier(Ability a);
+const char* ability_tier_name(AbilityTier t);
+int         ability_tier_skill(AbilityTier t);
+// 1 if your skill is up to its tier.
+int         ability_skilled(Ability a);
+// "Adept Elemental (50)": what casting it takes, for the refusal and the lists.
+void        ability_needs(Ability a, char* out, int size);
 // Its strength this time: power, plus a little for skill.
 int   ability_roll(Ability a);
 /* A recording you don't know yet, picked at random, for a search to turn up;

@@ -1,5 +1,6 @@
 #include "session.h"
 #include "station_mode.h"
+#include "ship_wear.h"
 #include "music.h"
 #include "decor.h"
 #include "story.h"
@@ -12,6 +13,7 @@
 #include "food.h"
 #include "station_draw.h"
 #include "station_map.h"
+#include "station.h"
 #include "people.h"
 #include "talk.h"
 #include "travel.h"
@@ -193,8 +195,15 @@ static const char* tech_refusal(TechCheck c) {
     }
 }
 
-static const char* cast_refusal(CastCheck c) {
+static const char* cast_refusal(CastCheck c, Ability a) {
+    static char needs[96];
     switch (c) {
+        case CAST_UNSKILLED: {
+            char what[64];
+            ability_needs(a, what, sizeof(what));
+            snprintf(needs, sizeof(needs), "%s needs %s.", ability_def(a)->name, what);
+            return needs;
+        }
         case CAST_UNKNOWN:   return "You don't know that one.";
         case CAST_USED:      return "Not yet.";
         case CAST_NO_PSI:    return "Not enough psi.";
@@ -358,6 +367,30 @@ static void show_notice(const char* fmt, ...) {
 
 // Split screen: whether this player is on foot somewhere (not flying).
 static int on_deck = 0;
+// Aboard a ship (see "aboard a ship" below): 0 not; 1 your own ship, docked; 2 a ship out flying.
+static int aboard = 0;
+static int helm_requested = 0;
+/* Who sits where, out flying (main.c says, each frame): the ship's map and
+   the chair, -1 the helm or a passenger seat by number. Everyone's, not
+   anyone's session: it is how the others are seen in them. */
+static int seated_map[SESSION_PLAYERS] = { -1, -1, -1, -1 }, seated_at[SESSION_PLAYERS];
+static int helm_taken_by(int map);
+void station_mode_set_seated(int who, int map, int chair) {
+    if (who < 0 || who >= SESSION_PLAYERS) return;
+    seated_map[who] = map;
+    seated_at[who] = chair;
+}
+int station_mode_seated_of(int who, int* chair) {
+    *chair = -1;
+    if (who < 0 || who >= SESSION_PLAYERS) return -1;
+    *chair = seated_at[who];
+    return seated_map[who];
+}
+// Mending a broken panel aboard (ship_wear.h): which, and how far along (0..1).
+static int repair_spot = -1;
+static float repair_progress = 0.0f;
+#define REPAIR_SECONDS 3.0f
+static int pad_spot(int* x, int* y, Facing* face);
 
 int station_take_launch_request(void) {
     int requested = launch_requested;
@@ -407,6 +440,17 @@ static void remember_position(void) {
         world.player.foot_valid = 1;
         return;
     }
+    // Aboard your ship at its pad: a save puts you back beside her.
+    int px, py;
+    Facing pface;
+    if (aboard == 1 && pad_spot(&px, &py, &pface)) {
+        world.player.foot_x = px;
+        world.player.foot_y = py;
+        world.player.foot_facing = pface;
+        world.player.foot_valid = 1;
+        return;
+    }
+    if (aboard) return;   // out flying: nothing of it is kept
     int in_bed = nap_active();
     world.player.foot_x = in_bed ? nap_back_x : player.x;
     world.player.foot_y = in_bed ? nap_back_y : player.y;
@@ -440,6 +484,8 @@ static void close_screens(void) {
 
 void station_mode_reset(void) {
     nap_cancel();
+    aboard = 0;
+    helm_requested = 0;
     // Back at a port, however you got here: any cave is behind you.
     if (cave_is_inside()) cave_leave();
     deep_drop();
@@ -871,7 +917,7 @@ static void draw_usable_marks(SDL_Renderer* r) {
     if (station_map_is_away()) return;
     for (int y = player.y - USABLE_REACH; y <= player.y + USABLE_REACH; y++)
         for (int x = player.x - USABLE_REACH; x <= player.x + USABLE_REACH; x++) {
-            int usable = is_trash_bin(x, y) || station_map_refiner_at(x, y) >= 0 ||
+            int usable = is_trash_bin(x, y) || station_map_refiner_at(x, y) >= 0 || station_map_versus_at(x, y) ||
                          (hostel_bed_at(x, y) && people_at(st, x, y) < 0);
             if (usable) draw_mark(r, x * TILE_SCREEN + TILE_SCREEN / 2 - cx, y * TILE_SCREEN - 18 - cy);
         }
@@ -970,9 +1016,20 @@ static void update_hangar_panel(const InputState* input) {
             show_notice("%s", ship_flight_problem());
             return;
         }
-        if (action == HANGAR_ACTION_LAUNCH && online_guest()) { show_notice("Flying together online isn't ready yet."); return; }
         if (action == HANGAR_ACTION_LAUNCH)
             launch_requested = 1;
+        if (action == HANGAR_ACTION_BOARD) {
+            station_mode_make_ship();
+            station_mode_board_ship(STATION_MAP_SHIP + session_current(), 0);
+            return;
+        }
+        if (action == HANGAR_ACTION_CUSTOMIZE) {
+            station_mode_make_ship();
+            station_mode_board_ship(STATION_MAP_SHIP + session_current(), 0);
+            people_set_editing(1);
+            home_deco_open_ship(player.x, player.y);
+            return;
+        }
 
         if (action == HANGAR_ACTION_COURSE) {
             // The trip happens off screen, behind a fade.
@@ -1210,6 +1267,25 @@ static void start_fade(const char* caption) {
     snprintf(fade_caption, sizeof(fade_caption), "%s", caption);
 }
 
+/* A spot in this station's medbay to wake up in: beside a medical bed,
+   else anywhere in the room. 0 if the station has none. */
+static int medbay_spot(int* ox, int* oy) {
+    int w = station_map_width(), h = station_map_height(), found = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            if (station_map_theme(x, y) != THEME_MEDBAY || !station_map_walkable(x, y)) continue;
+            if (!found) { *ox = x; *oy = y; found = 1; }
+            static const int DX[4] = { 1, -1, 0, 0 }, DY[4] = { 0, 0, 1, -1 };
+            for (int k = 0; k < 4; k++) {
+                int ax, ay, id = station_map_decor_at(x + DX[k], y + DY[k], DECOR_PROP, &ax, &ay);
+                if (id <= 0) id = station_map_prop(x + DX[k], y + DY[k]);
+                const PropDef* p = decor_prop(id);
+                if (p && (!strcmp(p->name, "med_bed") || !strcmp(p->name, "stretcher"))) { *ox = x; *oy = y; return 1; }
+            }
+        }
+    return found;
+}
+
 // The move itself, made while the screen is black.
 static void arrive(void) {
     if (arrival_kind == ARRIVE_TRAVEL) {
@@ -1224,17 +1300,29 @@ static void arrive(void) {
         clock_format(when, sizeof(when));
         show_notice("%s.", when);
     } else if (arrival_kind == ARRIVE_KNOCKED_OUT) {
-        // Somebody drags you to the hangar medbay. Your pockets get lighter
-        // on the way, and the day moves on without you.
+        // Somebody drags you to the medbay of the nearest port, wherever
+        // you went down. Your pockets get lighter on the way, and the day
+        // moves on without you.
         int lost = credits_get() / 4;
         credits_spend(lost);
         // Split screen: the other plays on, so the clock can't jump for you.
         if (session_players() < 2) clock_advance(6 * 60);
         world.player.health = stat_health_max() / 2;
+        if (cave_is_inside()) {   // out in the belt: the port nearest the rock
+            int near = station_nearest(world.cave.x, world.cave.y);
+            if (near >= 0) world.player.station = near;
+        }
         station_mode_reset();
+        int mx, my;
+        const char* where = "in the hangar";
+        if (medbay_spot(&mx, &my)) {
+            walker_place(&player, mx, my, FACE_DOWN);
+            remember_position();
+            where = "in the medbay";
+        }
         regen_from = world.time.minutes;
-        if (lost > 0) show_notice("You come to in the hangar, %d cr lighter.", lost);
-        else          show_notice("You come to in the hangar.");
+        if (lost > 0) show_notice("You come to %s, %d cr lighter.", where, lost);
+        else          show_notice("You come to %s.", where);
     } else {
         // Your own ship: time passes and you step off at the far hangar.
         clock_advance(arrival_minutes);
@@ -1455,10 +1543,15 @@ typedef enum { NAP_NONE, NAP_IN, NAP_ASKING, NAP_DARK, NAP_DREAM, NAP_LIGHT, NAP
    the other gets the question in their own half (main.c), and the clock
    jumps only on a yes. Till then the clock runs as ever: a sleeper lies in
    bed, and can get up again with B. Everyone's, not one player's. */
-enum { SKIP_NONE, SKIP_WAIT, SKIP_SLEEP };
+/* A versus challenge goes the same way (SKIP_VERSUS), but one yes is enough,
+   from anyone: they are who it is against. Everyone else saying no is a no. */
+enum { SKIP_NONE, SKIP_WAIT, SKIP_SLEEP, SKIP_VERSUS };
 static int  skip_by = -1, skip_kind = SKIP_NONE, skip_answer = 0;   // answer: 1 yes, -1 no
 static int  skip_yes[SESSION_PLAYERS], skip_no_by = -1;   // who has said yes; who said no
+static int  skip_no[SESSION_PLAYERS], skip_with = -1;     // versus: who said no, and who took it on
+static Uint32 skip_since = 0;
 static char skip_what[64];
+#define VERSUS_ASK_MS 30000   // a challenge nobody takes up lapses
 
 // Asks the other player; 1 if there is nobody to ask (go ahead now).
 static int ask_skip(int kind, const char* what) {
@@ -1467,19 +1560,27 @@ static int ask_skip(int kind, const char* what) {
     skip_kind = kind;
     skip_answer = 0;
     memset(skip_yes, 0, sizeof(skip_yes));
+    memset(skip_no, 0, sizeof(skip_no));
     skip_no_by = -1;
+    skip_with = -1;
+    skip_since = SDL_GetTicks();
     snprintf(skip_what, sizeof(skip_what), "%s", what);
+    // Online, as a guest: the host puts it to everyone, and says how it went.
+    if (online_guest()) online_guest_vote_start(kind, kind == SKIP_WAIT ? wait_minutes : 0, what);
     return 0;
 }
 // The answer to this player's question: 1 yes, -1 no, 0 none yet (or none asked).
 static int skip_answered(void) {
-    if (skip_by != session_current()) return 0;
+    if (skip_by != session_current() || skip_kind == SKIP_VERSUS) return 0;
     int a = skip_answer;
     if (a) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
     return a;
 }
 static void skip_withdraw(void) {
-    if (skip_by == session_current()) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
+    if (skip_by == session_current()) {
+        skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0;
+        if (online_guest()) online_guest_vote_start(SKIP_NONE, 0, "");
+    }
 }
 
 int station_skip_asked_by(void) { return skip_answer ? -1 : skip_by; }
@@ -1487,6 +1588,13 @@ const char* station_skip_question(void) { return skip_what; }
 // Everyone else has to say yes; one no is enough to stop it.
 void station_skip_answer_by(int who, int yes) {
     if (skip_by < 0 || skip_answer || who == skip_by || who < 0 || who >= SESSION_PLAYERS) return;
+    if (skip_kind == SKIP_VERSUS) {
+        if (yes) { skip_answer = 1; skip_with = who; return; }
+        skip_no[who] = 1;
+        skip_no_by = who;
+        station_skip_recount();
+        return;
+    }
     if (!yes) { skip_answer = -1; skip_no_by = who; return; }
     skip_yes[who] = 1;
     station_skip_recount();
@@ -1494,14 +1602,114 @@ void station_skip_answer_by(int who, int yes) {
 // Anyone still to answer gone (they left): it may be settled now.
 void station_skip_recount(void) {
     if (skip_by < 0 || skip_answer) return;
+    if (skip_kind == SKIP_VERSUS) {   // a no once nobody is left who might say yes
+        for (int w = 0; w < SESSION_PLAYERS; w++)
+            if (w != skip_by && session_present(w) && !skip_no[w]) return;
+        skip_answer = -1;
+        return;
+    }
     for (int w = 0; w < SESSION_PLAYERS; w++)
         if (w != skip_by && session_present(w) && !skip_yes[w]) return;
     skip_answer = 1;
 }
 int station_skip_waiting_on(int who) {
-    return skip_by >= 0 && !skip_answer && who != skip_by && session_present(who) && !skip_yes[who];
+    return skip_by >= 0 && !skip_answer && who != skip_by && session_present(who) && !skip_yes[who] &&
+           !(skip_kind == SKIP_VERSUS && skip_no[who]);
 }
+
+/* A challenge taken up: the challenger and who took it on, once (main.c
+   starts the match). On the host, or alone; a guest's comes here too. */
+int station_versus_take(int* a, int* b) {
+    if (skip_kind != SKIP_VERSUS || skip_by < 0) return 0;
+    if (!skip_answer && SDL_GetTicks() - skip_since > VERSUS_ASK_MS && !online_guest()) {
+        skip_answer = -1;
+        skip_no_by = -1;
+    }
+    if (skip_answer != 1 || online_guest()) return 0;
+    *a = skip_by;
+    *b = skip_with;
+    station_skip_drop();
+    return 1;
+}
+int station_versus_asked(void) { return skip_kind == SKIP_VERSUS && skip_by == session_current() && !skip_answer; }
 void station_skip_drop(void) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
+
+/* The versus sim: put a match to everyone else playing, or take the
+   challenge back. The match itself is main.c's, once someone says yes. */
+static void use_versus_sim(void) {
+    if (station_versus_asked()) {
+        skip_withdraw();
+        show_notice("Challenge withdrawn.");
+        return;
+    }
+    if (session_players() < 2) { show_notice("Versus needs someone else playing: nobody to challenge."); return; }
+    if (skip_by >= 0) { show_notice("Someone is waiting on an answer already."); return; }
+    char line[64];
+    snprintf(line, sizeof(line), "%.20s challenges you: versus, first to 3.", world.player.name);
+    ask_skip(SKIP_VERSUS, line);
+    show_notice("Challenge sent. Waiting for an answer...");
+}
+
+// A challenge of yours turned down (or let lapse): said, and put away.
+static void versus_declined(void) {
+    if (skip_kind != SKIP_VERSUS || skip_by != session_current() || skip_answer >= 0) return;
+    if (skip_no_by >= 0 && session_players() == 2) show_notice("Player %d would rather not.", skip_no_by + 1);
+    else show_notice("Nobody's up for a match right now.");
+    station_skip_drop();
+}
+
+/* Online, on the host: an online guest asks to sleep or wait (their session
+   current), and it is put to everyone here. On a yes the clock moves here;
+   their game is told the answer (station_mode_remote_vote) and goes on with
+   its own night or wait. */
+static int remote_kind[SESSION_PLAYERS], remote_minutes[SESSION_PLAYERS], remote_settled[SESSION_PLAYERS];
+void station_mode_remote_ask(int kind, int minutes, const char* what) {
+    int me = session_current();
+    (void)what;
+    if (kind == SKIP_NONE) {   // they got up again
+        skip_withdraw();
+        remote_kind[me] = 0;
+        return;
+    }
+    if (kind != SKIP_WAIT && kind != SKIP_SLEEP && kind != SKIP_VERSUS) return;
+    char line[64];
+    if (kind == SKIP_VERSUS) snprintf(line, sizeof(line), "%.20s challenges you: versus, first to 3.", world.player.name);
+    else if (kind == SKIP_SLEEP) snprintf(line, sizeof(line), "%s wants to sleep till morning.", world.player.name);
+    else snprintf(line, sizeof(line), "%s wants to wait %dh %02dm.", world.player.name, minutes / 60, minutes % 60);
+    remote_kind[me] = kind;
+    remote_minutes[me] = minutes < 0 ? 0 : minutes > MINUTES_PER_DAY ? MINUTES_PER_DAY : minutes;
+    remote_settled[me] = ask_skip(kind, line);   // nobody else to ask: yes now
+}
+int station_mode_remote_vote(void) {
+    int me = session_current();
+    if (!remote_kind[me]) return 0;
+    if (remote_kind[me] == SKIP_VERSUS) {
+        // A yes starts the match (main.c, station_versus_take): only a no goes back.
+        int no = remote_settled[me];   // nobody to ask
+        if (skip_kind == SKIP_VERSUS && skip_by == me) {
+            if (skip_answer >= 0) return 0;
+            station_skip_drop();
+            no = 1;
+        }
+        remote_kind[me] = remote_settled[me] = 0;   // else taken up, or taken back
+        return no ? -1 : 0;
+    }
+    int a = remote_settled[me] ? 1 : skip_answered();
+    if (!a) return 0;
+    if (a > 0) {
+        clock_advance(remote_kind[me] == SKIP_SLEEP ? minutes_to_morning() : remote_minutes[me]);
+        people_motion_reset();
+    }
+    remote_kind[me] = remote_settled[me] = 0;
+    return a;
+}
+
+// Online, as a guest: the host's answer to the question this player put.
+void station_mode_vote_result(int answer) {
+    if (skip_by < 0 || skip_answer) return;
+    skip_answer = answer > 0 ? 1 : -1;
+    if (answer <= 0) skip_no_by = skip_kind == SKIP_VERSUS ? -1 : 1;   // a challenge: whoever, all of them
+}
 
 static const InputState* nap_input;   // this frame's, for getting up while asking
 #define NAP_IN_MS     450
@@ -1740,7 +1948,7 @@ static void draw_hostel(SDL_Renderer* r, TTF_Font* font) {
 
 // A thug turns up a few tiles off, in plain sight, and says their piece.
 static void spring_ambush(void) {
-    if (combat_active()) return;
+    if (combat_active() || online_guest()) return;   // the host's to spring
     int station = station_map_current(), district = station_map_district_at(player.x, player.y);
     if (district < 0) return;
     char line[160];
@@ -1941,6 +2149,18 @@ static void describe_portal(const StationPortal* p, char* out, size_t size) {
         case PORTAL_UP:       snprintf(out, size, "Climb up to level %d", deep_floor() - 1); return;
         case PORTAL_HATCH:    snprintf(out, size, "Down the hatch to level %d", deep_floor() + 1); return;
         case PORTAL_TELEPORT: snprintf(out, size, "Teleporter back to level 1"); return;
+        case PORTAL_HELM:
+            if (helm_taken_by(station_map_current()) >= 0)
+                snprintf(out, size, "Player %d has the helm", helm_taken_by(station_map_current()) + 1);
+            else if (station_map_current() != STATION_MAP_SHIP + session_current())
+                snprintf(out, size, "Take the helm of player %d's ship", station_map_current() - STATION_MAP_SHIP + 1);
+            else snprintf(out, size, aboard == 2 ? "Take the helm" : "Take the helm and launch");
+            return;
+        case PORTAL_SEAT:
+            if (station_map_current() != STATION_MAP_SHIP + session_current() || aboard == 2) snprintf(out, size, "Sit down (passenger)");
+            else snprintf(out, size, "Passenger seat");
+            return;
+        case PORTAL_AIRLOCK:  snprintf(out, size, aboard == 2 ? "Airlock (sealed in flight)" : "Out to the hangar"); return;
     }
 }
 
@@ -1955,6 +2175,13 @@ static void arrive_through(int x, int y, int face, const char* where) {
     if (where && where[0]) show_notice("%s", where);
 }
 
+/* Online, a guest: a way down the host is still opening (deep.c asks it),
+   tried again till it is open. */
+static const StationPortal* portal_waiting = NULL;
+static Uint32 portal_until = 0, portal_tried = 0;
+
+static void take_helm(void);
+static void leave_by_airlock(void);
 static void use_portal(const StationPortal* p) {
     int x, y, face;
     char why[96] = "", where[96] = "";
@@ -1962,6 +2189,7 @@ static void use_portal(const StationPortal* p) {
         case PORTAL_GATE:
             if (!deep_enter(station_map_current(), p->passage, p->side, &x, &y, &face, why, sizeof(why))) {
                 if (why[0]) show_notice("%s", why);
+                if (deep_asking()) portal_waiting = p;
                 return;
             }
             break;
@@ -1975,12 +2203,30 @@ static void use_portal(const StationPortal* p) {
         case PORTAL_HATCH:
             if (!deep_down(&x, &y, &face, why, sizeof(why))) {
                 if (why[0]) show_notice("%s", why);
+                if (deep_asking()) portal_waiting = p;
                 return;
             }
             break;
         case PORTAL_TELEPORT:
             if (!deep_teleport(&x, &y, &face)) return;
             break;
+        case PORTAL_HELM:
+            take_helm();
+            return;
+        case PORTAL_SEAT:
+            // Someone else's ship, out there: sit, and ride along looking out ahead (main.c).
+            if (station_map_current() != STATION_MAP_SHIP + session_current()) {
+                if (aboard == 2) helm_requested = 1;
+                else show_notice("Sit tight: you go along when they launch.");
+                return;
+            }
+            // Your own, out there: sit and look out ahead, nobody at the helm (main.c).
+            if (aboard == 2) { helm_requested = 3; return; }
+            show_notice("A seat for a passenger. Yours is at the helm.");
+            return;
+        case PORTAL_AIRLOCK:
+            leave_by_airlock();
+            return;
     }
     deep_describe(where, sizeof(where));
     arrive_through(x, y, face, where);
@@ -1998,47 +2244,142 @@ static int sprint_steps = 0;
 static int lift = 0, talk_frames = 0;
 
 // Uses whatever is in front of the player, if anything.
-/* Split screen: the other player, standing on (x, y) on this map: who, or -1. */
-static int other_player_at(int x, int y) {
-    int me = session_current(), map = station_map_current();
-    for (int who = 0; who < SESSION_PLAYERS; who++) {
-        if (!session_present(who)) continue;
-        if (who == me || !*(int*)session_var_for(who, &on_deck) || station_map_current_for(who) != map) continue;
-        const Walker* w = session_var_for(who, &player);
-        if (w->x == x && w->y == y) return who;
-    }
-    return -1;
-}
 
-/* Split screen: riding with the other player -- aboard their ship when it
-   launches, and off it with them (main.c). -1: your own ship. */
-static int ride_with = -1;
-int  station_mode_ride_with(void) { return ride_with; }
+/* Another player's ship, boarded at its pad: main.c takes you in (it is
+   made in their session). Aboard it docked, you go along when they launch.
+   0 none, else their seat + 1. */
+static int board_requested = 0;
+int station_take_board_request(void) { int b = board_requested - 1; board_requested = 0; return b; }
 
 // Aboard the other player's ship as it launches: off the deck, nothing open.
 void station_mode_board_other(void) {
     close_screens();
     nap_cancel();
-    ride_with = -1;
+    board_requested = 0;
     on_deck = 0;
     launch_requested = 0;
 }
-void station_mode_set_ride_with(int who) { ride_with = who; }
+
+// Aboard someone's ship docked, as it launches: in flight now, the airlock sealed.
+void station_mode_now_in_flight(void) { if (aboard) aboard = 2; }
+
+/* ---- aboard a ship ----
+
+   Your own ship's inside (station_map.h), boarded from the hangar, or got up
+   into from the helm while she flies on (main.c keeps her flying); or the
+   ship of whoever you ride with. Its pilot's chair flies her; its airlock,
+   docked, is the way back out to the pad. */
+
+int station_mode_aboard(void) { return aboard; }
+int station_take_helm_request(void) { int r = helm_requested; helm_requested = 0; return r; }
+
+// Your ship's inside, made afresh (it is always the same for the same hull).
+void station_mode_make_ship(void) {
+    const Ship* sh = ship_get();
+    unsigned seed = sh ? (unsigned)sh->ship_class * 7919u + (unsigned)sh->style * 104729u : 1u;
+    seed += (unsigned)(ship_fleet_active() + 1) * 31u;
+    int hit = ship_class_def(sh ? sh->ship_class : SHIP_CLASS_SCOUT)->hit_size;   // the class's own art size
+    int map = STATION_MAP_SHIP + session_current();
+    station_map_generate_ship(map, hit, seed);
+    // Furnished as you left her, if she is the hull it was done in.
+    int slot = world.ships.active;
+    if (sh && slot >= 0 && slot < FLEET_MAX) {
+        const ShipDecor* d = &world.ship_decor.ship[slot];
+        if (d->hull == sh->ship_class + 1 && d->style == sh->style && d->count > 0)
+            station_map_ship_write(map, d->pieces, d->count > SHIP_DECOR_PIECES ? SHIP_DECOR_PIECES : d->count);
+    }
+}
+
+void station_mode_board_ship(int map, int in_flight) {
+    close_screens();
+    nap_cancel();
+    if (cave_is_inside() && !in_flight) cave_leave();
+    station_map_set_current(map);
+    on_deck = 1;
+    foot_queued = ACT_NONE;
+    aboard = in_flight ? 2 : 1;
+    launch_requested = helm_requested = 0;
+    // Up from the helm, or a passenger from their seat; docked, in at the airlock.
+    int mine = map == STATION_MAP_SHIP + session_current();
+    // in_flight 2: up from a passenger's seat in your own.
+    const StationPortal* p = station_map_find_portal(map, !in_flight ? PORTAL_AIRLOCK : mine && in_flight != 2 ? PORTAL_HELM : PORTAL_SEAT, -1, -1);
+    if (!p && in_flight) p = station_map_find_portal(map, PORTAL_HELM, -1, -1);
+    int x = 2, y = 2;
+    Facing face = FACE_DOWN;
+    if (p) { x = p->front_x; y = p->front_y; face = in_flight ? FACE_DOWN : FACE_RIGHT; }
+    walker_place(&player, x, y, face);
+    if (!in_flight) remember_position();
+    last_tick = SDL_GetTicks();
+    if (in_flight && map != STATION_MAP_SHIP + session_current()) show_notice("Up from your seat, to walk about the ship.");
+}
+
+// Where you step off by your ship's pad, on the station: what a save keeps while you are aboard her docked.
+static int pad_spot(int* x, int* y, Facing* face) {
+    int was = station_map_current(), ok = 0;
+    int whose = was >= STATION_MAP_SHIP && was < STATION_MAP_SHIP + STATION_MAP_SHIPS ? was - STATION_MAP_SHIP : session_current();
+    station_map_set_current(world.player.station);
+    int berth = whose == session_current() ? bay_berth_of_fleet(ship_fleet_active()) : bay_berth_of_player(whose);
+    if (berth >= 0) {
+        int toward;
+        station_map_berth_front(berth, x, y, &toward);
+        *face = toward < 0 ? FACE_UP : FACE_DOWN;
+        ok = station_map_walkable(*x, *y);
+    }
+    station_map_set_current(was);
+    return ok;
+}
+
+// Someone else is at this map's helm (seat number, or -1 if nobody).
+static int helm_taken_by(int map) {
+    for (int who = 0; who < SESSION_PLAYERS; who++)
+        if (who != session_current() && seated_map[who] == map && seated_at[who] < 0) return who;
+    return -1;
+}
+
+static void take_helm(void) {
+    int map = station_map_current(), by = helm_taken_by(map);
+    if (aboard == 2 && by >= 0) { show_notice("Player %d has the helm.", by + 1); return; }
+    if (map != STATION_MAP_SHIP + session_current()) {
+        if (aboard == 2) helm_requested = 2;   // main.c: flying their ship for them
+        else show_notice("Their ship: they take it out. You go along if you're aboard when they do.");
+        return;
+    }
+    if (aboard == 2) { helm_requested = 1; return; }   // main.c: back to flying
+    if (ship_flight_problem()) { show_notice("%s", ship_flight_problem()); return; }
+    aboard = 0;
+    launch_requested = 1;
+}
+
+static void leave_by_airlock(void) {
+    if (aboard == 2) { show_notice("Nothing out there but vacuum. Take the helm to fly."); return; }
+    int x, y;
+    Facing face;
+    int ok = pad_spot(&x, &y, &face);
+    aboard = 0;
+    station_map_set_current(world.player.station);
+    if (ok) {
+        walker_place(&player, x, y, face);
+        remember_position();
+    } else {
+        place_at_arrival(geo_port_district(world.player.station), DEST_HANGAR);
+    }
+    last_tick = SDL_GetTicks();
+}
+
+// A bed or a bunk aboard, at (x, y): somewhere to sleep.
+static int ship_bed_at(int x, int y) {
+    if (!station_map_is_ship()) return 0;
+    int ax, ay, id = station_map_decor_at(x, y, DECOR_PROP, &ax, &ay);
+    if (id <= 0) id = station_map_prop(x, y);
+    const PropDef* p = decor_prop(id);
+    return p && (!strncmp(p->name, "bed_", 4) || !strncmp(p->name, "bunk", 4) || !strcmp(p->name, "med_bed"));
+}
 
 static void interact_ahead(void) {
     int fx, fy;
     piece_ahead(&fx, &fy);
 
-    int other = other_player_at(fx, fy);
-    if (other >= 0) {
-        ride_with = ride_with == other ? -1 : other;
-        if (ride_with >= 0) show_notice("You'll ride with player %d when they launch.", other + 1);
-        else                show_notice("You'll fly your own ship.");
-        return;
-    }
-
     if (facing_cave_exit(fx, fy)) {
-        if (online_guest()) { show_notice("Flying together online isn't ready yet."); return; }
         launch_requested = 1;   // back aboard, and off
         return;
     }
@@ -2046,6 +2387,11 @@ static void interact_ahead(void) {
     const StationPortal* portal = portal_ahead(fx, fy);
     if (portal) {
         use_portal(portal);
+        return;
+    }
+
+    if (ship_bed_at(fx, fy)) {
+        sleep_until_morning();
         return;
     }
 
@@ -2057,9 +2403,18 @@ static void interact_ahead(void) {
         if (ship.kind == BERTH_YOURS) {
             ship_fleet_set_active(ship.fleet);
             open_counter(DEST_HANGAR, bay_building());
+        } else if (ship.kind == BERTH_CREW && ship.active) {
+            board_requested = ship.owner + 1;   // main.c: in, in their session's ship
+        } else if (ship.kind == BERTH_CREW) {
+            show_notice("%s: not the one they fly.", ship.label);
         } else if (ship.kind == BERTH_VISITOR) {
             show_notice("%s. Not yours.", ship.label);
         }
+        return;
+    }
+
+    if (station_map_versus_at(fx, fy)) {
+        use_versus_sim();
         return;
     }
 
@@ -2161,9 +2516,65 @@ static void interact_ahead(void) {
 
 static int act_on_foot(const InputState* input, float dt);
 
+/* A broken panel ahead, aboard a ship: hold interact at it and the bar fills
+   till it is mended; let go and it starts again. 1 while you are at it. */
+static int repair_step(const InputState* input, float dt) {
+    int fx, fy, spot = -1, seat = station_map_current() - STATION_MAP_SHIP;
+    if (station_map_is_ship()) {
+        piece_ahead(&fx, &fy);
+        spot = ship_wear_spot_at(seat, fx, fy);
+    }
+    if (spot < 0 || !input->interact_held) {
+        repair_spot = -1;
+        repair_progress = 0.0f;
+        return 0;
+    }
+    if (spot != repair_spot) { repair_spot = spot; repair_progress = 0.0f; }
+    repair_progress += dt / REPAIR_SECONDS;
+    if (repair_progress < 1.0f) return 1;
+    ShipSystem sys[SHIP_WEAR_SPOTS];
+    int xs[SHIP_WEAR_SPOTS], ys[SHIP_WEAR_SPOTS];
+    ship_wear_spots(seat, xs, ys, NULL, sys, SHIP_WEAR_SPOTS);
+    ship_wear_repair(seat, spot);
+    if (online_guest()) online_guest_repair(seat, spot);   // out flying, the host keeps the hull: told too
+    repair_spot = -1;
+    repair_progress = 0.0f;
+    char what[32];
+    snprintf(what, sizeof(what), "%s", ship_wear_system_name(sys[spot]));
+    what[0] = (char)toupper((unsigned char)what[0]);
+    show_notice("%s back online.", what);
+    return 1;
+}
+
+int station_mode_repairing(int* x, int* y, float* progress) {
+    if (repair_spot < 0) return 0;
+    int xs[SHIP_WEAR_SPOTS], ys[SHIP_WEAR_SPOTS];
+    int n = ship_wear_spots(station_map_current() - STATION_MAP_SHIP, xs, ys, NULL, NULL, SHIP_WEAR_SPOTS);
+    if (repair_spot >= n) return 0;
+    *x = xs[repair_spot]; *y = ys[repair_spot]; *progress = repair_progress;
+    return 1;
+}
+
 static void update_walking(const InputState* input, float dt) {
+    if (portal_waiting) {
+        Uint32 now = SDL_GetTicks();
+        if (!portal_until) portal_until = now + 4000;
+        if (now > portal_until) {
+            show_notice("Sealed from the other side. Someone's down another way.");
+            portal_waiting = NULL;
+            portal_until = 0;
+        } else if (now - portal_tried >= 150) {
+            portal_tried = now;
+            const StationPortal* p = portal_waiting;
+            portal_waiting = NULL;
+            use_portal(p);
+            if (!portal_waiting) portal_until = 0;   // through, or refused outright
+        }
+        if (portal_waiting) return;   // standing at it while it opens
+    }
     fp_turn(input, dt);
     if (first_person()) player.facing = combat_facing_of_angle(fp_yaw);
+    if (repair_step(input, dt)) return;
     if (input->interact || input->menu_confirm) {
         interact_ahead();
         return;
@@ -2176,13 +2587,10 @@ static void update_walking(const InputState* input, float dt) {
     int was_x = player.x, was_y = player.y;
     /* Your Move (gear.h: what you carry, your armor, your gear) sets your
        pace, here as in a fight: the same speed either way. */
-    int run = input->sprint && combat_can_run();
+    // Out of a fight, running costs nothing: fatigue is for fighting (update_fight).
+    int run = input->sprint;
     float pace = (run ? WALKER_SPRINT_SPEED : WALKER_SPEED) * (float)gear_move_range() / 3.0f;
-    float went_x, went_y, now_x, now_y;
-    walker_position(&player, &went_x, &went_y);
     walker_glide(&player, mx, my, pace, dt, station_map_walkable);
-    walker_position(&player, &now_x, &now_y);
-    if (run) combat_ran(hypotf(now_x - went_x, now_y - went_y), pace);
     if (first_person()) player.facing = combat_facing_of_angle(fp_yaw);
     /* You face where you aim while you are aiming: the stick pushed, or the
        mouse lately moved. Otherwise the way you walk (and so what E uses). */
@@ -2322,10 +2730,20 @@ static float aim_now(void) { return aim_on ? aim_angle : combat_facing_angle(pla
 
 /* ---- blows and spells walking about ---- */
 
+/* Online, a guest's game: what the fight is opened with, for the host to do
+   once it has started it (fight_with). */
+static int opener_kind = 0, opener_arg = 0;
+static void open_with(int kind, int arg) { opener_kind = kind; opener_arg = arg; }
+
 static void fight_with(int foe) {
     float px, py;
     player_spot(&px, &py);
-    if (online_guest()) { show_notice("Fights online aren't ready yet."); return; }   // the host's to run (docs/online-plan.md)
+    if (online_guest()) {   // the host's to run: it starts it, with what you opened with
+        combat_ask_start(foe, px, py, player.facing, opener_kind, opener_arg);
+        opener_kind = 0;
+        foot_ready_in = 0.3f;
+        return;
+    }
     if (!combat_start_with(foe, px, py, player.facing)) return;
     screen = SCREEN_FIGHT;
     fight_view = FIGHT_VIEW_PLAY;
@@ -2343,6 +2761,7 @@ static void cast_on_foot(Ability a) {
     float px, py;
     player_spot(&px, &py);
     if (foot_cast >= 0) return;
+    if (!ability_skilled(a)) { show_notice("%s", cast_refusal(CAST_UNSKILLED, a)); return; }
     if ((a == ABILITY_MEND || a == ABILITY_RESTORE || a == ABILITY_REGENERATE) && world.player.health >= stat_health_max()) {
         show_notice("You're not hurt.");
         return;
@@ -2374,13 +2793,9 @@ static void cast_on_foot_now(Ability a) {
             : round_you ? combat_foe_near(px, py, 2.2f)
             : ahead ? combat_foe_in_line(ahead, px, py, ang) : -1;
     if (foe >= 0) {
+        open_with(COMBAT_ASK_CAST_NOW, a);
         fight_with(foe);
         if (screen == SCREEN_FIGHT && combat_can_cast(a) == CAST_OK) combat_player_cast_now(a);
-        return;
-    }
-    if (rand() / (RAND_MAX + 1.0f) < ability_fizzle_chance(a)) {
-        combat_spend_psi((cost + 1) / 2);
-        show_notice("It fizzles.");
         return;
     }
     combat_spend_psi(cost);
@@ -2448,6 +2863,7 @@ static int act_on_foot(const InputState* input, float dt) {
     if (act == ACT_ATTACK) {
         int foe = combat_foe_in_reach(w, px, py, ang);
         if (foe >= 0) {
+            open_with(COMBAT_ASK_ATTACK, 0);
             fight_with(foe);
             if (screen == SCREEN_FIGHT) combat_player_attack();
             return 1;
@@ -2469,6 +2885,7 @@ static int act_on_foot(const InputState* input, float dt) {
                 : d->aim == TECH_AIM_AROUND ? combat_foe_near(px, py, with ? 2.2f : 1.5f)
                 : combat_foe_in_reach(d->aim == TECH_AIM_CLOSE ? WEAPON_FISTS : w, px, py, ang);
         if (foe >= 0) {
+            open_with(COMBAT_ASK_TECH, t);
             fight_with(foe);
             if (screen == SCREEN_FIGHT && combat_can_use(t) == TECH_OK) combat_player_technique(t);
             return 1;
@@ -2560,7 +2977,7 @@ static void update_fight(const InputState* input, float dt) {
         CastCheck c = a == ABILITY_COUNT ? CAST_UNKNOWN : combat_can_cast(a);
         if (a == ABILITY_COUNT) show_notice("No psionics learned. The Order teaches them.");
         else if (c == CAST_OK) combat_player_cast(a);
-        else if (c != CAST_USED) show_notice("%s", cast_refusal(c));
+        else if (c != CAST_USED) show_notice("%s", cast_refusal(c, a));
     }
     if (input->items) {
         if (food_carried_total() == 0) show_notice("Nothing to eat or drink.");
@@ -2905,9 +3322,18 @@ static void draw_order(SDL_Renderer* r, TTF_Font* font) {
     snprintf(title, sizeof(title), "Order Hall - %s", station_map_area_name(player.x, player.y));
     snprintf(footer, sizeof(footer), "You have %d cr. Psi refills after every fight; yours is %d.",
              credits_get(), stat_psi_max());
-    const char* intro[2] = { "\"Anyone can learn. Few practise. Practice is what makes it cheap.\"",
-                             ability_def(stock[order_selected])->blurb };
-    draw_list_screen_icons(r, font, title, intro, ui_narrow() ? 2 : 1, rows, icons, n, order_selected, footer);
+    // The chosen one: what it does, and what it takes to cast.
+    static char about[200];
+    {
+        Ability a = stock[order_selected];
+        char needs[64];
+        ability_needs(a, needs, sizeof(needs));
+        int have = skill_level(ability_def(a)->skill);
+        if (ability_skilled(a)) snprintf(about, sizeof(about), "%s  %s.", ability_def(a)->blurb, needs);
+        else snprintf(about, sizeof(about), "%s  %s: yours is %d, not yet.", ability_def(a)->blurb, needs, have);
+    }
+    const char* intro[2] = { "\"Anyone can learn. Few practise. Practice is what makes it cheap.\"", about };
+    draw_list_screen_icons(r, font, title, intro, 2, rows, icons, n, order_selected, footer);
 }
 
 /* ---- a mercenary's training: special attacks ---- */
@@ -3073,6 +3499,7 @@ void update_station_mode(const InputState* input) {
     if (dt > 0.05f) dt = 0.05f;   // a long stall should not teleport anyone
     last_tick = now;
     gear_check();   // anything worn that was sold or lost is put down
+    ship_wear_sync(NULL);   // a yard's repairs mend her panels too
 
     // Back out of the pause menu: the world goes on for both again.
     if (pause_both_by == session_current() && screen != SCREEN_PAUSE) pause_both_by = -1;
@@ -3089,6 +3516,7 @@ void update_station_mode(const InputState* input) {
             show_notice("Player %d would rather not wait.", skip_no_by + 1);
         }
     }
+    versus_declined();
 
     // F2: decorate mode, which stops everything and takes the mouse.
     if (decorate_mode_take_toggle()) {
@@ -3181,6 +3609,17 @@ void update_station_mode(const InputState* input) {
     dial_open = input->dial_open && (screen == SCREEN_NONE || screen == SCREEN_FIGHT ||
                                      screen == SCREEN_INVENTORY || screen == SCREEN_ABILITIES);
     dial_pick = input->dial_pick;
+    // Online, a guest: a fight the host's game has started with you in it.
+    if (combat_mirror() && combat_active() && combat_result() == COMBAT_ONGOING && screen != SCREEN_FIGHT &&
+        !(screen == SCREEN_PAUSE && pause_from == SCREEN_FIGHT)) {
+        if (screen == SCREEN_PAUSE) pause_from = SCREEN_FIGHT;
+        else { close_screens(); eat_open = 0; screen = SCREEN_FIGHT; }
+        fight_view = FIGHT_VIEW_PLAY;
+        foot_queued = ACT_NONE;
+        foot_cast = -1;
+        portal_waiting = NULL;
+    }
+
     InputState quick_in;
     if (input->quick && !station_mode_is_paused() && !eat_open && fight_view == FIGHT_VIEW_PLAY &&
         (screen == SCREEN_NONE || screen == SCREEN_FIGHT)) {
@@ -3394,11 +3833,15 @@ static int describe_ahead(char* out, size_t size) {
     int fx, fy;
     piece_ahead(&fx, &fy);
 
-    int other = other_player_at(fx, fy);
-    if (other >= 0) {
-        if (ride_with == other) snprintf(out, size, "Fly your own ship");
-        else                    snprintf(out, size, "Ride with player %d", other + 1);
-        return 1;
+    if (station_map_is_ship()) {
+        int seat = station_map_current() - STATION_MAP_SHIP, spot = ship_wear_spot_at(seat, fx, fy);
+        if (spot >= 0) {
+            ShipSystem sys[SHIP_WEAR_SPOTS];
+            int xs[SHIP_WEAR_SPOTS], ys[SHIP_WEAR_SPOTS];
+            ship_wear_spots(seat, xs, ys, NULL, sys, SHIP_WEAR_SPOTS);
+            snprintf(out, size, "Hold to repair (%s)", ship_wear_system_name(sys[spot]));
+            return 1;
+        }
     }
 
     int berth = bay_berth_at(fx, fy);
@@ -3407,6 +3850,7 @@ static int describe_ahead(char* out, size_t size) {
         bay_berth(berth, &ship);
         if (ship.kind == BERTH_EMPTY) return 0;
         if (ship.kind == BERTH_YOURS) snprintf(out, size, "Board your %s", ship.label + 5);
+        else if (ship.kind == BERTH_CREW && ship.active) snprintf(out, size, "Board %s", ship.label);
         else                          snprintf(out, size, "%s", ship.label);
         return 1;
     }
@@ -3419,6 +3863,16 @@ static int describe_ahead(char* out, size_t size) {
     const StationPortal* portal = portal_ahead(fx, fy);
     if (portal) {
         describe_portal(portal, out, size);
+        return 1;
+    }
+    if (ship_bed_at(fx, fy)) {
+        snprintf(out, size, "Sleep till morning");
+        return 1;
+    }
+
+    if (station_map_versus_at(fx, fy)) {
+        snprintf(out, size, station_versus_asked() ? "Versus sim: withdraw your challenge"
+                                                   : "Versus sim: challenge someone (first to 3)");
         return 1;
     }
 
@@ -3496,6 +3950,12 @@ static int describe_ahead(char* out, size_t size) {
 
 // "Kestrel Port · The Hub · Ore Trader"
 static void describe_location(char* out, size_t size) {
+    if (station_map_is_ship()) {
+        int whose = station_map_current() - STATION_MAP_SHIP;
+        if (whose == session_current()) snprintf(out, size, "Aboard your %s", ship_class_name());
+        else                            snprintf(out, size, "Aboard player %d's ship", whose + 1);
+        return;
+    }
     if (station_map_is_cave()) {
         snprintf(out, size, station_map_cave_cursed() ? "An alien asteroid" : "A hollow asteroid");
         return;
@@ -3667,11 +4127,46 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font);
 void station_mode_puppet(int who, int map, float x, float y, int facing, int moving, int deck) {
     *(int*)session_var_for(who, &on_deck) = deck;
     station_map_set_current_for(who, map);
+    deep_set_floor_for(who, map);
+    cave_puppet(who, map == STATION_MAP_CAVE);
     Walker* w = session_var_for(who, &player);
     walker_set_free(w, x, y);
     w->facing = (Facing)facing;
     w->moving = moving;
 }
+
+/* The host, for an online guest's seat (their session current): what the
+   world does round them. Their station's people go about their day, foes
+   notice them (`walking`: no menu up on their screen), and a fight they are
+   in moves on; once it is decided it is let go a moment later, so their game
+   hears how it ended first. */
+static float remote_over[SESSION_PLAYERS];
+void station_mode_remote_step(float dt, int walking) {
+    int me = session_current();
+    if (!on_deck) return;
+    if (!station_map_is_away() && !combat_active()) people_motion_update(dt, player.x, player.y, -1);
+    if (combat_active()) {
+        combat_update(dt);
+        if (combat_result() != COMBAT_ONGOING) {
+            remote_over[me] += dt;
+            if (remote_over[me] >= 0.25f) { combat_end(); remote_over[me] = 0.0f; }
+        } else remote_over[me] = 0.0f;
+        return;
+    }
+    remote_over[me] = 0.0f;
+    if (walking) {
+        float px, py;
+        player_spot(&px, &py);
+        combat_try_start(px, py, player.facing);
+    }
+}
+
+// Free for a foe to set on: walking about, nothing open (a guest's game says, for the host).
+int station_mode_free_to_fight(void) {
+    return on_deck && screen == SCREEN_NONE && fade == FADE_NONE && !nap_active() && !eat_open;
+}
+
+void station_mode_notice(const char* text) { show_notice("%s", text); }
 
 // This player's own, for sending: 0 if they aren't on a deck just now.
 int station_mode_avatar(int* map, float* x, float* y, int* facing, int* moving) {
@@ -3689,6 +4184,17 @@ int station_mode_merge_spot(float* x, float* y) {
     return 1;
 }
 
+/* One view for two: the quick-slot dial round you, where you stand in it,
+   not in the middle of your half. */
+static void draw_dial_on_you(SDL_Renderer* renderer) {
+    if (!dial_open || !station_draw_shared()) return;
+    float px, py;
+    int cx, cy;
+    walker_position(&player, &px, &py);
+    station_draw_camera(&cx, &cy);
+    abilities_draw_dial_at(renderer, dial_pick, (int)((px + 0.5f) * TILE_SCREEN) - cx, (int)((py + 0.5f) * TILE_SCREEN) - cy);
+}
+
 void draw_station_mode_world(SDL_Renderer* renderer, TTF_Font* font) {
     part = PART_WORLD;
     draw_station_mode(renderer, font);
@@ -3700,6 +4206,7 @@ void draw_station_mode_overlay(SDL_Renderer* renderer, TTF_Font* font) {
     station_draw_follow(&player);   // the shared view's corner, as player 1's
     if (screen == SCREEN_FIGHT || (screen == SCREEN_PAUSE && pause_from == SCREEN_FIGHT)) draw_fight(renderer, font);
     else if (screen == SCREEN_NONE) { draw_usable_marks(renderer); draw_on_foot(renderer, font); }
+    draw_dial_on_you(renderer);
     part = PART_ALL;
 }
 
@@ -3746,6 +4253,22 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
             other_bed[n] = station_draw_player_in_bed_for(who);
             n++;
         }
+        // Whoever is flying this ship, or riding in it: in their chair, facing ahead.
+        for (int who = 0; who < SESSION_PLAYERS && n < SESSION_PLAYERS; who++) {
+            if (who == me || !session_present(who) || seated_map[who] != map || map < STATION_MAP_SHIP) continue;
+            const StationPortal* chair = NULL;
+            int seen = 0;
+            for (int i = 0; i < station_map_portal_count_in(map) && !chair; i++) {
+                const StationPortal* p = station_map_portal_in(map, i);
+                if (seated_at[who] < 0 && p->kind == PORTAL_HELM) chair = p;
+                else if (seated_at[who] >= 0 && p->kind == PORTAL_SEAT && seen++ == seated_at[who]) chair = p;
+            }
+            if (!chair) continue;
+            walker_place(&other_walk[n], chair->x, chair->y, FACE_UP);
+            other_look[n] = *(Appearance*)session_var_for(who, &world.player.look);
+            other_bed[n] = 0;
+            n++;
+        }
         station_draw_set_others(other_walk, other_look, other_bed, n);
         fp_others = other_walk; fp_looks = other_look; fp_other_count = n;
     }
@@ -3768,6 +4291,7 @@ void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
         // Shared: what this player has out on the deck; the rest goes on their half.
         if (screen == SCREEN_FIGHT || (screen == SCREEN_PAUSE && pause_from == SCREEN_FIGHT)) draw_fight(renderer, font);
         else if (screen == SCREEN_NONE) { draw_usable_marks(renderer); draw_on_foot(renderer, font); }
+        draw_dial_on_you(renderer);
         return;
     }
     draw_station_ui(renderer, font);
@@ -3849,7 +4373,7 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
         station_draw_prompt(renderer, font, notice, VIEW_HEIGHT - 220);
 
     draw_nap(renderer, font);
-    if (dial_open) abilities_draw_dial(renderer, dial_pick);
+    if (dial_open && !station_draw_shared()) abilities_draw_dial(renderer, dial_pick);   // shared: on you (draw_dial_on_you)
 
     // Fast travel: black over everything, with where you are going on it
     // while it is dark enough to read.
@@ -3928,6 +4452,8 @@ SESSION_STATE(station_mode,
     SESSION_VAR(shipyard_selected)
     SESSION_VAR(bar_selected)
     SESSION_VAR(launch_requested)
+    SESSION_VAR(aboard) SESSION_VAR(repair_spot) SESSION_VAR(repair_progress)
+    SESSION_VAR(helm_requested)
     SESSION_VAR(talk_selected)
     SESSION_VAR(typed_text)
     SESSION_VAR(late_who)
@@ -3971,7 +4497,7 @@ SESSION_STATE(station_mode,
     SESSION_VAR(sprint_steps)
     SESSION_VAR(lift)
     SESSION_VAR(talk_frames)
-    SESSION_VAR(on_deck) SESSION_VAR(ride_with) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
+    SESSION_VAR(on_deck) SESSION_VAR(board_requested) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
     SESSION_VAR(join_requested) SESSION_VAR(leave_requested) SESSION_VAR(give_kind)
     SESSION_VAR(give_item)
     SESSION_VAR(give_count)

@@ -16,7 +16,7 @@
 
 #define BOX_W 290
 #define BOX_H 74
-#define SLOTS_MAX (SLOT_CORE_COUNT + HARDPOINT_MAX + AUX_SLOT_MAX)
+#define SLOTS_MAX (SLOT_CORE_COUNT + HARDPOINT_MAX + AUX_SLOT_MAX + 1)   // + the turret's mount
 
 static const SDL_Color TEAL  = { 220, 232, 255, 255 };   // SKIN_ACCENT's blue-white, as was its teal
 static const SDL_Color WHITE = { 235, 240, 245, 255 };
@@ -60,6 +60,7 @@ static void layout(const Ship* ship, Place out[]) {
             case SLOT_POWER:    break;
             case SLOT_THRUSTER: t.v = u.v = 0.9f; break;
             case SLOT_COMPUTER: t.v = u.v = 0.72f; break;   // between the core and the stern
+            case SLOT_TURRET:   t.v = u.v = 0.28f + 0.14f * i; break;   // on the spine, behind the guns
             case SLOT_HARDPOINT:
                 u = (OutlineTarget){ 0.5f, 0.08f + 0.08f * i };
                 t = hp == 1 ? u : (OutlineTarget){ (i & 1) ? 0.66f : 0.34f, 0.10f + 0.09f * (i / 2) };
@@ -262,6 +263,7 @@ static void slot_caption(const Ship* ship, int s, char* out, size_t size) {
         case SLOT_THRUSTER:  snprintf(out, size, "THRUSTERS");    break;
         case SLOT_COMPUTER:  snprintf(out, size, "FLIGHT COMPUTER"); break;
         case SLOT_HARDPOINT: snprintf(out, size, "HARDPOINT %d  %s", i + 1, hangar_hardpoint_control(i)); break;
+        case SLOT_TURRET:    snprintf(out, size, "TURRET %d MOUNT", i + 1); break;
         default:             snprintf(out, size, "AUXILIARY %d", i + 1); break;
     }
 }

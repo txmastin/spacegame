@@ -232,7 +232,8 @@ typedef enum {
     CAST_UNKNOWN,      // you never learned it
     CAST_USED,         // busy: mid-blow, mid-cast, or too soon after one
     CAST_NO_PSI,
-    CAST_UNHURT        // a heal, with nothing to heal
+    CAST_UNHURT,       // a heal, with nothing to heal
+    CAST_UNSKILLED     // its tier is past your skill (psionics.h)
 } CastCheck;
 
 CastCheck combat_can_cast(Ability a);
@@ -273,5 +274,38 @@ const Effect* combat_effect(int i);
 
 // Is there a clear line between two tiles? Walls and furniture block it.
 int combat_line_of_sight(int x0, int y0, int x1, int y1);
+
+/* ---- online (online.c, docs/online-plan.md) ----
+
+   A guest's game mirrors the host's fights (combat_set_mirror): it walks its
+   own fighter, and asks the host for the rest. The host carries the asking
+   out in the guest's session, with `serving` set. */
+enum { COMBAT_ASK_ATTACK = 1, COMBAT_ASK_TECH, COMBAT_ASK_CAST, COMBAT_ASK_CAST_NOW, COMBAT_ASK_EAT,
+       COMBAT_ASK_CHOOSE, COMBAT_ASK_START };
+typedef struct {
+    int   kind, arg, foe;     // arg: the Technique, Ability, Food, or open; foe: who to start on
+    int   arg2;               // starting: what it opens with is arg (a kind), and this its arg
+    float x, y, aim;          // where they stood, and aimed
+    int   aiming, facing;
+} CombatRequest;
+
+void combat_set_mirror(int on);
+int  combat_mirror(void);
+int  combat_take_request(CombatRequest* out);
+void combat_mirror_smooth(float dt);
+size_t combat_fight_size(void);
+int  combat_fight_get(int k, void* out);        // 0 if fight k isn't on
+int  combat_fight_map(int k);
+int  combat_fight_of(int who);                  // player who's fight, or -1
+void combat_outcome_of(int who, int* result, int* credits);
+void combat_mirror_take(int k, const void* blob, const int* session_of, int mine, int result, int credits);
+void combat_mirror_drop(int k);
+int  combat_blob_holds(const void* blob, int seat);
+void combat_place_me(float x, float y, int facing);
+void combat_serving(int on);
+const Fighter* combat_fighter_of_foe_any(int foe);
+void combat_get_pools(float* fatigue, float* psi);
+void combat_set_pools(float fatigue, float psi);
+void combat_ask_start(int foe, float x, float y, int facing, int then, int then_arg);
 
 #endif // COMBAT_H

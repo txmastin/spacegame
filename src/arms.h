@@ -5,6 +5,7 @@
 #include <SDL2/SDL_ttf.h>
 #include "entity.h"
 #include "input.h"
+#include "ship.h"
 
 /* The ship's armoury: how every hardpoint weapon fires, what its shots do in
    flight, and the abilities fitted to the auxiliary slots. Each weapon is a
@@ -37,6 +38,15 @@ void arms_reset(void);
    the first ability key (A on a pad) for docking when a port is in reach. */
 void arms_fire(PlayerShip* player, const InputState* input, Projectile projectiles[], int pcount,
                Enemy enemies[], int ecount, NpcMiner miners[], int ncount, int abilities_blocked);
+
+/* The remote turrets (ship.h AUX_TURRET). Turret k manned: a gunner in
+   passenger chair k, aiming down `dir` (world space) and firing while
+   `firing`. Set each frame before the ship's update, NULL with nobody
+   there: then it picks the nearest hostile itself, at a shot a second. */
+typedef struct { int manned; Vec3 dir; int firing; } ArmsGunner;
+void arms_set_gunner(int k, const ArmsGunner* g);
+void arms_turret(PlayerShip* player, Projectile projectiles[], int pcount,
+                 Enemy enemies[], int ecount, NpcMiner miners[], int ncount);
 
 /* Steers and ages the shots in flight: rockets speed up, seekers turn, bombs
    coast and go off near a ship. Runs after update_projectiles. Also the point

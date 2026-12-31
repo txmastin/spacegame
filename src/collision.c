@@ -178,6 +178,8 @@ static int pass_who = 0, pass_first = 1, pass_alone = 1;
 /* Versus: a player's shots hit the other player's ship too. */
 static int versus = 0;
 void collision_set_versus(int on) { versus = on; }
+static CollisionRewind rewind_fn = NULL;
+void collision_set_rewind(CollisionRewind fn) { rewind_fn = fn; }
 
 void collision_set_pass(int who, int first, int alone) {
     pass_who = who; pass_first = first; pass_alone = alone;
@@ -295,9 +297,13 @@ void handle_collisions(
         if (foreign && !versus) continue;
         if (projectiles[i].detonate && !foreign) { detonate(&projectiles[i], 0); continue; }
 
-        // Player hit by projectile: shields first, then the hull.
+        /* Player hit by projectile: shields first, then the hull. Another
+           player's shot, fired from afar, is judged against this ship
+           where they saw it (main.c's rewind), not where it is now. */
+        float at_x = hull_x, at_y = hull_y, at_z = hull_z;
+        if (foreign && rewind_fn) rewind_fn(pass_who, projectiles[i].by, &at_x, &at_y, &at_z);
         if ((projectiles[i].owner == 1 || foreign) &&
-            in_ball(hull_x, hull_y, hull_z, hull_r, projectiles[i].x, projectiles[i].y, projectiles[i].z)) {
+            in_ball(at_x, at_y, at_z, hull_r, projectiles[i].x, projectiles[i].y, projectiles[i].z)) {
             projectiles[i].alive = 0;
 
             // Shields take it as a ripple facing the shot; bare hull sparks.

@@ -127,7 +127,7 @@ static int gate_at(int x, int y) {
     int pi = station_map_portal_at(x, y);
     if (pi < 0) return 0;
     const StationPortal* p = station_map_portal_in(station_map_current(), pi);
-    return p && p->kind != PORTAL_HATCH && p->kind != PORTAL_TELEPORT;
+    return p && p->kind != PORTAL_HATCH && p->kind != PORTAL_TELEPORT && p->kind != PORTAL_HELM && p->kind != PORTAL_SEAT;
 }
 
 /* Everything of the floor drawn by the deck's own code at a quarter scale

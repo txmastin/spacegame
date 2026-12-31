@@ -19,5 +19,7 @@ const char* abilities_menu_message(void);   // once, then NULL
 /* The quick-slot dial, LB held with the right stick tilted: the ten round a
    ring in the middle of the view, `pick` lit. */
 void abilities_draw_dial(SDL_Renderer* r, int pick);
+// Centred on (cx, cy): on the player, where one view shows two (kept on screen).
+void abilities_draw_dial_at(SDL_Renderer* r, int pick, int cx, int cy);
 
 #endif

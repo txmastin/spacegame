@@ -51,6 +51,8 @@ typedef enum {
     THEME_STORAGE, THEME_HYDRO, THEME_ENGINE, THEME_MEDBAY, THEME_LAB, THEME_GALLEY, THEME_SERVERS,
     // Outdoors.
     THEME_STREET, THEME_PLAZA, THEME_TUNNEL, THEME_BAY,
+    // Aboard a ship: its bridge (the rest of a ship is dressed as the rooms above).
+    THEME_BRIDGE,
     THEME_COUNT
 } Theme;
 

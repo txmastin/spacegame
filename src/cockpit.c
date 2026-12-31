@@ -1,4 +1,5 @@
 #include "cockpit.h"
+#include "ship_wear.h"
 #include "bounty.h"
 #include "difficulty.h"
 #include "credits.h"
@@ -583,7 +584,7 @@ static void contracts_screen(SDL_Renderer* r, int x, Uint32 now) {
         screen_line(r, f, tx, fy, w, a, b, SCREEN_RED, SCREEN_DIM);
     } else {
         snprintf(a, sizeof(a), "THREAT %d", difficulty_level());
-        snprintf(b, sizeof(b), "%dm out", (int)difficulty_player_distance());
+        snprintf(b, sizeof(b), "%s out", ui_distance(difficulty_player_distance()));
         screen_line(r, f, tx, fy, w, a, b, difficulty_level() >= 3 ? SCREEN_RED : PALE, SCREEN_DIM);
     }
 }
@@ -768,13 +769,13 @@ static void lock_bracket(SDL_Renderer* r, TTF_Font* font, const View3dScene* s) 
     int range = (int)v3len(v3sub(at, eye));
     const Enemy* e = kind == LOCK_ENEMY ? lock_enemy(s->enemies, s->enemy_count) : NULL;
     if (e && e->faction == FACTION_PIRATE)   // how dangerous, before it opens fire
-        snprintf(label, sizeof(label), "T%d %dm", e->rank < 1 ? 1 : e->rank, range);
+        snprintf(label, sizeof(label), "T%d %s", e->rank < 1 ? 1 : e->rank, ui_distance((float)range));
     else if (civilian)
-        snprintf(label, sizeof(label), "%s %dm", civilian, range);
+        snprintf(label, sizeof(label), "%s %s", civilian, ui_distance((float)range));
     else if (kind == LOCK_PLAYER)
-        snprintf(label, sizeof(label), "Player %d %dm", lock_player() + 1, range);
+        snprintf(label, sizeof(label), "Player %d %s", lock_player() + 1, ui_distance((float)range));
     else
-        snprintf(label, sizeof(label), "%dm", range);
+        snprintf(label, sizeof(label), "%s", ui_distance((float)range));
     int w = ui_text_width(font, label);
     int friendly = civilian || (kind == LOCK_PLAYER && !lock_player_hostile());
     SDL_Color tc = friendly ? (SDL_Color){ 140, 245, 150, 200 }
@@ -905,6 +906,17 @@ static void pickups(SDL_Renderer* r, TTF_Font* font, Uint32 now) {
     }
 }
 
+/* Something broken inside (ship_wear.h): a small red lamp on the dash, blinking. */
+static void damage_lamp(SDL_Renderer* r, TTF_Font* font, Uint32 now) {
+    int broken = ship_wear_broken();
+    if (!broken) return;
+    int x = VIEW_WIDTH / 2 + 150, y = 836;
+    int lit = (now / 450) % 2;
+    fill(r, x - 2, y - 2, 22, 22, (SDL_Color){ 20, 10, 10, 255 });
+    fill(r, x, y, 18, 18, lit ? (SDL_Color){ 255, 40, 30, 255 } : (SDL_Color){ 90, 18, 14, 255 });
+    (void)font;
+}
+
 void cockpit_draw(SDL_Renderer* r, TTF_Font* font, const View3dScene* s) {
     const PlayerShip* pl = s->player;
     if (pl->destroyed) return;   // nothing left to sit in
@@ -927,8 +939,18 @@ void cockpit_draw(SDL_Renderer* r, TTF_Font* font, const View3dScene* s) {
         hold_screen(r, VIEW_WIDTH - 108 - SCREEN_W);
     }
 
-    radar(r, s, now);
+    if (ship_wear_online(SYS_SENSORS)) radar(r, s, now);
+    else {
+        // The sensors are down: a dead scope, a word across it.
+        const float cx = VIEW_WIDTH / 2.0f, cy = 936.0f;
+        bay(r, (int)cx - 126, (int)cy - 120, 252, 240);
+        if (font && (now / 500) % 2) {
+            SDL_Color red = { 255, 80, 70, 255 };
+            draw_text(r, font, "SENSORS OFFLINE", (int)cx - ui_text_width(font, "SENSORS OFFLINE") / 2, (int)cy - 12, red, 0);
+        }
+    }
     if (font) readouts(r, font, pl);
+    damage_lamp(r, font, now);
     if (font) pickups(r, font, now);
     lock_bracket(r, font, s);
 }

@@ -68,6 +68,10 @@ void people_motion_reset(void);
 void people_motion_arrive(void);
 // Once a frame, before anyone's update: how people's motion counts frames.
 void people_motion_frame(void);
+// Online, a guest's game: people where the host's game has them (online.c).
+void people_set_remote(int on);
+void people_remote_spot(int index, float x, float y, int facing, int moving);
+void people_remote_smooth(float dt);
 // While set, everyone stands on the spot for the station's day or night as
 // a whole and nobody moves: decorate mode edits those spots.
 void people_set_editing(int editing);

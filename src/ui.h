@@ -148,6 +148,10 @@ int  ui_notepad_width(void);
 int  ui_notepad_lines(TTF_Font* font);
 // How wide a line of text is in `font`, in pixels.
 int ui_text_width(TTF_Font* font, const char* text);
+/* A distance out in space, for a label: metres under a kilometre ("850m"),
+   kilometres from there ("17.4km", past a hundred "240km"). The text is
+   good until the eighth call after. */
+const char* ui_distance(float metres);
 
 void draw_pause_menu(SDL_Renderer* renderer, TTF_Font* font,
                      const char* const options[], const Icon icons[], int count, int selected);

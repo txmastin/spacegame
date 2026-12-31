@@ -19,6 +19,8 @@ static int row_count = 0;
 static int row_slot_index[HANGAR_MAX_ROWS];   // hardpoint index, or -1
 static int row_is_repair[HANGAR_MAX_ROWS];
 static int row_is_launch[HANGAR_MAX_ROWS];
+static int row_is_board[HANGAR_MAX_ROWS];
+static int row_is_custom[HANGAR_MAX_ROWS];
 static int row_course[HANGAR_MAX_ROWS];       // destination station, or -1
 static int last_course = -1;
 static int row_hull_index[HANGAR_MAX_ROWS];
@@ -73,6 +75,7 @@ static Icon aux_icon(AuxType a) {
         case AUX_CHAFF:       return ICON_FEATHER;
         case AUX_OVERDRIVE:   return ICON_SPELL_FIREBOLT;
         case AUX_BARRIER:     return ICON_ARMOR_HEAVY;
+        case AUX_TURRET:      return ICON_CROSSHAIR;
         default:              return ICON_NONE;
     }
 }
@@ -106,6 +109,8 @@ static HangarRow* push_row(HangarRowKind kind, int selectable) {
     row_store_index[row_count] = -1;
     row_is_repair[row_count]   = 0;
     row_is_launch[row_count]   = 0;
+    row_is_board[row_count]    = 0;
+    row_is_custom[row_count]   = 0;
     row_is_fit[row_count]      = 0;
     row_course[row_count]      = -1;
     row_hull_index[row_count]  = -1;
@@ -113,11 +118,12 @@ static HangarRow* push_row(HangarRowKind kind, int selectable) {
     return row;
 }
 
-// Your own ship is quicker than the shuttle: an hour per 3000 units.
+// Your own ship is quicker than the shuttle: an hour per 7500 units (the
+// ports moved apart and kept their old trip times).
 static int course_minutes(int to) {
     float dx = station_x(to) - station_x(world.player.station);
     float dy = station_y(to) - station_y(world.player.station);
-    return (int)(sqrtf(dx * dx + dy * dy) / 50.0f);
+    return (int)(sqrtf(dx * dx + dy * dy) / 125.0f);
 }
 
 void hangar_build_loadout(void) {
@@ -189,6 +195,18 @@ void hangar_build_loadout(void) {
 
     HangarRow* gap = push_row(HANGAR_ROW_HEADER, 0);
     snprintf(gap->label, sizeof(gap->label), " ");
+
+    HangarRow* board = push_row(HANGAR_ROW_LAUNCH, 1);
+    if (!board) return;
+    snprintf(board->label, sizeof(board->label), "Go aboard");
+    board->icon = ICON_BOOT;
+    row_is_board[row_count - 1] = 1;
+
+    HangarRow* custom = push_row(HANGAR_ROW_LAUNCH, 1);
+    if (!custom) return;
+    snprintf(custom->label, sizeof(custom->label), "Customize ship");
+    custom->icon = ICON_TOOLS;
+    row_is_custom[row_count - 1] = 1;
 
     HangarRow* launch = push_row(HANGAR_ROW_LAUNCH, 1);
     if (!launch) return;
@@ -343,6 +361,12 @@ HangarAction hangar_activate(int index) {
     if (row_is_launch[index]) {
         return ship_is_owned() ? HANGAR_ACTION_LAUNCH : HANGAR_ACTION_NONE;
     }
+    if (row_is_board[index]) {
+        return ship_is_owned() ? HANGAR_ACTION_BOARD : HANGAR_ACTION_NONE;
+    }
+    if (row_is_custom[index]) {
+        return ship_is_owned() ? HANGAR_ACTION_CUSTOMIZE : HANGAR_ACTION_NONE;
+    }
     else if (row_is_fit[index]) {
         return HANGAR_ACTION_FIT;
     }
@@ -404,4 +428,4 @@ SESSION_STATE(hangar,
     SESSION_VAR(rows) SESSION_VAR(row_count) SESSION_VAR(row_slot_index) SESSION_VAR(row_is_repair)
     SESSION_VAR(row_is_launch) SESSION_VAR(row_course) SESSION_VAR(last_course)
     SESSION_VAR(row_hull_index) SESSION_VAR(last_purchase) SESSION_VAR(row_aux_index)
-    SESSION_VAR(row_store_index) SESSION_VAR(row_is_fit))
+    SESSION_VAR(row_store_index) SESSION_VAR(row_is_fit) SESSION_VAR(row_is_board) SESSION_VAR(row_is_custom))

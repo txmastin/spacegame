@@ -25,6 +25,10 @@ Uint32 collision_enemy_hurt_at(void);
 // and whether theirs is the only ship out (collision.c).
 // Versus: players' shots hit each other's ships.
 void collision_set_versus(int on);
+/* Versus online: where ship `target` was as the player who fired the shot
+   (`shooter`) saw it, into x, y, z; 1 if moved back, 0 to judge it where it is. */
+typedef int (*CollisionRewind)(int target, int shooter, float* x, float* y, float* z);
+void collision_set_rewind(CollisionRewind fn);
 void collision_set_pass(int who, int first, int alone);
 
 #endif

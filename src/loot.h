@@ -48,4 +48,11 @@ int  loot_body_foe(int body);
 // Takes what fits; says what into `said`. Returns how many things it took.
 int  loot_search_body(int body, char* said, int size);
 
+// Online (online.c): the drops and bodies as tables, and keeping what is a player's own.
+#include <stddef.h>
+void* loot_drop_table(size_t* elem, int* count);
+void* loot_body_table(size_t* elem, int* count);
+void  loot_keep_own(const void* was_drops);
+void  loot_clear_own(int i);
+
 #endif // LOOT_H

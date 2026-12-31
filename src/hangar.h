@@ -29,7 +29,9 @@ typedef enum {
     HANGAR_ACTION_BOUGHT,  // a part was bought that could be fitted now
     HANGAR_ACTION_HULL,    // a new hull was bought
     HANGAR_ACTION_COURSE,  // fly yourself to another port, see hangar_last_course
-    HANGAR_ACTION_FIT      // open the fitting view
+    HANGAR_ACTION_FIT,     // open the fitting view
+    HANGAR_ACTION_BOARD,   // go aboard, to walk about inside (and fly from its helm)
+    HANGAR_ACTION_CUSTOMIZE   // go aboard to arrange her furniture (home_view.h's decorator)
 } HangarAction;
 
 typedef struct {

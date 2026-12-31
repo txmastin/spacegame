@@ -64,6 +64,7 @@ typedef struct {
     int debug_credits;         // DEBUG: Select / F1 tops up the wallet
     int debug_view;            // DEBUG: F3 shows the world's artifacts and rumors
     int debug_give;            // DEBUG: F4 hands you any item or ability, on foot
+    int interact_held;         // interact held down (E, or A): for holding to repair
 } InputState;
 
 /* Split screen: up to two players, each reading only their own devices.
@@ -111,6 +112,8 @@ int input_trigger_bank(void);
 
 // Whether a controller button is held right now (for screens with their own keys).
 int input_pad_button(SDL_GameControllerButton button);
+// ...and how far a stick is pushed, -1..1, raw (no deadzone).
+float input_pad_axis(SDL_GameControllerAxis axis);
 
 /* Whether the ship is being flown this frame (in space, not paused): flight
    bindings that share buttons with menus, the trigger bank, only count then. */

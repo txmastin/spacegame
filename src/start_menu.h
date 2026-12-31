@@ -16,6 +16,8 @@ typedef enum {
     START_CONTINUE,    // load the slot from start_menu_slot()
     START_NEW,         // a new game in start_menu_slot(), named start_menu_name()
     START_VERSUS,      // two players, split screen, ship against ship
+    START_HOST,        // load start_menu_slot() and open it to guests on start_menu_host_port()
+    START_JOIN,        // join start_menu_join_address() with start_menu_join_code(), bringing start_menu_slot()
     START_QUIT
 } StartChoice;
 
@@ -27,5 +29,8 @@ void        start_menu_draw(SDL_Renderer* r, TTF_Font* font);
 int         start_menu_slot(void);
 const char* start_menu_name(void);
 Appearance  start_menu_look(void);
+int         start_menu_host_port(void);
+const char* start_menu_join_address(void);   // host, host:port, or [v6]:port
+const char* start_menu_join_code(void);
 
 #endif // START_MENU_H

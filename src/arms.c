@@ -144,6 +144,7 @@ static Uint32 last_fire;
 static Uint32 cloak_until, decoy_until, chaff_until, overdrive_until, barrier_until;
 static float  decoy_x, decoy_y, decoy_z, decoy_angle;
 static Uint32 pd_next, smoke_next;
+static Uint32 turret_last[TURRET_MAX];   // each remote turret's last shot
 
 static ArmsStrike strikes[32];
 static int strike_count = 0;
@@ -295,9 +296,11 @@ static float shot_heat(int module) {
     }
 }
 
-static void launch(const Weapon* w, int size, Vec3 m, const PlayerShip* player,
+static void launch(const Weapon* w, int size, Vec3 m, Vec3 aim, const PlayerShip* player,
                    Projectile projectiles[], int pcount, Enemy enemies[], int ecount) {
-    Vec3 fwd = player->fwd, right = player_right(player);
+    // Down `aim`: the nose for the hardpoints, anywhere for the turret.
+    Vec3 fwd = aim, right = v3cross(player->up, aim);
+    right = v3len(right) > 1e-3f ? v3norm(right) : player_right(player);
     float angle = atan2f(fwd.y, fwd.x);
     int pellets = w->shot == SHOT_FLAK ? 4 + size : 1;
     for (int k = 0; k < pellets; k++) {
@@ -465,7 +468,7 @@ void arms_fire(PlayerShip* player, const InputState* input, Projectile projectil
         } else if (f->type == MODULE_ARC) {
             fire_arc(m, u, size, enemies, ecount);
         } else {
-            launch(w, size, m, player, projectiles, pcount, enemies, ecount);
+            launch(w, size, m, u, player, projectiles, pcount, enemies, ecount);
         }
     }
 
@@ -474,6 +477,113 @@ void arms_fire(PlayerShip* player, const InputState* input, Projectile projectil
         int slot = ability_slot(ship, k);
         if (slot >= 0) use_ability(slot, player, projectiles, pcount, enemies, ecount);
     }
+}
+
+/* ---------- the remote turret ---------- */
+
+static ArmsGunner gunner[TURRET_MAX];
+static int gunner_here[TURRET_MAX];
+void arms_set_gunner(int k, const ArmsGunner* g) {
+    if (k < 0 || k >= TURRET_MAX) return;
+    gunner_here[k] = g != NULL;
+    if (g) gunner[k] = *g;
+}
+
+#define TURRET_AUTO_GAP_MS 1000      // on its own: a shot a second
+#define TURRET_AUTO_RANGE  1600.0f
+#define TURRET_BEAM_RANGE  650.0f
+#define TURRET_BEAM_GAP_MS 220
+static const int TURRET_BEAM_DAMAGE[4] = { 0, 7, 10, 14 };   // a pulse of the beam laser, by size
+
+// How far a weapon's shot carries, for the turret picking a target in reach.
+static float reach_of(int type) {
+    const Weapon* w = &WEAPONS[type];
+    float r = type == MODULE_RAILGUN ? RAIL_RANGE : type == MODULE_ARC ? ARC_RANGE
+            : type == MODULE_BEAM_LASER ? TURRET_BEAM_RANGE
+            : w->life > 0 ? w->speed * (float)w->life : TURRET_AUTO_RANGE;
+    return r < TURRET_AUTO_RANGE ? r : TURRET_AUTO_RANGE;
+}
+
+// The beam laser on the turret: a pulse down the line, into the first hostile on it.
+static void turret_beam(Vec3 m, Vec3 u, int size, Enemy enemies[], int ecount) {
+    int best = -1;
+    float best_t = TURRET_BEAM_RANGE;
+    for (int j = 0; j < ecount; j++) {
+        if (!enemies[j].alive) continue;
+        float t, off;
+        along_line(m, u, enemies[j].x, enemies[j].y, enemies[j].z, &t, &off);
+        if (t < 0 || t > best_t || off > HIT_RADIUS + 4) continue;
+        best = j;
+        best_t = t;
+    }
+    vfx_height(m.z, 0.0f);
+    vfx_spawn_for(VFX_SPACE, VFX_LASER_BEAM, m.x, m.y, atan2f(u.y, u.x), best_t / 232.0f, 140);
+    if (best >= 0) {
+        strike(best, TURRET_BEAM_DAMAGE[size & 3], 0, 1);
+        vfx_height(enemies[best].z, 0.0f);
+        vfx_spawn(VFX_SPACE, VFX_HIT_SPARK, enemies[best].x, enemies[best].y, 0.0f, 0.6f, 0);
+    }
+}
+
+static void turret_k(int k, PlayerShip* player, Projectile projectiles[], int pcount,
+                     Enemy enemies[], int ecount, NpcMiner miners[], int ncount);
+void arms_turret(PlayerShip* player, Projectile projectiles[], int pcount,
+                 Enemy enemies[], int ecount, NpcMiner miners[], int ncount) {
+    for (int k = 0; k < TURRET_MAX; k++) turret_k(k, player, projectiles, pcount, enemies, ecount, miners, ncount);
+}
+
+static void turret_k(int k, PlayerShip* player, Projectile projectiles[], int pcount,
+                     Enemy enemies[], int ecount, NpcMiner miners[], int ncount) {
+    const Fitted* g = ship_turret_gun(k);
+    if (!g || player->destroyed || g->type == MODULE_MINING_LASER) return;   // a laser there mines (collision.c)
+    const Weapon* w = &WEAPONS[g->type];
+    int size = g->size & 3;
+    if (!size) size = 1;
+    Uint32 now = SDL_GetTicks();
+    Vec3 c = hull_middle(player);
+    // Up on the spine; a second one further aft.
+    Vec3 m = v3add(c, v3add(v3scale(player->up, player->height * 0.35f), v3scale(player->fwd, k ? -player->height * 0.3f : 0.0f)));
+    Vec3 u;
+    Uint32 gap;
+    if (gunner_here[k] && gunner[k].manned) {
+        if (!gunner[k].firing) return;
+        u = v3norm(gunner[k].dir);
+        float rate = active(overdrive_until) ? OVERDRIVE_RATE : 1.0f;
+        gap = (Uint32)((g->type == MODULE_BEAM_LASER ? TURRET_BEAM_GAP_MS : w->gap_ms[size]) * rate);
+    } else {
+        // Nobody at it: the nearest hostile in reach, led a little.
+        float reach = reach_of(g->type), best_d = reach;
+        int best = -1;
+        for (int j = 0; j < ecount; j++) {
+            if (!enemies[j].alive) continue;
+            float d = dist3(enemies[j].x, enemies[j].y, enemies[j].z, m.x, m.y, m.z);
+            if (d < best_d) { best_d = d; best = j; }
+        }
+        if (best < 0) return;
+        const Enemy* e = &enemies[best];
+        Vec3 at = v3(e->x, e->y, e->z);
+        int instant = g->type == MODULE_RAILGUN || g->type == MODULE_ARC || g->type == MODULE_BEAM_LASER;
+        if (!instant && w->speed > 0.0f) {
+            float t = best_d / w->speed;   // frames to get there (the shot carries your own speed too)
+            at = v3add(at, v3scale(v3(e->vx - player->vx, e->vy - player->vy, e->vz - player->vz), t));
+        }
+        Vec3 d = v3sub(at, m);
+        if (v3len(d) < 1e-3f) return;
+        u = v3norm(d);
+        gap = TURRET_AUTO_GAP_MS;
+    }
+    if (now - turret_last[k] < gap) return;
+    float hot = g->type == MODULE_BEAM_LASER ? 0.0f : shot_heat(g->type);
+    if (hot > 0.0f && heat_locked()) return;
+    if (g->type != MODULE_BEAM_LASER && !pay_for(w)) return;
+    heat_add(hot);
+    turret_last[k] = now;
+    last_fire = now;
+    cloak_until = 0;   // firing gives you away
+    if (g->type == MODULE_RAILGUN)         fire_railgun(m, u, size, enemies, ecount, miners, ncount);
+    else if (g->type == MODULE_ARC)        fire_arc(m, u, size, enemies, ecount);
+    else if (g->type == MODULE_BEAM_LASER) turret_beam(m, u, size, enemies, ecount);
+    else                                   launch(w, size, m, u, player, projectiles, pcount, enemies, ecount);
 }
 
 /* ---------- shots in flight ---------- */
@@ -938,7 +1048,7 @@ void arms_draw_sensors(SDL_Renderer* r, TTF_Font* font, const PlayerShip* player
         SDL_RenderGeometry(r, NULL, v, 3, NULL, 0);
         if (font) {
             char label[32];
-            snprintf(label, sizeof(label), "%dm", (int)d);
+            snprintf(label, sizeof(label), "%s", ui_distance(d));
             int tw = 0, th = 0;
             TTF_SizeText(font, label, &tw, &th);
             int lx = (int)ax - tw / 2, ly = ay > cy ? (int)ay - 20 - th : (int)ay + 18;
@@ -976,5 +1086,5 @@ SESSION_STATE(arms,
     SESSION_VAR(last_shot) SESSION_VAR(ready_at) SESSION_VAR(last_fire) SESSION_VAR(cloak_until)
     SESSION_VAR(decoy_until) SESSION_VAR(chaff_until) SESSION_VAR(overdrive_until)
     SESSION_VAR(barrier_until) SESSION_VAR(decoy_x) SESSION_VAR(decoy_y) SESSION_VAR(decoy_z)
-    SESSION_VAR(decoy_angle) SESSION_VAR(pd_next) SESSION_VAR(smoke_next) SESSION_VAR(strikes)
+    SESSION_VAR(decoy_angle) SESSION_VAR(pd_next) SESSION_VAR(smoke_next) SESSION_VAR(turret_last) SESSION_VAR(strikes)
     SESSION_VAR(strike_count))

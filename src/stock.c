@@ -19,7 +19,7 @@ static const Stock STOCK[] = {
       { "Scout", "Fighter", "Bomber", "Torpedo Ship", NULL },
       { "Power System (S)", "Thrusters (S)", "Flight Computer (S)", "Mining Laser (S)", "Cannon (S)", "Cannon Ammo x50",
         "Auto-Miner (S)", "Rover Drone (S)", "Shield (S)", "Ammo Fab (S)", "Ore Refiner (S)",
-        "Autocannon (S)", "Rocket Pod (S)", "Rockets x10", "Sensor (S)", NULL },
+        "Autocannon (S)", "Rocket Pod (S)", "Rockets x10", "Sensor (S)", "Remote Turret (S)", NULL },
       { "Knife", "Combat knife", "Lead pipe", "Wrench", "Stun baton", "Machete", "Laser pistol", "Slug pistol",
         "Padded vest", "Flak jacket", "Armored coat",
         "Copper ring", "Quartz pendant", "Runner's wristband", NULL } },
@@ -55,7 +55,7 @@ static const Stock STOCK[] = {
         "Flak Cannon (L)", "Spin Driver (S)", "Spin Driver (M)", "Spin Driver (L)",
         "Rocket Pod (S)", "Rocket Pod (M)", "Rocket Pod (L)", "Rockets x10", "Bomb Rack (S)",
         "Bomb Rack (M)", "Bombs x5", "Seeker Launcher (S)", "Point Defense (S)", "Point Defense (M)",
-        "Chaff Launcher (S)", "Chaff Launcher (M)", NULL },
+        "Chaff Launcher (S)", "Chaff Launcher (M)", "Remote Turret (S)", "Remote Turret (M)", NULL },
       { "Knife", "Combat knife", "Vibro-knife", "Stun baton", "Shock maul", "Sabre", "Machete", "Mono-edge blade",
         "Laser pistol", "Slug pistol", "Ion pistol", "SMG", "Scattergun", "Plasma rifle", "Rail carbine",
         "Padded vest", "Flak jacket", "Armored coat", "Ballistic weave", "Plate harness", "Hardsuit", "Exo-frame",
@@ -71,7 +71,7 @@ static const Stock STOCK[] = {
         "Seeker Launcher (L)", "Rockets x10", "Bomb Rack (L)", "Bombs x5", "Plasma Caster (L)",
         "Ion Pulser (L)", "Arc Projector (L)", "Wave Emitter (L)", "Point Defense (L)",
         "EMP Burst (L)", "Cloak (L)", "Blink Drive (L)", "Holo Decoy (L)", "Chaff Launcher (L)",
-        "Overdrive (M)", "Overdrive (L)", "Barrier (L)", NULL },
+        "Overdrive (M)", "Overdrive (L)", "Barrier (L)", "Remote Turret (L)", NULL },
       { NULL } },
 };
 #define STOCK_COUNT ((int)(sizeof(STOCK) / sizeof(STOCK[0])))

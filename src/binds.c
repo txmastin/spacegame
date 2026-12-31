@@ -18,13 +18,32 @@ static const char* const NAMES[FLY_ACTION_COUNT] = {
     [FLY_HARDPOINT_1] = "Hardpoint 1",  [FLY_HARDPOINT_2] = "Hardpoint 2",
     [FLY_HARDPOINT_3] = "Hardpoint 3",  [FLY_HARDPOINT_4] = "Hardpoint 4",
     [FLY_BANK_12] = "Triggers: hardpoints 1+2", [FLY_BANK_34] = "Triggers: hardpoints 3+4",
+    [FLY_LEAVE_HELM] = "Leave the helm",
+    [FLY_ABILITY_1] = "Ability 1", [FLY_ABILITY_2] = "Ability 2", [FLY_ABILITY_3] = "Ability 3", [FLY_ABILITY_4] = "Ability 4",
+    [FLY_CONTRACTS] = "Contracts panel", [FLY_HOLD_PANEL] = "Hold panel", [FLY_ITEMS] = "Eat / items",
+    [ACT_INTERACT] = "Interact (hold: repair)", [ACT_PAUSE] = "Pause menu",
+    [FOOT_UP] = "Walk up", [FOOT_DOWN] = "Walk down", [FOOT_LEFT] = "Walk left", [FOOT_RIGHT] = "Walk right",
+    [FOOT_SPRINT] = "Sprint", [FOOT_ATTACK] = "Attack", [FOOT_SPECIAL] = "Special attack", [FOOT_SPELL] = "Spell",
+    [FOOT_ITEMS] = "Eat / items", [FOOT_DROP] = "Drop (in the inventory)", [FOOT_VIEW] = "First person / overhead",
+    [FOOT_DIAL] = "Quick slot dial (hold)",
+    [FOOT_AIM_UP] = "Aim up", [FOOT_AIM_DOWN] = "Aim down", [FOOT_AIM_LEFT] = "Aim left", [FOOT_AIM_RIGHT] = "Aim right",
+    [FOOT_QUICK_1] = "Quick slot 1", [FOOT_QUICK_2] = "Quick slot 2", [FOOT_QUICK_3] = "Quick slot 3",
+    [FOOT_QUICK_4] = "Quick slot 4", [FOOT_QUICK_5] = "Quick slot 5", [FOOT_QUICK_6] = "Quick slot 6",
+    [FOOT_QUICK_7] = "Quick slot 7", [FOOT_QUICK_8] = "Quick slot 8", [FOOT_QUICK_9] = "Quick slot 9",
+    [FOOT_QUICK_10] = "Quick slot 10",
 };
 // How each is written in controls.txt: stable, whatever the names above become.
 static const char* const IDS[FLY_ACTION_COUNT] = {
     "throttle", "forward", "back", "strafe_left", "strafe_right", "lift_up", "lift_down",
     "pitch_up", "pitch_down", "yaw_left", "yaw_right", "roll_left", "roll_right",
     "target", "hardpoint_1", "hardpoint_2", "hardpoint_3", "hardpoint_4",
-    "bank_12", "bank_34",
+    "bank_12", "bank_34", "leave_helm",
+    "ability_1", "ability_2", "ability_3", "ability_4", "contracts", "hold_panel", "fly_items",
+    "interact", "pause",
+    "walk_up", "walk_down", "walk_left", "walk_right", "sprint",
+    "attack", "special", "spell", "items", "drop", "view", "dial",
+    "aim_up", "aim_down", "aim_left", "aim_right",
+    "quick_1", "quick_2", "quick_3", "quick_4", "quick_5", "quick_6", "quick_7", "quick_8", "quick_9", "quick_10",
 };
 
 static Bind key(SDL_Scancode s)                 { return (Bind){ BIND_KEY, (int)s, 0 }; }
@@ -55,6 +74,34 @@ static void defaults(void) {
     SET(FLY_HARDPOINT_4,  key(SDL_SCANCODE_G),      axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, +1));
     SET(FLY_BANK_12,      NONE,                     button(SDL_CONTROLLER_BUTTON_DPAD_UP));
     SET(FLY_BANK_34,      NONE,                     button(SDL_CONTROLLER_BUTTON_DPAD_DOWN));
+    SET(FLY_LEAVE_HELM,   key(SDL_SCANCODE_H),      button(SDL_CONTROLLER_BUTTON_BACK));
+    SET(FLY_ABILITY_1,    key(SDL_SCANCODE_1),      button(SDL_CONTROLLER_BUTTON_A));
+    SET(FLY_ABILITY_2,    key(SDL_SCANCODE_2),      button(SDL_CONTROLLER_BUTTON_B));
+    SET(FLY_ABILITY_3,    key(SDL_SCANCODE_3),      button(SDL_CONTROLLER_BUTTON_X));
+    SET(FLY_ABILITY_4,    key(SDL_SCANCODE_4),      button(SDL_CONTROLLER_BUTTON_Y));
+    SET(FLY_CONTRACTS,    key(SDL_SCANCODE_C),      button(SDL_CONTROLLER_BUTTON_DPAD_LEFT));
+    SET(FLY_HOLD_PANEL,   key(SDL_SCANCODE_V),      button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+    SET(FLY_ITEMS,        key(SDL_SCANCODE_TAB),    button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
+    SET(ACT_INTERACT,     key(SDL_SCANCODE_E),      button(SDL_CONTROLLER_BUTTON_A));
+    SET(ACT_PAUSE,        key(SDL_SCANCODE_ESCAPE), button(SDL_CONTROLLER_BUTTON_START));
+    SET(FOOT_UP,          key(SDL_SCANCODE_W),      axis(SDL_CONTROLLER_AXIS_LEFTY, -1));
+    SET(FOOT_DOWN,        key(SDL_SCANCODE_S),      axis(SDL_CONTROLLER_AXIS_LEFTY, +1));
+    SET(FOOT_LEFT,        key(SDL_SCANCODE_A),      axis(SDL_CONTROLLER_AXIS_LEFTX, -1));
+    SET(FOOT_RIGHT,       key(SDL_SCANCODE_D),      axis(SDL_CONTROLLER_AXIS_LEFTX, +1));
+    SET(FOOT_SPRINT,      key(SDL_SCANCODE_LSHIFT), button(SDL_CONTROLLER_BUTTON_B));
+    SET(FOOT_ATTACK,      key(SDL_SCANCODE_F),      axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, +1));
+    SET(FOOT_SPECIAL,     key(SDL_SCANCODE_Q),      axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, +1));
+    SET(FOOT_SPELL,       key(SDL_SCANCODE_R),      button(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER));
+    SET(FOOT_ITEMS,       key(SDL_SCANCODE_TAB),    NONE);
+    SET(FOOT_DROP,        key(SDL_SCANCODE_G),      button(SDL_CONTROLLER_BUTTON_X));
+    SET(FOOT_VIEW,        key(SDL_SCANCODE_V),      button(SDL_CONTROLLER_BUTTON_RIGHTSTICK));
+    SET(FOOT_DIAL,        NONE,                     button(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
+    SET(FOOT_AIM_UP,      NONE,                     axis(SDL_CONTROLLER_AXIS_RIGHTY, -1));
+    SET(FOOT_AIM_DOWN,    NONE,                     axis(SDL_CONTROLLER_AXIS_RIGHTY, +1));
+    SET(FOOT_AIM_LEFT,    NONE,                     axis(SDL_CONTROLLER_AXIS_RIGHTX, -1));
+    SET(FOOT_AIM_RIGHT,   NONE,                     axis(SDL_CONTROLLER_AXIS_RIGHTX, +1));
+    for (int k = 0; k < 10; k++)
+        SET(FOOT_QUICK_1 + k, key(k < 9 ? (SDL_Scancode)(SDL_SCANCODE_1 + k) : SDL_SCANCODE_0), NONE);
     #undef SET
 }
 
@@ -177,6 +224,7 @@ void binds_describe(Bind b, char* out, int size) {
 /* ---- capturing the next press ---- */
 
 static int capture_slot = -1;   // -1: not capturing
+static int capture_escape = 0;  // Escape and Start bind rather than cancel
 static int captured = 0;        // 1 a binding waiting, -1 cancelled
 static Bind capture;
 
@@ -187,7 +235,10 @@ static SDL_JoystickID rest_id[REST_PADS];
 static int rest_count;
 static int axis_rest[REST_PADS][SDL_CONTROLLER_AXIS_MAX];
 
+void binds_capture_escape(int on) { capture_escape = on; }
+
 void binds_capture_begin(int slot) {
+    capture_escape = 0;
     capture_slot = slot;
     captured = 0;
     rest_count = 0;
@@ -224,7 +275,7 @@ void binds_handle_event(const SDL_Event* e) {
     if (capture_slot < 0) return;
     if (capture_slot == BIND_SLOT_KEYS) {
         if (e->type == SDL_KEYDOWN && !e->key.repeat) {
-            if (e->key.keysym.scancode == SDL_SCANCODE_ESCAPE) cancelled();
+            if (e->key.keysym.scancode == SDL_SCANCODE_ESCAPE && !capture_escape) cancelled();
             else caught(key(e->key.keysym.scancode));
         } else if (e->type == SDL_MOUSEBUTTONDOWN && e->button.which != SDL_TOUCH_MOUSEID) {
             caught(mouse(e->button.button));
@@ -233,7 +284,7 @@ void binds_handle_event(const SDL_Event* e) {
         }
     } else {
         if (e->type == SDL_CONTROLLERBUTTONDOWN) {
-            if (e->cbutton.button == SDL_CONTROLLER_BUTTON_START) cancelled();
+            if (e->cbutton.button == SDL_CONTROLLER_BUTTON_START && !capture_escape) cancelled();
             else caught(button((SDL_GameControllerButton)e->cbutton.button));
         } else if (e->type == SDL_CONTROLLERAXISMOTION && e->caxis.axis < SDL_CONTROLLER_AXIS_MAX) {
             int moved = (int)e->caxis.value - rest_of(e->caxis.which, e->caxis.axis);

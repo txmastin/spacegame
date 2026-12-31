@@ -30,6 +30,8 @@ const char* home_view_message(void);   // once, then NULL
    catalog has today. Only the home itself can be changed, and nothing can
    go where you stand, at (player_x, player_y). */
 void home_deco_open(int home, int player_x, int player_y);
+// The same over your own ship's inside, docked and aboard her (station_mode: the hangar's Customize).
+void home_deco_open_ship(int player_x, int player_y);
 int  home_deco_is_open(void);
 void home_deco_handle_event(const SDL_Event* e);   // every event while in a station
 /* 1 while it is open; 2 once, on the frame it closed (the home is kept in

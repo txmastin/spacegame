@@ -44,6 +44,10 @@ int save_load(void);
 // Off: save_write and save_write_guest write nothing (versus).
 void save_set_writing(int on);
 int save_write(void);
+/* Player `who` is out flying but walking about inside their ship (main.c):
+   nothing of a flight is banked, so saves leave them be till they are back
+   at a port. Player 1's world is theirs, so it isn't written either. */
+void save_hold(int who, int on);
 
 /* Split screen: player 2 (or another visitor, `who` 1 to 3) visits from a
    slot of their own. Their character (the record and the ships) is read
@@ -60,6 +64,8 @@ int  save_slot_visiting(int slot);    // 1 if a visitor is playing out of `slot`
 /* Online. A guest's character out of their own slot, to bring along: the
    version it was saved at, or 0 if it would not read. */
 int  save_read_character(int slot, PlayerRecord* player, FleetRecord* ships, QuickRecord* quick);
+// Slot `slot`'s ships' furniture (world.h), for bringing your own into someone else's world. 1 if read.
+int  save_read_ship_decor(int slot, ShipDecorRecord* out);
 // The guest's game: from now on save_write writes only the character, into `slot` (-1: off).
 void save_set_online_guest(int slot);
 // The host's world, as it came, in place of `world` (as save_load does from a file).

@@ -5,9 +5,10 @@
 #define SHOP(d) (1u << (d))
 
 static const StationDef STATIONS[GEO_STATION_COUNT] = {
+    // Some 43 km apart (2.5 times what they were): a long way across the belt.
     { "Kestrel Port",       0.0f,      0.0f },
-    { "Meridian",       16000.0f,  -6000.0f },
-    { "Halcyon",        -9000.0f,  15000.0f },
+    { "Meridian",       40000.0f, -15000.0f },
+    { "Halcyon",       -22500.0f,  37500.0f },
 };
 
 /* Listed per station in walking order: the hub first, outposts at the far end.

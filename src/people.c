@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #define PEOPLE_SEED 0xC0FFEEu
 
@@ -755,8 +756,46 @@ void people_walk_from(int index, int x, int y) {
     m->away = 0;
 }
 
+/* Online, a guest's game: people go where the host's game has them
+   (online.c), eased toward each spot as it comes in. */
+static int remote = 0;
+static float remote_x[PEOPLE_MAX], remote_y[PEOPLE_MAX];
+
+void people_set_remote(int on) {
+    remote = on;
+    people_motion_reset();
+}
+
+void people_remote_spot(int i, float x, float y, int facing, int moving) {
+    if (!remote || i < 0 || i >= PEOPLE_MAX || i >= world.people_count) return;
+    Motion* m = &motion[i];
+    int st = world.people[i].station;
+    if (st < 0 || st >= 32) return;
+    if (!m->live || !LIVE(st) || hypotf(x - remote_x[i], y - remote_y[i]) > 2.5f) {
+        memset(m, 0, sizeof(*m));
+        m->live = 1;
+        walker_set_free(&m->w, x, y);
+    }
+    motion_live |= 1u << st;
+    remote_x[i] = x; remote_y[i] = y;
+    m->w.facing = (Facing)facing;
+    m->w.moving = moving;
+}
+
+void people_remote_smooth(float dt) {
+    if (!remote) return;
+    float k = dt * 12.0f;
+    if (k > 1.0f) k = 1.0f;
+    for (int i = 0; i < world.people_count && i < PEOPLE_MAX; i++) {
+        if (!motion[i].live) continue;
+        float x, y;
+        walker_position(&motion[i].w, &x, &y);
+        walker_set_free(&motion[i].w, x + (remote_x[i] - x) * k, y + (remote_y[i] - y) * k);
+    }
+}
+
 void people_motion_update(float dt, int px, int py, int still) {
-    if (editing) return;
+    if (editing || remote) return;
     int station = station_map_current();
     if (station < 0 || station >= 32) return;
     // Moved already this frame, by the other player on this station.

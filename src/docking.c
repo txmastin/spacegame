@@ -1,5 +1,6 @@
 #include "session.h"
 #include "docking.h"
+#include "comms.h"
 #include "station.h"
 #include "camera.h"
 #include <math.h>
@@ -29,6 +30,7 @@ static float gate_at(int i) { return FIRST_GATE + GATE_GAP * (DOCKING_GATES - 1 
 static void say(const char* text, SDL_Color c, Uint32 ms) {
     snprintf(message, sizeof(message), "%s", text);
     message_color = c;
+    comms_say(text, c);   // docking control, on the comms panel (comms.h)
     message_until = SDL_GetTicks() + ms;
 }
 

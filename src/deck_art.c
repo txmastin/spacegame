@@ -399,6 +399,15 @@ static Floor floor_at(int x, int y) {
     static const Floor DEEP_FLOOR[DEEP_STYLE_COUNT] = {
         FLOOR_CORRIDOR, FLOOR_GRATE, FLOOR_TREAD, FLOOR_SOIL, FLOOR_DECK_DARK,
     };
+    if (station_map_is_ship()) {   // a ship's inside: by its rooms
+        switch (station_map_theme(x, y)) {
+            case THEME_BRIDGE: return FLOOR_DECK_CLEAN;
+            case THEME_HOME:   return FLOOR_CARPET;
+            case THEME_TUNNEL: return FLOOR_CORRIDOR;
+            case THEME_ARMORY: return FLOOR_RUBBER;
+            default:           return theme_floor(station_map_theme(x, y));
+        }
+    }
     int style = station_map_deep_style();
     if (style >= 0) {
         // The vaults' freight lanes are marked off in dark deck; the grow
@@ -917,7 +926,7 @@ void deck_art_tile(SDL_Renderer* r, int x, int y, int sx, int sy) {
             SDL_RenderFillRect(r, &dark);
             return;
         }
-        if (p->kind != PORTAL_TELEPORT) {
+        if (p->kind != PORTAL_TELEPORT && p->kind != PORTAL_HELM && p->kind != PORTAL_SEAT) {
             draw_top(r, x, y, sx, sy);
             put(r, art("tileset/tiles/door_hazard_%d.png", (y - p->y) & 1), sx, sy);
             return;

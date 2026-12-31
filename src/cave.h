@@ -34,6 +34,8 @@ void cave_land(float ship_x, float ship_y);
 void cave_enter(void);
 // After a reload inside: the rooms again (who is in them was saved).
 void cave_restore(void);
+// Online: whether someone else's game has them in the cave (their rooms made here if need be).
+void cave_puppet(int who, int in);
 // Out again, by the arch or otherwise: it is spent, its foes gone.
 void cave_leave(void);
 int  cave_is_inside(void);

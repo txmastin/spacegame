@@ -253,14 +253,30 @@ static int other_inside(void) {
 
 int cave_anyone_inside(void) { return world.cave.inside || other_inside(); }
 
+/* The cave's map, as made last: online, someone else's game may have made
+   the cave (and its foes), and this one has still to make its rooms. */
+static int made_map = 0;
+static unsigned made_seed;
+static int made_cursed;
+static void map_for_this_cave(void) {
+    if (made_map && made_seed == world.cave.seed && made_cursed == world.cave.cursed) return;
+    station_map_generate_cave(world.cave.seed, world.cave.cursed);
+    made_map = 1;
+    made_seed = world.cave.seed;
+    made_cursed = world.cave.cursed;
+}
+
 void cave_enter(void) {
     if (other_inside()) {   // in after them: the cave as they have it
+        set_pay();
+        map_for_this_cave();
         world.cave.inside = 1;
         return;
     }
     clear_foes();
     set_pay();
-    station_map_generate_cave(world.cave.seed, world.cave.cursed);
+    made_map = 0;   // made fresh, whatever was made before
+    map_for_this_cave();
     populate();
     scrap_place_cave(world.cave.seed, world.cave.threat, world.cave.bounty_id != 0);
     world.cave.inside = 1;
@@ -269,7 +285,22 @@ void cave_enter(void) {
 
 void cave_restore(void) {
     set_pay();
-    station_map_generate_cave(world.cave.seed, world.cave.cursed);
+    made_map = 0;
+    map_for_this_cave();
+}
+
+/* Online: someone else's game says whether they are in the cave (`who`'s
+   session). Their game made it and its foes (shared with the world); here
+   only its rooms are made, if nobody here is in already. */
+void cave_puppet(int who, int in) {
+    int* inside = session_var_for(who, &world.cave.inside);
+    if (!*inside == !in) return;
+    if (in) {
+        int anyone = 0;
+        for (int w = 0; w < SESSION_PLAYERS; w++) if (*(int*)session_var_for(w, &world.cave.inside)) anyone = 1;
+        if (!anyone) map_for_this_cave();
+    }
+    *inside = in ? 1 : 0;
 }
 
 void cave_leave(void) {

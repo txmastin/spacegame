@@ -1,5 +1,7 @@
 #include "loot.h"
 #include "station_draw.h"
+#include "ship_wear.h"
+#include "station_mode.h"
 #include "home.h"
 #include "story.h"
 #include "emote.h"
@@ -31,6 +33,7 @@
 
 #include <stdio.h>
 
+static void draw_broken_panels(SDL_Renderer* r, int row, float px, float py);
 static const SDL_Color ACCENT = { 220, 232, 255, 255 };   // SKIN_ACCENT
 static const SDL_Color DIM    = { 150, 150, 160, 255 };
 static const SDL_Color WHITE  = { 255, 255, 255, 255 };
@@ -57,6 +60,7 @@ int  station_draw_lift_now(void) { return (int)lift_now; }
 static int   share_on = 0;
 static float share_x = 0.0f, share_y = 0.0f;
 void station_draw_share_camera(int on, float tx, float ty) { share_on = on; share_x = tx; share_y = ty; }
+int  station_draw_shared(void) { return share_on; }
 
 static void update_camera(const Walker* player) {
     if (cam_held || !player) return;
@@ -121,9 +125,8 @@ static void draw_critter(SDL_Renderer* r, int sx, int sy, Facing facing, SDL_Col
    Returns 0 if it should not be drawn at all. */
 static int foe_draw_spot(int i, float* tx, float* ty, Facing* facing, int* down) {
     const Foe* foe = foe_get(i);
-    int f = combat_fighter_of_foe(i);
-    if (f >= 0) {
-        const Fighter* fi = combat_fighter(f);
+    const Fighter* fi = combat_fighter_of_foe_any(i);   // yours, or another fight here
+    if (fi) {
         *tx = fi->px;
         *ty = fi->py;
         *facing = fi->facing;
@@ -152,7 +155,7 @@ int station_draw_foe_spot(int i, float* tx, float* ty, Facing* facing, int* down
 /* A body left to search, out of a fight: a slow gold glint over it, so it
    isn't lost on a dark deck. */
 static void body_glint(SDL_Renderer* r, int i, int sx, int sy) {
-    if (foe_get(i)->alive || combat_fighter_of_foe(i) >= 0 || loot_body_of_foe(i) < 0) return;
+    if (foe_get(i)->alive || combat_fighter_of_foe_any(i) || loot_body_of_foe(i) < 0) return;
     float t = (float)(SDL_GetTicks() % 1400u) / 1400.0f;
     int a = (int)(140.0f + 115.0f * sinf(t * 6.2831853f));
     int bob = (int)(sinf(t * 6.2831853f) * 1.5f);
@@ -188,7 +191,8 @@ void station_draw_foe_at(SDL_Renderer* r, int i, int tile_x, int tile_y, int sx,
             case FOE_PIRATE_CAPTAIN: look = LOOK_ADMIRAL; tint = (SDL_Color){ 255, 170, 160, 255 }; break;
             default: break;
         }
-        int walking = combat_fighter_of_foe(i) >= 0 && combat_fighter(combat_fighter_of_foe(i))->state == FIGHTER_MOVING;
+        const Fighter* in_fight = combat_fighter_of_foe_any(i);
+        int walking = in_fight && in_fight->state == FIGHTER_MOVING;
         Appearance plain = appearance_plain(look);
         if (story_foe_look(i, &plain)) tint = (SDL_Color){ 255, 255, 255, 255 };   // a story's: as they are
         if (down) { deck_art_character_fallen(r, sx, sy, &plain, facing, tint); body_glint(r, i, sx, sy); }
@@ -677,6 +681,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
                                          -ey, ew, eh);
             }
         }
+        if (station_map_is_ship()) draw_broken_panels(r, y, px, py);
         draw_foes_on_row(r, y);
         draw_others_on_row(r, y);
         if (player && !player_drawn && py <= (float)y) {
@@ -707,6 +712,16 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
         deck_art_cave_light(r, (int)(px * TILE_SCREEN) - cam_x + TILE_SCREEN / 2,
                             (int)(py * TILE_SCREEN) - cam_y + TILE_SCREEN / 2);
         retro_scene(RETRO_NONE);   // on foot, the filter is for the night (and space)
+    } else if (station_map_is_ship() && ship_wear_dark(station_map_current() - STATION_MAP_SHIP)) {
+        // A ship under a quarter of her hull: the lights are out, and the alarms go.
+        SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
+        SDL_SetRenderDrawColor(r, 6, 2, 10, 205);
+        SDL_RenderFillRect(r, &all);
+        float beat = 0.5f + 0.5f * sinf(SDL_GetTicks() / 1000.0f * 3.6f);
+        SDL_SetRenderDrawColor(r, 200, 10, 10, (Uint8)(25 + 60 * beat * beat));
+        SDL_RenderFillRect(r, &all);
+        retro_veil(r);
+        retro_scene(RETRO_DECK_NIGHT);
     } else if (clock_is_night()) {
         SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
         // Night: down to a deep indigo, so the lights are what you see.
@@ -719,6 +734,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     }
     deck_art_glows(r, x0, y0, x1, y1, cam_x, cam_y);
     deck_art_air(r, x0, y0, x1, y1, cam_x, cam_y);
+    if (station_map_is_ship()) draw_broken_panels(r, -1, px, py);
     // Effects glow: over the dark, not under it.
     vfx_draw(r, VFX_DECK, cam_x / (float)TILE_SCREEN, cam_y / (float)TILE_SCREEN,
              (float)TILE_SCREEN, 0.0f);
@@ -730,6 +746,106 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
 
     // A sign being read, over everything, so nobody stands in front of it.
     draw_sign_reading(r, font, px, py);
+}
+
+/* A ship's broken panels (ship_wear.h): scorched, flickering, throwing
+   sparks, over the dark so they can be found by it. */
+/* `row` >= 0: the panels in that row of wall, drawn with it, so whoever
+   stands in front is drawn over them. -1: what goes over everything after
+   the dark: the glow that finds them (not round the one you stand at), the
+   bar while one is mended, the sparks. */
+static void draw_broken_panels(SDL_Renderer* r, int row, float px, float py) {
+    int seat = station_map_current() - STATION_MAP_SHIP;
+    int xs[SHIP_WEAR_SPOTS], ys[SHIP_WEAR_SPOTS], broken[SHIP_WEAR_SPOTS];
+    int n = ship_wear_spots(seat, xs, ys, broken, NULL, SHIP_WEAR_SPOTS);
+    Uint32 now = SDL_GetTicks();
+    static Uint32 next_spark[SHIP_WEAR_SPOTS];
+    /* A panel giving way while you look: a blast and smoke, as a robot goes,
+       and the burnt panel once it clears. Only what is seen: coming aboard to
+       find one broken already, it is just broken. */
+    enum { SEATS = 4, BLAST_MS = 650 };
+    static int was_broken[SEATS][SHIP_WEAR_SPOTS];
+    static Uint32 looked_at[SEATS], blew_at[SEATS][SHIP_WEAR_SPOTS];
+    if (row < 0 && seat >= 0 && seat < SEATS) {
+        int fresh = !looked_at[seat] || now - looked_at[seat] > 500;   // not in view just now: nothing to see go
+        for (int i = 0; i < n; i++) {
+            if (broken[i] && !was_broken[seat][i] && !fresh) {
+                blew_at[seat][i] = now | 1;
+                vfx_spawn(VFX_DECK, VFX_MECH_EXPLOSION, xs[i] + 0.5f, ys[i] + 0.6f, 0.0f, 0.7f, 0);
+                vfx_spawn(VFX_DECK, VFX_DAMAGE_SMOKE, xs[i] + 0.5f, ys[i] + 0.4f, 0.0f, 1.2f, 250);
+                vfx_spawn(VFX_DECK, VFX_DAMAGE_SMOKE, xs[i] + 0.3f, ys[i] + 0.2f, 0.0f, 1.0f, 500);
+            }
+            if (!broken[i]) blew_at[seat][i] = 0;
+            was_broken[seat][i] = broken[i];
+        }
+        looked_at[seat] = now;
+    }
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    for (int i = 0; i < n; i++) {
+        if (!broken[i] || (row >= 0 && ys[i] != row)) continue;
+        if (seat >= 0 && seat < SEATS && blew_at[seat][i] && now - blew_at[seat][i] < BLAST_MS) continue;   // still going up
+        int sx = xs[i] * TILE_SCREEN - cam_x, sy = ys[i] * TILE_SCREEN - cam_y;
+        // The panel: hanging open, burnt black.
+        SDL_Rect panel = { sx + TILE_SCREEN / 5, sy + TILE_SCREEN / 4, TILE_SCREEN * 3 / 5, TILE_SCREEN / 2 };
+        if (station_map_kind(xs[i], ys[i]) == TILE_WALL) {
+            // In a side wall: a tall narrow hatch on the face toward the deck.
+            int floor_right = station_map_kind(xs[i] + 1, ys[i]) == TILE_FLOOR;
+            panel = (SDL_Rect){ floor_right ? sx + TILE_SCREEN * 3 / 5 : sx + TILE_SCREEN / 10, sy + TILE_SCREEN / 6,
+                                TILE_SCREEN * 3 / 10, TILE_SCREEN * 2 / 3 };
+        }
+        // A glow round it, flickering, so it can be found in the dark.
+        if (row < 0 && fabsf(px - xs[i]) + fabsf(py - ys[i]) > 2.5f) {
+            Uint8 a = (Uint8)(40 + (now / 60 + (unsigned)i * 3) % 4 * 18);
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_ADD);
+            for (int g = 3; g >= 1; g--) {
+                SDL_Rect halo = { panel.x - g * 6, panel.y - g * 6, panel.w + g * 12, panel.h + g * 12 };
+                SDL_SetRenderDrawColor(r, 255, 140, 40, (Uint8)(a / g));
+                SDL_RenderFillRect(r, &halo);
+            }
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        }
+        if (row < 0) goto over;
+        SDL_SetRenderDrawColor(r, 20, 16, 14, 235);
+        SDL_RenderFillRect(r, &panel);
+        SDL_SetRenderDrawColor(r, 90, 80, 70, 255);
+        SDL_RenderDrawRect(r, &panel);
+        // Live wires behind it, flickering.
+        unsigned flick = (now / 70 + (unsigned)i * 7) % 5;
+        if (flick < 3) {
+            SDL_SetRenderDrawColor(r, 255, 210, 90, (Uint8)(flick == 0 ? 255 : 160));
+            for (int k = 0; k < 3; k++) {
+                int wx = panel.x + 6 + k * (panel.w - 12) / 2;
+                SDL_RenderDrawLine(r, wx, panel.y + 4, wx + ((now / 90 + k) % 3) * 3 - 3, panel.y + panel.h - 4);
+            }
+        }
+        // A red light over it, blinking.
+        if ((now / 400 + (unsigned)i) % 2) {
+            SDL_Rect lamp = { sx + TILE_SCREEN / 2 - 5, sy + TILE_SCREEN / 4 - 14, 10, 10 };
+            SDL_SetRenderDrawColor(r, 255, 40, 30, 255);
+            SDL_RenderFillRect(r, &lamp);
+        }
+        continue;
+    over:;
+        // Being mended: a bar over it, filling.
+        int rx, ry;
+        float prog;
+        if (station_mode_repairing(&rx, &ry, &prog) && rx == xs[i] && ry == ys[i]) {
+            SDL_Rect back = { sx - 8, sy - 30, TILE_SCREEN + 16, 14 };
+            SDL_SetRenderDrawColor(r, 0, 0, 0, 220);
+            SDL_RenderFillRect(r, &back);
+            SDL_Rect bar = { back.x + 2, back.y + 2, (int)((back.w - 4) * (prog > 1 ? 1 : prog)), back.h - 4 };
+            SDL_SetRenderDrawColor(r, 120, 230, 140, 255);
+            SDL_RenderFillRect(r, &bar);
+            SDL_SetRenderDrawColor(r, 220, 230, 240, 255);
+            SDL_RenderDrawRect(r, &back);
+        }
+        // Now and then, a spray of sparks.
+        if (SDL_TICKS_PASSED(now, next_spark[i])) {
+            next_spark[i] = now + 250 + (Uint32)(rand() % 700);
+            vfx_spawn(VFX_DECK, VFX_HIT_SPARK, xs[i] + 0.3f + (rand() % 40) / 100.0f, ys[i] + 0.55f,
+                      (float)(rand() % 628) / 100.0f, 0.6f, 0);
+        }
+    }
 }
 
 void station_draw_placards_at(SDL_Renderer* r, int at_x, int at_y, int w, int h) {

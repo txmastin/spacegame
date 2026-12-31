@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include "session.h"
 #include "space_mode.h"
+#include "ship_wear.h"
+#include "comms.h"
 #include "combat.h"
 #include "journal_view.h"
 #include "anim.h"
@@ -63,7 +65,7 @@ static int pause_selected = 0;
 
 /* The middle option names the model it will switch to, so the label is built
    per frame rather than being a fixed string. */
-enum { PAUSE_RESUME, PAUSE_JOURNAL, PAUSE_FLIGHT, PAUSE_CONTROLS, PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+enum { PAUSE_RESUME, PAUSE_HELM, PAUSE_JOURNAL, PAUSE_FLIGHT, PAUSE_CONTROLS, PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
 
 /* Split screen: player 1, alone, can bring a second player in mid-flight,
    aboard as a passenger: a list of the other saves, over the pause menu
@@ -73,18 +75,39 @@ int space_take_join_request(void) { int s = join_requested; join_requested = -1;
 static int reading_journal = 0;   // the journal is open over the pause menu
 
 static char pause_flight_label[40];
+static int pause_passenger = 0;   // the menu up is a passenger's
+
+/* A line across the view for a moment: why you can't get up from the helm. */
+static char   said_line[80];
+static Uint32 said_until = 0;
+static void say(const char* line) {
+    comms_say(line, (SDL_Color){ 255, 200, 140, 255 });   // into the comms panel (comms.h)
+    snprintf(said_line, sizeof(said_line), "%s", line);
+    said_until = SDL_GetTicks() + 3000;
+}
+
+static int unpiloted = 0;
+void space_mode_set_unpiloted(int on) { unpiloted = on; }
+
+/* Up from the helm (or a passenger's seat), if it's safe to: not in a fight,
+   not on a port's approach, not in versus. */
+static int versus;
+// Up from the helm (or a passenger's seat): always, wherever, whatever is going on.
+static int can_leave_seat(void) { return 1; }
 
 static void build_pause_options(const char* labels[PAUSE_OPTION_COUNT]) {
     snprintf(pause_flight_label, sizeof(pause_flight_label),
              "Flight computer: %s", flight_model_name());
 
     labels[PAUSE_RESUME] = "Resume";
+    labels[PAUSE_HELM] = pause_passenger ? "Walk about the ship" : "Leave the helm";
     labels[PAUSE_JOURNAL] = "Journal";
     labels[PAUSE_FLIGHT] = pause_flight_label;
     labels[PAUSE_CONTROLS] = "Flight controls";
     labels[PAUSE_COOP] = session_current() == 0 && !session_present(1) ? "Player 2: join"
                        : station_mode_pause_both() >= 0 ? "Pause both: on" : "Pause both: off";
-    labels[PAUSE_EXIT]   = session_current() > 0 ? "Leave" : "Exit Game";   // player 2 goes home
+    labels[PAUSE_EXIT]   = versus == 2 ? "Forfeit the match"   // a match from a station's sim (main.c)
+                         : session_current() > 0 ? "Leave" : "Exit Game";   // player 2 goes home
 }
 
 void start_space_mode() {
@@ -107,6 +130,9 @@ void space_mode_artifact_recovered(int artifact) {
     if (artifact < 0) return;
     recovered = artifact;
     recovered_until = SDL_GetTicks() + 5000;
+    char line[96];
+    snprintf(line, sizeof(line), "RECOVERED: %s", artifact_def(artifact)->name);
+    comms_say(line, (SDL_Color){ 255, 215, 120, 255 });
 }
 
 int space_mode_is_paused(void) {
@@ -131,7 +157,13 @@ static int field_live = 0;
 // Every ship out there, as the last field update had them: for drawing.
 static PlayerShip* flying[FIELD_SHIPS];
 static int flying_look[FIELD_SHIPS], flying_who[FIELD_SHIPS], flying_count = 0;
-static int versus = 0;   // see space_mode_set_versus
+static int versus = 0;   // see space_mode_set_versus (declared above, for can_leave_seat)
+/* Online, a guest's game (online.c): the field is the host's. Its rocks,
+   ships and shots come in from the host; in between they drift on as they
+   were going. Your own ship is your own to fly. */
+static int mirror = 0;
+static int afar = 0;   // this frame's ship is an online guest's, flown on the host (main.c)
+void space_mode_flown_afar(int on) { afar = on; }
 
 /* The lock's list of the other players' ships, for whoever is up (lock.h). */
 static void lock_others_for(const PlayerShip* player) {
@@ -191,6 +223,15 @@ void init_space_mode(PlayerShip* player) {
     spawn_streak_stars(streak_stars, STREAK_STAR_COUNT);
     if (!fresh) return;   // out into the field the other is flying in
     field_live = 1;
+    if (mirror) {   // the host's field comes in round you
+        SDL_memset(enemies, 0, sizeof(enemies));
+        SDL_memset(projectiles, 0, sizeof(projectiles));
+        SDL_memset(asteroids, 0, sizeof(asteroids));
+        fragments_reset(fragments, FRAGMENT_MAX_COUNT);
+        npc_reset(npc_miners, CIVILIANS);
+        lock_set_prospectors(npc_miners, CIVILIANS);
+        return;
+    }
 
     // Clear the field: enemies and shots from the last trip must not survive it.
     SDL_memset(enemies, 0, sizeof(enemies));
@@ -359,6 +400,10 @@ static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceA
         if (input->menu_confirm) {
             switch (pause_selected) {
                 case PAUSE_RESUME: set_paused(0); break;
+                case PAUSE_HELM:
+                    if (can_leave_seat()) { set_paused(0); *action = SPACE_ACTION_ABOARD; }
+                    else set_paused(0);
+                    break;
                 case PAUSE_JOURNAL: reading_journal = 1; journal_open(); break;
                 case PAUSE_FLIGHT:
                     // Cycle the flight model in place. The attitude survives, so
@@ -393,7 +438,11 @@ static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceA
    their own is the pause menu. */
 SpaceAction update_space_passenger(const InputState* input) {
     SpaceAction action = SPACE_ACTION_NONE;
-    if (!update_pause_menu(NULL, input, &action)) combat_tick_at(SDL_GetTicks());   // fatigue and psi come back aboard
+    pause_passenger = 1;
+    if (!update_pause_menu(NULL, input, &action)) {
+        combat_tick_at(SDL_GetTicks());   // fatigue and psi come back aboard
+        if (input->toggle_view && can_leave_seat()) action = SPACE_ACTION_ABOARD;
+    }
     return action;
 }
 
@@ -401,8 +450,49 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     SpaceAction action = SPACE_ACTION_NONE;
     update_combat(player);
 
-    if (update_pause_menu(player, input, &action)) return action;
+    // Hull lost: something inside gives way (ship_wear.h).
+    {
+        ShipSystem broke;
+        int engines_were = ship_wear_online(SYS_ENGINES);
+        if (ship_wear_sync(&broke) && !player->destroyed) {
+            char line[80];
+            snprintf(line, sizeof(line), "Damage below decks: %s offline", ship_wear_system_name(broke));
+            say(line);
+        }
+        // The engines going: a kick as they cut, and nothing to stop the spin.
+        if (engines_were && !ship_wear_online(SYS_ENGINES) && !player->destroyed) {
+            player->rot.x += ((rand() % 200) - 100) / 100.0f * PLAYER_TURN_THRUST * 18.0f;
+            player->rot.y += ((rand() % 200) - 100) / 100.0f * PLAYER_TURN_THRUST * 18.0f;
+            player->rot.z += ((rand() % 200) - 100) / 100.0f * PLAYER_ROLL_THRUST * 12.0f;
+        }
+        if (!ship_wear_online(SYS_SENSORS)) lock_clear();
+    }
+    /* What is down takes its controls with it (ship_wear.h): engines, no
+       burn or turn at all; hardpoints, no trigger. Read from here on. */
+    InputState dead;
+    int engines = ship_wear_online(SYS_ENGINES), hardpoints = ship_wear_online(SYS_WEAPONS);
+    if (!engines || !hardpoints) {
+        dead = *input;
+        if (!engines) {
+            dead.pitch = dead.yaw = dead.roll = 0.0f;
+            dead.look_dx = dead.look_dy = 0.0f;
+            dead.fly_forward = dead.fly_strafe = dead.lift = dead.throttle = 0.0f;
+            dead.boost = dead.brake = 0;
+        }
+        if (!hardpoints) {
+            for (int k = 0; k < HARDPOINT_MAX; k++) {
+                if (input->hardpoint[k] && SDL_TICKS_PASSED(SDL_GetTicks(), said_until - 2600)) say("Hardpoints offline");
+                dead.hardpoint[k] = 0;
+            }
+        }
+        input = &dead;
+    }
+
+    pause_passenger = 0;
+    if (!unpiloted && update_pause_menu(player, input, &action)) return action;
     combat_tick_at(SDL_GetTicks());   // fatigue and psi come back while you fly
+    // V, or the right stick pressed in: up from the helm, to walk about inside.
+    if (!unpiloted && input->toggle_view && !player->destroyed && can_leave_seat()) return SPACE_ACTION_ABOARD;
 
     if (input->toggle_contracts) ui_toggle_contracts_panel();
     if (input->toggle_hold)      ui_toggle_hold_panel();
@@ -413,9 +503,14 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     int landing_here = fabsf(player->z) < CAVE_LAND_RANGE &&
                        cave_landing_here(player->x + player->width / 2.0f, player->y + player->height / 2.0f);
     int was_docking = docking_active();
-    if (docking_update(player) == DOCKING_DONE) {
+    if (versus) {   // out in the arena: nowhere to put in till the match is done
+        if (input->interact && (landing_here || docking_can_request(player) >= 0))
+            say("Mid-match: finish it (or forfeit) first");
+    } else if (docking_update(player) == DOCKING_DONE) {
         world.player.station = docking_port_done();
         action = SPACE_ACTION_REDOCK;
+    } else if (input->interact && !was_docking && !landing_here && docking_can_request(player) >= 0 && !engines) {
+        say("Engines offline: no approach without them");
     } else if (input->interact && !was_docking && !landing_here && docking_can_request(player) >= 0) {
         docking_request(player);
     } else if (input->interact && fabsf(player->z) < CAVE_LAND_RANGE &&
@@ -426,10 +521,17 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     /* Now and then the field turns up a hollow rock somewhere ahead -- if
        you have a scanner running to pick it out. Without one a hollow rock
        is just a rock: none are found, and one found before is lost track of. */
-    if (ship_aux_level(AUX_SCANNER) > 0) {
+    if (afar) {
+        // An online guest's flight, on the host: their game finds rocks for them (and says so in the world).
+    } else if (ship_aux_level(AUX_SCANNER) > 0) {
         if (cave_space_update(player->x + player->width / 2.0f, player->y + player->height / 2.0f,
                               player->vx, player->vy, SDL_GetTicks()))
+        {
             cave_found_until = SDL_GetTicks() + 4500;
+            comms_say(world.cave.cursed ? "SENSORS: HOLLOW ASTEROID - ALIEN ORGANISM, UNKNOWN BIOLOGY"
+                                        : "SENSORS: HOLLOW ASTEROID, SIGNS OF LIFE",
+                      world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 220, 232, 255, 255 });
+        }
     } else if (world.cave.active && !cave_anyone_inside()) {
         world.cave.active = 0;
     }
@@ -444,7 +546,7 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
        rate, and stops turning when you let go. */
     // How fast is the hull's own (ship_agility): the quickest turns at the full rates.
     float agility = ship_agility();
-    if (flight_is_newtonian()) {
+    if (flight_is_newtonian() || !engines) {   // no engines, no flight computer to stop the spin
         player_turn_newtonian(player, input->pitch, input->yaw, input->roll,
                               -input->look_dy * MOUSE_TORQUE, input->look_dx * MOUSE_TORQUE,
                               input->brake, agility);
@@ -467,8 +569,9 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     player->mining_manual = 0;   // set below only while the trigger is held
     player->mining_auto = ship_mining_is_automatic();
     player->mining_range = ship_mining_range();
-    player->mining_size = ship_module_size(MODULE_MINING_LASER);
+    player->mining_size = ship_mining_size();
 
+    if (!hardpoints) player->mining_auto = 0;   // nothing on the hardpoints works
     for (int i = 0; i < ship_hardpoint_count(); i++) {
         if (!ship->hardpoint[i].on) continue;
         int size = ship->hardpoint[i].size & 3;
@@ -507,9 +610,15 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
     // docks when there is a port to dock at, so it waits its turn then.
     traffic_put_hulls(&npc_miners[NPC_MAX_MINERS]);   // where the traffic is, for this frame's shooting
     lock_others_for(player);
-    if (input->target) lock_pick(player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
-    arms_fire(player, input, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT,
-              npc_miners, CIVILIANS, input->interact);
+    if (input->target && !ship_wear_online(SYS_SENSORS)) say("Sensors offline: no lock");
+    else if (input->target) lock_pick(player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT);
+    // Online, as a guest: the host's game fires them, and its shots come back in the field.
+    if (!mirror) {
+        arms_fire(player, input, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT,
+                  npc_miners, CIVILIANS, input->interact);
+        // The remote turret: its gunner's, or on its own (a hardpoint too: down with the rest).
+        if (hardpoints) arms_turret(player, projectiles, MAX_PROJECTILES, enemies, ENEMY_COUNT, npc_miners, CIVILIANS);
+    }
 
     // Thrust along the hull's own axes (binds.h has what drives each).
     float forward = input->fly_forward, strafe = input->fly_strafe, lift = input->lift;
@@ -523,8 +632,12 @@ SpaceAction update_space_mode(PlayerShip* player, const InputState* input) {
 
     // The thrusters fitted, against the hull's mass.
     player->thrust = ship_acceleration();
+    if (!engines) player->thrust = 0.0f;   // a panel aft is down: nothing burns
 
-    if (flight_is_newtonian())
+    /* Nobody at the helm, it is as if the stick were let go: with the flight
+       computer on it brakes to a stop (or holds what a throttle lever is set
+       to); off, the ship coasts on as it was going. */
+    if (flight_is_newtonian() || !engines)
         player_move_newtonian(player, forward, strafe, lift, input->boost, input->brake);
     else
         player_move_assisted(player, forward, strafe, lift, input->throttle, input->boost, input->brake);
@@ -764,23 +877,162 @@ static void draw_join(SDL_Renderer* r, TTF_Font* font) {
 /* Split screen: over the pilot's view, a passenger's own: their pause menu
    and what opens from it, or a line saying whose ship this is. Drawn in the
    passenger's session. */
+static int passenger_at_helm = 0;
+static int passenger_gunner = 0;   // ...and at its turret (space_mode_passenger_gunner)
+void space_mode_passenger_at_helm(int on) { passenger_at_helm = on; }
+
 void draw_space_passenger(SDL_Renderer* renderer, TTF_Font* font, int pilot) {
     cockpit_font = font;
+    if (pilot == session_current() && !passenger_gunner) {   // your own ship, from its passenger seat: its menus are drawn already
+        if (paused) return;
+        const char* line = "Passenger seat: nobody at the helm";
+        int tw = 0, th = 0;
+        TTF_SizeText(font, line, &tw, &th);
+        draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, 150, (SDL_Color){ 200, 220, 255, 255 }, 0);
+        return;
+    }
     if (paused && reading_journal)        { journal_draw(renderer, font); return; }
     if (paused && controls_menu_is_open()) { controls_menu_draw(renderer, font); return; }
     if (paused) {
         const char* pause_options[PAUSE_OPTION_COUNT];
         build_pause_options(pause_options);
-        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_NOTEPAD, ICON_ROCKET, ICON_SETTINGS,
-                                                              ICON_HELMET, ICON_EXIT };
+        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_BOOT, ICON_NOTEPAD, ICON_ROCKET,
+                                                              ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, pause_options, pause_icons, PAUSE_OPTION_COUNT, pause_selected);
         return;
     }
-    char line[48];
-    snprintf(line, sizeof(line), "Aboard player %d's ship", pilot + 1);
+    char line[96];
+    if (passenger_gunner) return;   // the turret's view says what it is
+    const char* name = (const char*)session_var_for(pilot, world.player.name);   // by name: online, the numbers differ game to game
+    if (name[0]) snprintf(line, sizeof(line), passenger_at_helm ? "Flying %.40s's ship" : "Aboard %.40s's ship", name);
+    else snprintf(line, sizeof(line), passenger_at_helm ? "Flying player %d's ship" : "Aboard player %d's ship", pilot + 1);
     int tw = 0, th = 0;
     TTF_SizeText(font, line, &tw, &th);
     draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, 150, (SDL_Color){ 200, 220, 255, 255 }, 0);
+}
+
+/* A gunner at the remote turret: the turret's own view, from its mount on
+   the spine, out down its aim -- no dash, its own sight, the hostiles
+   picked out, and a dial of the hemisphere it can reach with where it's
+   pointing on it. Drawn in the pilot's session (main.c). */
+void space_mode_passenger_gunner(int on) { passenger_gunner = on; }
+
+static TTF_Font* turret_small_font(void) {
+    static TTF_Font* f = NULL;
+    static int tried = 0;
+    if (!tried) { tried = 1; f = TTF_OpenFont("assets/fonts/VCR_OSD_MONO_1.001.ttf", 16); }
+    return f ? f : cockpit_font;
+}
+
+static void draw_ring(SDL_Renderer* r, int cx, int cy, int radius) {
+    for (int k = 0; k < 48; k++) {
+        float a0 = k / 48.0f * 6.2831853f, a1 = (k + 1) / 48.0f * 6.2831853f;
+        SDL_RenderDrawLine(r, cx + (int)(cosf(a0) * radius), cy + (int)(sinf(a0) * radius),
+                           cx + (int)(cosf(a1) * radius), cy + (int)(sinf(a1) * radius));
+    }
+}
+
+void space_mode_draw_turret_view(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font, Vec3 dir, Vec3 view_up, int k) {
+    cockpit_font = font;
+    Vec3 mid = v3(player->x + player->width / 2.0f, player->y + player->height / 2.0f, player->z);
+    Vec3 eye = v3add(mid, v3add(v3scale(player->up, player->height * 0.35f), v3scale(player->fwd, k ? -player->height * 0.3f : 0.0f)));   // its mount (arms.c)
+    // Its up: the gunner's own (main.c), squared to the aim.
+    Vec3 up = v3sub(view_up, v3scale(dir, v3dot(view_up, dir)));
+    if (v3len(up) < 1e-3f) up = v3sub(player->fwd, v3scale(dir, v3dot(player->fwd, dir)));
+    up = v3norm(up);
+    // camera_set_eye lifts the eye a little for the cockpit seat: here it is the muzzle itself.
+    eye = v3sub(eye, v3scale(up, CAMERA_EYE_UP));
+    camera_set_eye(eye.x, eye.y, eye.z, dir, up);
+    View3dScene scene = {
+        player, asteroids, ASTEROID_COUNT, enemies, ENEMY_COUNT, npc_miners, CIVILIANS,
+        fragments, FRAGMENT_MAX_COUNT, rovers, ROVER_MAX_DRONES, ship_rover_drones(),
+        projectiles, MAX_PROJECTILES, 0, 0, NULL, NULL, 0
+    };
+    const PlayerShip* others[FIELD_SHIPS];
+    int looks[FIELD_SHIPS], n = 0;
+    for (int i = 0; i < flying_count; i++)
+        if (flying[i] != player) { others[n] = flying[i]; looks[n] = flying_look[i]; n++; }
+    scene.others = others; scene.other_looks = looks; scene.other_count = n;
+    view3d_draw_world(renderer, &scene);
+    draw_hit_flash(renderer, SDL_GetTicks());
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    const SDL_Color AMBER = { 255, 190, 90, 255 }, RED = { 255, 90, 70, 255 }, DIMC = { 200, 170, 120, 200 };
+    int cx = VIEW_WIDTH / 2, cy = VIEW_HEIGHT / 2;
+
+    // The sight, dead centre: the turret turns, the view with it.
+    SDL_SetRenderDrawColor(renderer, AMBER.r, AMBER.g, AMBER.b, 230);
+    for (int k = 0; k < 2; k++) {
+        int o = 22 - k, g = 9;
+        SDL_RenderDrawLine(renderer, cx - o, cy - o, cx - o + g, cy - o); SDL_RenderDrawLine(renderer, cx - o, cy - o, cx - o, cy - o + g);
+        SDL_RenderDrawLine(renderer, cx + o, cy - o, cx + o - g, cy - o); SDL_RenderDrawLine(renderer, cx + o, cy - o, cx + o, cy - o + g);
+        SDL_RenderDrawLine(renderer, cx - o, cy + o, cx - o + g, cy + o); SDL_RenderDrawLine(renderer, cx - o, cy + o, cx - o, cy + o - g);
+        SDL_RenderDrawLine(renderer, cx + o, cy + o, cx + o - g, cy + o); SDL_RenderDrawLine(renderer, cx + o, cy + o, cx + o, cy + o - g);
+    }
+    SDL_Rect dot = { cx - 2, cy - 2, 4, 4 };
+    SDL_RenderFillRect(renderer, &dot);
+    SDL_RenderDrawLine(renderer, cx - 60, cy, cx - 34, cy);
+    SDL_RenderDrawLine(renderer, cx + 34, cy, cx + 60, cy);
+
+    // The hostiles in view, boxed in red, with how far.
+    TTF_Font* small = turret_small_font();
+    for (int j = 0; j < ENEMY_COUNT; j++) {
+        if (!enemies[j].alive) continue;
+        CameraProjection pr;
+        if (!camera_project(enemies[j].x, enemies[j].y, enemies[j].z, &pr)) continue;
+        if (pr.sx < -40 || pr.sx > VIEW_WIDTH + 40 || pr.sy < -40 || pr.sy > VIEW_HEIGHT + 40) continue;
+        int bx = (int)pr.sx, by = (int)pr.sy, h = 16;
+        SDL_SetRenderDrawColor(renderer, RED.r, RED.g, RED.b, 220);
+        SDL_Rect box = { bx - h, by - h, 2 * h, 2 * h };
+        SDL_RenderDrawRect(renderer, &box);
+        char d[16];
+        snprintf(d, sizeof(d), "%s", ui_distance(v3len(v3sub(v3(enemies[j].x, enemies[j].y, enemies[j].z), eye))));
+        draw_text(renderer, small, d, bx + h + 4, by - h, RED, 0);
+    }
+
+    // The hemisphere it reaches, seen from above the hull, nose up: the rim
+    // is the horizon, the middle straight up. Where it points is the dot.
+    int R = 74, gx = VIEW_WIDTH - R - 40, gy = VIEW_HEIGHT - R - 50;
+    SDL_Rect back = { gx - R - 14, gy - R - 30, 2 * R + 28, 2 * R + 44 };
+    SDL_SetRenderDrawColor(renderer, 10, 12, 16, 170);
+    SDL_RenderFillRect(renderer, &back);
+    SDL_SetRenderDrawColor(renderer, DIMC.r, DIMC.g, DIMC.b, DIMC.a);
+    draw_ring(renderer, gx, gy, R);
+    draw_ring(renderer, gx, gy, R / 2);   // 45 degrees up
+    SDL_RenderDrawLine(renderer, gx, gy - R, gx, gy + R);
+    SDL_RenderDrawLine(renderer, gx - R, gy, gx + R, gy);
+    // The nose, at the top of the dial.
+    SDL_RenderDrawLine(renderer, gx - 6, gy - R - 2, gx, gy - R - 10);
+    SDL_RenderDrawLine(renderer, gx + 6, gy - R - 2, gx, gy - R - 10);
+    Vec3 hull_right = v3cross(player->up, player->fwd);
+    float ax = v3dot(dir, hull_right), ay = v3dot(dir, player->fwd), az = v3dot(dir, player->up);
+    // Equal angles out from the top: how far down from straight up, as a share of 90 degrees.
+    float down = acosf(az < -1.0f ? -1.0f : az > 1.0f ? 1.0f : az) / 1.5707963f;
+    float flat = sqrtf(ax * ax + ay * ay);
+    float px = flat > 1e-4f ? ax / flat : 0.0f, py = flat > 1e-4f ? ay / flat : 0.0f;
+    int ddx = gx + (int)(px * down * R), ddy = gy - (int)(py * down * R);
+    SDL_SetRenderDrawColor(renderer, AMBER.r, AMBER.g, AMBER.b, 255);
+    SDL_Rect aim = { ddx - 4, ddy - 4, 8, 8 };
+    SDL_RenderFillRect(renderer, &aim);
+    char line[64];
+    snprintf(line, sizeof(line), "ELEV %2.0f", 90.0f - down * 90.0f);
+    draw_text(renderer, small, line, gx - R - 6, gy - R - 26, AMBER, 0);
+
+    // What's in it, what's left of the hull, and how to work it.
+    const Fitted* g = ship_turret_gun(k);
+    if (ship_turret_count() > 1) snprintf(line, sizeof(line), "TURRET %d  %s", k + 1, g ? module_name((ModuleType)g->type) : "empty");
+    else snprintf(line, sizeof(line), "TURRET  %s", g ? module_name((ModuleType)g->type) : "empty");
+    draw_text(renderer, font, line, 40, 40, AMBER, 0);
+    if (ship_max_hull() > 0) {
+        snprintf(line, sizeof(line), "HULL %d%%", ship_hull() * 100 / ship_max_hull());
+        draw_text(renderer, small, line, 40, 76, ship_hull() * 4 < ship_max_hull() ? RED : DIMC, 0);
+    }
+    if (!paused) {
+        const char* hint = "Stick aims, trigger fires. Leave the helm key gets you up.";
+        int tw = 0, th = 0;
+        TTF_SizeText(small, hint, &tw, &th);
+        draw_text(renderer, small, hint, (VIEW_WIDTH - tw) / 2, VIEW_HEIGHT - 44, DIMC, 0);
+    }
 }
 
 /* The frame as it stands after update_space_mode: drawn on its own, so it can
@@ -809,8 +1061,8 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
         draw_player_status(renderer, player, SDL_GetTicks());
         const char* pause_options[PAUSE_OPTION_COUNT];
         build_pause_options(pause_options);
-        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_NOTEPAD, ICON_ROCKET, ICON_SETTINGS,
-                                                              ICON_HELMET, ICON_EXIT };
+        static const Icon pause_icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_BOOT, ICON_NOTEPAD, ICON_ROCKET,
+                                                              ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, pause_options, pause_icons, PAUSE_OPTION_COUNT, pause_selected);
         return;
     }
@@ -825,27 +1077,13 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
     // No boxes on the glass: what they said is on the dash's screens now
     // (cockpit.c), and what is out there is marked where it is.
     draw_player_status(renderer, player, now);
+    // What has been said to you out here, top left (comms.h).
+    if (!player->destroyed) comms_draw(renderer);
     draw_station_marker(renderer, font, player);
     arms_draw_sensors(renderer, font, player, enemies, ENEMY_COUNT);
     arms_draw_bar(renderer, font);
 
-    if (!SDL_TICKS_PASSED(SDL_GetTicks(), cave_found_until)) {
-        const char* line = world.cave.cursed ? "SENSORS: HOLLOW ASTEROID - ALIEN ORGANISM, UNKNOWN BIOLOGY"
-                                             : "SENSORS: HOLLOW ASTEROID, SIGNS OF LIFE";
-        int tw = 0, th = 0;
-        TTF_SizeText(font, line, &tw, &th);
-        draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, VIEW_HEIGHT / 4 - 40,
-                  world.cave.cursed ? (SDL_Color){ 200, 120, 255, 255 } : (SDL_Color){ 220, 232, 255, 255 }, 0);
-    }
-
-    if (recovered >= 0 && !SDL_TICKS_PASSED(SDL_GetTicks(), recovered_until)) {
-        char line[96];
-        snprintf(line, sizeof(line), "RECOVERED: %s", artifact_def(recovered)->name);
-        int tw = 0, th = 0;
-        TTF_SizeText(font, line, &tw, &th);
-        draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, VIEW_HEIGHT / 4,
-                  (SDL_Color){ 255, 215, 120, 255 }, 0);
-    }
+    // (What used to be said across the middle of the canopy is in the comms panel now.)
 }
 
 /* Split screen: one player's flight -- their pause menu, notes on screen, combat nearby, gun timers, the stars round them. The field itself (rocks, ships, shots, fragments, drones) is everyone's (session.h). */
@@ -853,8 +1091,48 @@ SESSION_STATE(space_mode,
     SESSION_VAR(stars) SESSION_VAR(streak_stars) SESSION_VAR(paused)
     SESSION_VAR(pause_started_at) SESSION_VAR(pause_selected) SESSION_VAR(reading_journal)
     SESSION_VAR(pause_flight_label) SESSION_VAR(cave_found_until) SESSION_VAR(recovered)
-    SESSION_VAR(recovered_until) SESSION_VAR(in_combat) SESSION_VAR(combat_seen_at)
+    SESSION_VAR(recovered_until) SESSION_VAR(said_line) SESSION_VAR(said_until) SESSION_VAR(in_combat) SESSION_VAR(combat_seen_at)
     SESSION_VAR(burst_end) SESSION_VAR(ready_at)
     SESSION_VAR(joining) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
     SESSION_VAR(join_requested)
     SESSION_VAR(rovers) SESSION_VAR(last_enemy_spawn_time) SESSION_VAR(last_police_spawn_time))
+
+/* ---- online (online.c) ---- */
+
+void space_mode_set_mirror(int on) { mirror = on; if (on) field_live = 0; }
+
+void space_mode_tables(SpaceTables* t) {
+    t->rocks = asteroids;     t->rock_count = ASTEROID_COUNT;
+    t->enemies = enemies;     t->enemy_count = ENEMY_COUNT;
+    t->shots = projectiles;   t->shot_count = MAX_PROJECTILES;
+    t->frags = fragments;     t->frag_count = FRAGMENT_MAX_COUNT;
+    t->npcs = npc_miners;     t->npc_count = CIVILIANS;
+}
+
+/* A guest's frame out there: everyone else's ships for drawing (yours
+   first), and the field drifting on till the host's next word. */
+void space_mode_mirror_tick(PlayerShip* mine, PlayerShip* const others[], const int looks[], const int who[], int n) {
+    if (!mirror) return;
+    if (n > FIELD_SHIPS - 1) n = FIELD_SHIPS - 1;
+    flying[0] = mine;
+    flying_who[0] = session_current();
+    flying_look[0] = ship_is_owned() ? ship_look_of(ship_get()) : -1;
+    for (int i = 0; i < n; i++) {
+        flying[i + 1] = others[i];
+        flying_who[i + 1] = who[i];
+        flying_look[i + 1] = looks[i];
+    }
+    flying_count = n + 1;
+    float fx = mine->x + mine->width / 2.0f, fy = mine->y + mine->height / 2.0f, fz = mine->z;
+    update_asteroids(asteroids, ASTEROID_COUNT, fx, fy, fz);
+    update_projectiles(projectiles, MAX_PROJECTILES, fx, fy, fz);
+    for (int i = 0; i < ENEMY_COUNT; i++)
+        if (enemies[i].alive) { enemies[i].x += enemies[i].vx; enemies[i].y += enemies[i].vy; enemies[i].z += enemies[i].vz; }
+    for (int i = 0; i < CIVILIANS; i++)
+        if (npc_miners[i].alive) { npc_miners[i].x += npc_miners[i].vx; npc_miners[i].y += npc_miners[i].vy; npc_miners[i].z += npc_miners[i].vz; }
+    for (int i = 0; i < FRAGMENT_MAX_COUNT; i++)
+        if (fragments[i].alive) { fragments[i].x += fragments[i].vx; fragments[i].y += fragments[i].vy; fragments[i].z += fragments[i].vz; }
+    for (int i = 0; i < ENEMY_COUNT; i++)
+        if (enemies[i].alive)
+            track_jets(enemies[i].vx, enemies[i].vy, enemies[i].angle, enemies[i].jet_last, enemies[i].jet);
+}

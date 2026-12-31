@@ -42,6 +42,7 @@ const char* lock_civilian(void) {
 }
 
 void lock_clear(void) { kind = LOCK_NONE; locked = -1; }
+void lock_set_player(int who) { kind = LOCK_PLAYER; locked = who; }
 
 /* The other players' ships (session.h's numbering in `who`): shared, set
    by space mode for whoever is about to pick or draw. */

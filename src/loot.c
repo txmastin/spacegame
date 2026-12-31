@@ -244,3 +244,24 @@ int loot_search_body(int body, char* said, int size) {
     if (b->count == 0) b->live = 0;
     return took;
 }
+
+/* ---- online (online.c): the floor's things, as tables ---- */
+
+void* loot_drop_table(size_t* elem, int* count) { *elem = sizeof(Drop); *count = LOOT_MAX; return drops; }
+void* loot_body_table(size_t* elem, int* count) { *elem = sizeof(Body); *count = BODY_MAX; return bodies; }
+
+/* What only matters to whoever stands there (said once, not picked up till
+   they step off): kept as this game has it when the host's table comes in. */
+void loot_keep_own(const void* was) {
+    const Drop* w = was;
+    for (int i = 0; i < LOOT_MAX; i++) {
+        if (!drops[i].live || !w[i].live || drops[i].map != w[i].map || drops[i].x != w[i].x || drops[i].y != w[i].y) continue;
+        drops[i].refused = w[i].refused;
+        drops[i].wait = w[i].wait;
+    }
+}
+void loot_clear_own(int i) {
+    if (i < 0 || i >= LOOT_MAX) return;
+    drops[i].refused = 0;
+    drops[i].wait = 0;
+}

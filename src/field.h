@@ -9,7 +9,7 @@
 
    With one ship this is the game as it always was. */
 
-#define FIELD_SHIPS 2
+#define FIELD_SHIPS 4   // everyone: the couch pair and the online guests (session.h)
 
 // Every ship out there this frame: where (its middle), and whose.
 void field_set_ships(const float pos[][3], const int who[], int n);

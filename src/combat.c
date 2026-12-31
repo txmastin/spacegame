@@ -64,6 +64,7 @@ typedef struct {
     // Poison cloud: one at a time, hanging where it was cast.
     float   cloud_x, cloud_y, cloud_left, cloud_tick;
     int     cloud_by, cloud_power;
+    int     serial;              // which fight this is, for good (a mirror's: not taken twice)
 } Fight;
 
 #define FIGHTS SESSION_PLAYERS   // one each at most
@@ -76,6 +77,14 @@ static int   credits_won = 0;   // theirs: what their kills paid, this fight
 static int   pay_percent = 100;   // what a kill pays here, against a foe's own range
 static int   effect_serial = 0;
 static unsigned combat_frame_count = 0;
+/* Online (online.c). A guest's game mirrors the host's fights: what it does
+   in one is asked of the host (requests), and only its own walking is its
+   own. On the host, `serving` is set while a guest's request is carried out. */
+static int mirror = 0, serving = 0;
+static CombatRequest requests[16];
+static int request_count = 0;
+static int fight_serials = 0, finished_serial = -1;
+static float smooth_x[FIGHTS][COMBATANT_MAX], smooth_y[FIGHTS][COMBATANT_MAX];   // where the others are drawn
 // Theirs, walking about: what fatigue and psi they have now; -1 full.
 static float pool_fatigue = -1.0f, pool_psi = -1.0f;
 static float pool_run_part = 0.0f;   // fatigue running has spent walking about, short of a point
@@ -149,6 +158,22 @@ static void say(const Fighter* f, const char* text, unsigned char r, unsigned ch
 }
 
 static int up(const Fighter* f) { return f->down == DOWN_NOT && !f->gone; }
+
+// A guest's game: something done in a fight, for the host to carry out.
+static void ask(int kind, int arg, int foe) {
+    if (request_count >= (int)(sizeof(requests) / sizeof(requests[0]))) return;
+    CombatRequest* q = &requests[request_count++];
+    memset(q, 0, sizeof(*q));
+    q->kind = kind;
+    q->arg = arg;
+    q->foe = foe;
+    if (F->active) {
+        const Fighter* me = &F->fighters[me_index()];
+        q->x = me->px; q->y = me->py;
+        q->aim = me->aim; q->aiming = me->aiming;
+        q->facing = me->facing;
+    }
+}
 
 static int tile_of(float v) { return (int)floorf(v + 0.5f); }
 static float dist_f(float ax, float ay, float bx, float by) { return hypotf(bx - ax, by - ay); }
@@ -490,7 +515,13 @@ static float player_attack_seconds(void) {
 }
 
 static void add_player(float x, float y, Facing facing) {
-    Fighter* f = &F->fighters[F->fighter_count++];
+    /* Back into a fight you got away from (the other player still in it):
+       your old place in it, not a second one -- with two, you'd be the
+       first, the one gone, and stand there frozen. */
+    Fighter* f = NULL;
+    for (int i = 0; i < F->fighter_count && !f; i++)
+        if (F->fighters[i].foe == -1 - session_current()) f = &F->fighters[i];
+    if (!f) f = &F->fighters[F->fighter_count++];
     memset(f, 0, sizeof(*f));
     f->foe = -1 - session_current();   // which player
     f->px = x; f->py = y;
@@ -597,6 +628,7 @@ static int begin(int first, float x, float y, Facing facing, int yours) {
     my_result = COMBAT_NONE;
     memset(F, 0, sizeof(*F));
     F->map = station;
+    F->serial = ++fight_serials;
     credits_won = 0;
     loot_fight_begins();
     add_player(x, y, facing);
@@ -625,7 +657,7 @@ static int begin(int first, float x, float y, Facing facing, int yours) {
 #define SENSE_CLOSE 0.9f    // tiles: closer than this it knows you are there, whichever way
 
 int combat_try_start(float x, float y, Facing facing) {
-    if (F->active) return 0;
+    if (F->active || mirror) return 0;
     int station = station_map_current();
     if (join_nearby(x, y, facing)) return 1;
 
@@ -652,6 +684,7 @@ int combat_try_start(float x, float y, Facing facing) {
 }
 
 int combat_start_with(int foe, float x, float y, Facing facing) {
+    if (mirror) return 0;   // the host starts it (combat_ask_start)
     if (F->active) return 0;
     if (join_nearby(x, y, facing)) return 1;
     if (foe < 0 || foe >= foe_count() || !foe_get(foe)->alive || foe_fighting(foe)) return 0;
@@ -693,6 +726,7 @@ int combat_anyone_fighting(void) {
 
 void combat_end(void) {
     if (!F->active) { my_fight = -1; my_result = COMBAT_NONE; return; }
+    if (mirror) finished_serial = F->serial;   // done with: the host's last word on it isn't taken again
     Fighter* me = &F->fighters[ME];
     int health = me->health > 0 ? me->health : 0;
     // Down, but the other player won it: they get you on your feet.
@@ -1036,12 +1070,6 @@ static void cast_lands(int ai, int ti, Ability ab) {
         a->facing = facing_toward_f(a->px, a->py, t->px, t->py);
     }
 
-    if (frand() < ability_fizzle_chance(ab)) {
-        a->psi -= (cost + 1) / 2;
-        say(a, "fizzle", 170, 170, 200);
-        event(FX_FIZZLE, a, NULL, -1);
-        return;
-    }
     a->psi -= cost;
     if (a->psi < 0) a->psi = 0;
     int power = ability_roll(ab);
@@ -1513,6 +1541,7 @@ static void technique_on(Technique tech, Fighter* a, Fighter* t) {
 
 void combat_player_technique(Technique tech) {
     if (combat_can_use(tech) != TECH_OK) return;
+    if (mirror) { ask(COMBAT_ASK_TECH, tech, -1); F->fighters[ME].cooldown = F->fighters[ME].attack_seconds; return; }
     Fighter* a = &F->fighters[ME];
     const TechniqueDef* d = technique_def(tech);
     int hit[COMBATANT_MAX], n = 0;
@@ -1569,6 +1598,7 @@ void combat_player_technique(Technique tech) {
 
 void combat_player_choose(int open) {
     if (!F->active) return;
+    if (mirror) ask(COMBAT_ASK_CHOOSE, open, -1);
     Fighter* y = &F->fighters[ME];
     if (open && y->state == FIGHTER_IDLE && up(y)) { y->state = FIGHTER_CHOOSING; y->mx = y->my = 0.0f; y->run = 0; }
     else if (!open && y->state == FIGHTER_CHOOSING) y->state = FIGHTER_IDLE;
@@ -1621,7 +1651,9 @@ int combat_eat_walking(Food f, char* said, int size) {
 void combat_player_eat(Food f) {
     Fighter* y = &F->fighters[ME];
     // From the list (time stood still for it), or straight off a quick slot when free.
-    if (!F->active || (y->state != FIGHTER_CHOOSING && !combat_player_free()) || !combat_food_helps(f) || !food_take(f)) return;
+    if (!F->active || (y->state != FIGHTER_CHOOSING && !combat_player_free()) || !combat_food_helps(f)) return;
+    if (mirror) { if (food_take(f)) ask(COMBAT_ASK_EAT, f, -1); return; }   // gone from your pack now; the rest is the host's
+    if (!serving && !food_take(f)) return;   // a guest's: they took it from their own pack
     const FoodDef* d = food_def(f);
     int hp  = top_up(&y->health,  y->health_max,  d->health);
     int fat = top_up(&y->fatigue, y->fatigue_max, d->fatigue);
@@ -1742,7 +1774,7 @@ static void player_move(int i, float dt) {
     keep_apart(f);
     if (f->aiming) f->facing = combat_facing_of_angle(f->aim);
     f->x = tile_of(f->px); f->y = tile_of(f->py);
-    if (f->walking && F->pending == COMBAT_NONE && far_from_everyone(i)) player_got_away(i, 0.2f);   // not once it is decided
+    if (!mirror && f->walking && F->pending == COMBAT_NONE && far_from_everyone(i)) player_got_away(i, 0.2f);   // not once it is decided
 }
 
 /* ---- the foes ---- */
@@ -1942,8 +1974,10 @@ int combat_cloud(float* x, float* y) {
 
 void combat_frame(void) { combat_frame_count++; }
 
+static void mirror_update(float dt);
 void combat_update(float dt) {
     if (!F->active) return;
+    if (mirror) { mirror_update(dt); return; }
     // Split screen: a fight the two of you are in moves on once a frame.
     unsigned me = (unsigned)session_current();
     if (combat_frame_count && F->updated_frame == combat_frame_count && F->updated_by != me) return;
@@ -2053,6 +2087,7 @@ void combat_player_attack(void) {
     // Just about ready: it goes as soon as it can. Walking doesn't matter.
     if (busy(f)) return;
     if (f->cooldown > 0.0f) { if (f->cooldown < 0.15f) f->queued = 1; return; }
+    if (mirror) { ask(COMBAT_ASK_ATTACK, 0, -1); f->cooldown = f->attack_seconds; return; }
     player_strike(f);
 }
 
@@ -2070,6 +2105,7 @@ int combat_same_fight(int who) {
 
 CastCheck combat_can_cast(Ability a) {
     if (!ability_known(a)) return CAST_UNKNOWN;
+    if (!ability_skilled(a)) return CAST_UNSKILLED;
     if (!combat_player_free() || F->fighters[ME].cooldown > 0.0f) return CAST_USED;
     if (F->fighters[ME].psi < ability_cost(a)) return CAST_NO_PSI;
     if ((a == ABILITY_MEND || a == ABILITY_RESTORE || a == ABILITY_REGENERATE) &&
@@ -2080,6 +2116,7 @@ CastCheck combat_can_cast(Ability a) {
 // At once, the way you aim, walking or not.
 void combat_player_cast(Ability a) {
     if (combat_can_cast(a) != CAST_OK) return;
+    if (mirror) { ask(COMBAT_ASK_CAST, a, -1); F->fighters[ME].cooldown = F->fighters[ME].attack_seconds; return; }
     if (!ability_winds_up(a)) { combat_player_cast_now(a); return; }   // no wind-up: it goes now
     Fighter* me = &F->fighters[ME];
     me->cooldown = me->attack_seconds;
@@ -2092,6 +2129,7 @@ void combat_player_cast(Ability a) {
 
 void combat_player_cast_now(Ability a) {
     if (combat_can_cast(a) != CAST_OK) return;
+    if (mirror) { ask(COMBAT_ASK_CAST_NOW, a, -1); F->fighters[ME].cooldown = F->fighters[ME].attack_seconds; return; }
     int i = ME;
     Fighter* me = &F->fighters[i];
     me->cooldown = me->attack_seconds;
@@ -2128,3 +2166,195 @@ SESSION_STATE(combat,
     SESSION_VAR(my_fight) SESSION_VAR(my_result) SESSION_VAR(credits_won) SESSION_VAR(pay_percent)
     SESSION_VAR(foe_health_percent)
     SESSION_VAR(pool_fatigue) SESSION_VAR(pool_psi) SESSION_VAR(pool_run_part) SESSION_VAR(pool_ran) SESSION_VAR(pool_tick_at))
+
+/* ---- online (online.c) ---- */
+
+void combat_set_mirror(int on) {
+    mirror = on;
+    request_count = 0;
+    if (!on) return;
+    memset(fights, 0, sizeof(fights));
+}
+int combat_mirror(void) { return mirror; }
+
+int combat_take_request(CombatRequest* out) {
+    if (request_count == 0) return 0;
+    *out = requests[0];
+    memmove(requests, requests + 1, sizeof(requests[0]) * (size_t)(--request_count));
+    return 1;
+}
+
+// A mirror moves on: the effects age, you walk, and the others ease toward where the host has them.
+static void mirror_update(float dt) {
+    for (int i = 0; i < F->effect_count; ) {
+        F->effects[i].age += dt;
+        if (F->effects[i].age >= F->effects[i].life) {
+            memmove(&F->effects[i], &F->effects[i + 1], sizeof(Effect) * (size_t)(F->effect_count - i - 1));
+            F->effect_count--;
+        } else i++;
+    }
+    int me = ME;
+    if (F->pending == COMBAT_NONE && up(&F->fighters[me])) player_move(me, dt);
+    if (F->fighters[me].cooldown > 0.0f) F->fighters[me].cooldown -= dt;
+}
+
+// Every mirrored fight's others, eased toward the host's latest (once a frame, from main's loop via online.c).
+void combat_mirror_smooth(float dt) {
+    if (!mirror) return;
+    float k = dt * 18.0f;
+    if (k > 1.0f) k = 1.0f;
+    int mine = my_fight;
+    for (int g = 0; g < FIGHTS; g++) {
+        if (!fights[g].active) continue;
+        for (int i = 0; i < fights[g].fighter_count; i++) {
+            Fighter* f = &fights[g].fighters[i];
+            if (g == mine && f->foe == -1) continue;   // yours: your own
+            float tx = smooth_x[g][i], ty = smooth_y[g][i];
+            if (hypotf(tx - f->px, ty - f->py) > 2.5f) { f->px = tx; f->py = ty; }   // a blink, a shove
+            else { f->px += (tx - f->px) * k; f->py += (ty - f->py) * k; }
+        }
+    }
+}
+
+size_t combat_fight_size(void) { return sizeof(Fight); }
+
+int combat_fight_get(int k, void* out) {
+    if (k < 0 || k >= FIGHTS || !fights[k].active) return 0;
+    memcpy(out, &fights[k], sizeof(Fight));
+    return 1;
+}
+
+int combat_fight_map(int k) { return k >= 0 && k < FIGHTS && fights[k].active ? fights[k].map : -1; }
+
+int combat_fight_of(int who) { return *(int*)session_var_for(who, &my_fight); }
+
+void combat_outcome_of(int who, int* result, int* credits) {
+    *result = *(CombatResult*)session_var_for(who, &my_result);
+    *credits = *(int*)session_var_for(who, &credits_won);
+}
+
+/* A guest's game: fight k as the host has it now. `session_of[seat]` is each
+   host seat's session here (the guest's own is 0). `mine`: this is theirs,
+   with their own outcome and pay. Your own walking stays your own. */
+void combat_mirror_take(int k, const void* blob, const int* session_of, int mine, int result, int credits) {
+    if (k < 0 || k >= FIGHTS) return;
+    Fight* g = &fights[k];
+    Fight in;
+    memcpy(&in, blob, sizeof(in));
+    if (in.fighter_count < 0 || in.fighter_count > COMBATANT_MAX || in.effect_count < 0 || in.effect_count > EFFECT_MAX) return;
+    for (int i = 0; i < in.fighter_count; i++) {
+        Fighter* f = &in.fighters[i];
+        if (f->foe < 0) {
+            int seat = -1 - f->foe;
+            f->foe = seat >= 0 && seat < SESSION_PLAYERS ? -1 - session_of[seat] : -99;
+        }
+    }
+    // Where everyone is drawn now, held; what came in, eased toward.
+    int was_active = g->active;
+    for (int i = 0; i < in.fighter_count; i++) {
+        smooth_x[k][i] = in.fighters[i].px;
+        smooth_y[k][i] = in.fighters[i].py;
+        if (was_active && i < g->fighter_count && g->fighters[i].foe == in.fighters[i].foe) {
+            in.fighters[i].px = g->fighters[i].px;
+            in.fighters[i].py = g->fighters[i].py;
+        }
+    }
+    if (mine && in.serial == finished_serial) mine = 0;   // over for you here already
+    if (mine) {
+        int me = -1;
+        for (int i = 0; i < in.fighter_count; i++) if (in.fighters[i].foe == -1) me = i;
+        if (me >= 0 && was_active && my_fight == k) {
+            const Fighter* o = NULL;
+            for (int i = 0; i < g->fighter_count; i++) if (g->fighters[i].foe == -1) o = &g->fighters[i];
+            if (o) {
+                Fighter* f = &in.fighters[me];
+                f->px = o->px; f->py = o->py; f->x = o->x; f->y = o->y;
+                f->facing = o->facing;
+                f->mx = o->mx; f->my = o->my; f->run = o->run;
+                f->aim = o->aim; f->aiming = o->aiming;
+                f->walking = o->walking; f->running = o->running;
+                f->walked = o->walked; f->run_part = o->run_part;
+                if (o->cooldown > f->cooldown) f->cooldown = o->cooldown;   // pressed here, not yet there
+                if (o->state == FIGHTER_CHOOSING && f->state == FIGHTER_IDLE) f->state = FIGHTER_CHOOSING;
+            }
+        }
+        my_fight = k;
+        my_result = (CombatResult)result;
+        credits_won = credits;
+    }
+    *g = in;
+}
+
+// Fight k is over on the host, or this player out of it: let it go.
+void combat_mirror_drop(int k) {
+    if (k < 0 || k >= FIGHTS) return;
+    if (my_fight == k) return;   // yours ends through its result (combat_end)
+    fights[k].active = 0;
+}
+
+// The host: a guest's own fighter where their game has them.
+void combat_place_me(float x, float y, int facing) {
+    if (!F->active) return;
+    Fighter* f = &F->fighters[ME];
+    if (!up(f)) return;
+    if (f->sliding) return;   // being shoved: the host's
+    float went = hypotf(x - f->px, y - f->py);
+    f->px = x; f->py = y;
+    f->x = tile_of(x); f->y = tile_of(y);
+    if (!f->aiming) f->facing = (Facing)facing;
+    f->mx = f->my = 0.0f;
+    f->walking = went > 1e-3f;
+    f->walked += went;
+    while (f->walked >= 1.0f) { f->walked -= 1.0f; walked_under_fire(f); }
+    if (f->walking && F->pending == COMBAT_NONE && far_from_everyone(ME)) player_got_away(ME, 0.2f);
+}
+
+void combat_serving(int on) { serving = on; }
+
+/* Whoever of any fight on the current map is foe `foe`, for drawing a fight
+   you aren't in. NULL if it is in none. */
+const Fighter* combat_fighter_of_foe_any(int foe) {
+    int map = station_map_current();
+    if (my_fight >= 0 && fights[my_fight].active) {
+        int i = fighter_of_foe_in(foe);
+        if (i >= 0) return &F->fighters[i];
+    }
+    for (int g = 0; g < FIGHTS; g++) {
+        if (!fights[g].active || fights[g].map != map) continue;
+        for (int i = 0; i < fights[g].fighter_count; i++)
+            if (fights[g].fighters[i].foe == foe && !fights[g].fighters[i].gone) return &fights[g].fighters[i];
+    }
+    return NULL;
+}
+
+// A guest's game: a fight to be started by the host on `foe`, opened with `then` (a COMBAT_ASK_ kind) and its arg.
+void combat_ask_start(int foe, float x, float y, int facing, int then, int then_arg) {
+    if (!mirror || F->active) return;
+    ask(COMBAT_ASK_START, then, foe);
+    CombatRequest* q = &requests[request_count - 1];
+    q->arg2 = then_arg;
+    q->x = x; q->y = y;
+    q->facing = facing;
+}
+
+// Fatigue and psi walking about, as they are now (online.c: a guest's, for the host).
+void combat_get_pools(float* fatigue, float* psi) {
+    pools_settle();
+    *fatigue = pool_fatigue;
+    *psi = pool_psi;
+}
+void combat_set_pools(float fatigue, float psi) {
+    if (F->active) return;   // a fight keeps its own
+    pool_fatigue = fatigue;
+    pool_psi = psi;
+    pools_settle();
+}
+
+// Whether a fight as the host sent it has host seat `seat` in it, still fighting.
+int combat_blob_holds(const void* blob, int seat) {
+    Fight g;
+    memcpy(&g, blob, sizeof(g));
+    for (int i = 0; i < g.fighter_count && i < COMBATANT_MAX; i++)
+        if (g.fighters[i].foe == -1 - seat && !g.fighters[i].gone) return 1;
+    return 0;
+}

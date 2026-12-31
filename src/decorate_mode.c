@@ -9,6 +9,8 @@
 #include "people.h"
 #include "clock.h"
 #include "world.h"
+#include "input.h"
+#include "pad_mouse.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -759,6 +761,18 @@ void decorate_mode_update(void) {
     if (keys[SDL_SCANCODE_RIGHT] || (!typing && keys[SDL_SCANCODE_D])) vx += 1;
     if (keys[SDL_SCANCODE_UP]    || (!typing && keys[SDL_SCANCODE_W])) vy -= 1;
     if (keys[SDL_SCANCODE_DOWN]  || (!typing && keys[SDL_SCANCODE_S])) vy += 1;
+    /* A controller: the left stick is the mouse and A its button, the right
+       stick pans. B backs out, X removes, Y mirrors, LB turns, RB copies,
+       Back opens the pieces, the d-pad scrolls them (up, down) and swaps
+       (left, right), Start leaves (F2). */
+    static const PadMouseKeys PAD = { .b = SDLK_ESCAPE, .x = SDLK_DELETE, .y = SDLK_m, .lb = SDLK_r, .rb = SDLK_c,
+                                      .back = SDLK_TAB, .start = SDLK_F2, .left = SDLK_LEFTBRACKET, .right = SDLK_RIGHTBRACKET };
+    pad_mouse_update(&PAD);
+    {
+        float px, py;
+        pad_mouse_pan(&px, &py);
+        vx += px; vy += py;
+    }
     float speed = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 2400.0f : 1000.0f;
     cam_x += vx * speed * dt;
     cam_y += vy * speed * dt;
@@ -918,10 +932,17 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
 
     // Down the bottom: the keys.
     fill(r, (SDL_Rect){ 0, VIEW_HEIGHT - 88, VIEW_WIDTH, 88 }, 0, 0, 0, 190);
-    draw_text(r, font, "Click pick   Drag move (people too; Alt: whole tiles)   M mirror   R turn   [ ] swap   "
-                       "C copy   Del remove   Tab pieces", 40, VIEW_HEIGHT - 80, dim, 0);
-    draw_text(r, font, "Right-drag / WASD pan   Ctrl+Z undo   Ctrl+S save as this station's default   "
-                       "F2 back to the game", 40, VIEW_HEIGHT - 48, dim, 0);
+    if (input_controller_connected()) {
+        draw_text(r, font, "Left stick cursor   A pick / hold to drag   Y mirror   LB turn   RB copy   X remove   "
+                           "D-pad < > swap, up/down scroll   Back pieces", 40, VIEW_HEIGHT - 80, dim, 0);
+        draw_text(r, font, "Right stick pan   B cancel   Ctrl+Z undo   Ctrl+S save as this station's default   "
+                           "Start back to the game", 40, VIEW_HEIGHT - 48, dim, 0);
+    } else {
+        draw_text(r, font, "Click pick   Drag move (people too; Alt: whole tiles)   M mirror   R turn   [ ] swap   "
+                           "C copy   Del remove   Tab pieces", 40, VIEW_HEIGHT - 80, dim, 0);
+        draw_text(r, font, "Right-drag / WASD pan   Ctrl+Z undo   Ctrl+S save as this station's default   "
+                           "F2 back to the game", 40, VIEW_HEIGHT - 48, dim, 0);
+    }
 
     if (message[0] && !SDL_TICKS_PASSED(SDL_GetTicks(), message_until)) {
         int w = 0, h = 0;
@@ -930,4 +951,5 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
         fill(r, box, 0, 0, 0, 200);
         draw_text(r, font, message, box.x + 20, box.y + 8, white, 0);
     }
+    pad_mouse_draw(r);
 }

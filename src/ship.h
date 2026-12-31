@@ -57,6 +57,12 @@ typedef enum {
     AUX_CHAFF,             // a cloud that throws their aim off
     AUX_OVERDRIVE,         // every gun fires faster for a while
     AUX_BARRIER,           // nothing gets through for a moment
+    /* A remote turret: a mount of its own for any hardpoint weapon (ship.c
+       keeps what is in it, a slot after the auxiliaries). A gunner in the
+       passenger chair aims it (one turret to a chair); with nobody there it picks the nearest
+       hostile itself, at a shot a second. A mining laser on it cuts rock on
+       its own, as the Auto-Miner does. */
+    AUX_TURRET,
     AUX_COUNT
 } AuxType;
 
@@ -67,7 +73,9 @@ typedef enum { SIZE_NONE, SIZE_S, SIZE_M, SIZE_L, SIZE_COUNT } PartSize;
 
 /* What a slot takes. Every hull has one power slot (its middle) and one
    thruster slot (its stern), both of the hull's core size. */
-typedef enum { SLOT_HARDPOINT, SLOT_AUX, SLOT_POWER, SLOT_THRUSTER, SLOT_COMPUTER, SLOT_CLASS_COUNT } SlotClass;
+typedef enum { SLOT_HARDPOINT, SLOT_AUX, SLOT_POWER, SLOT_THRUSTER, SLOT_COMPUTER,
+               SLOT_TURRET,   // the remote turret's mount: takes a hardpoint part
+               SLOT_CLASS_COUNT } SlotClass;
 
 // The one kind of part that goes in a power or thruster slot.
 #define CORE_PART 1
@@ -243,6 +251,16 @@ float ship_mining_range(void);
 // bigger one cuts faster.
 float ship_auto_mine_pace(void);
 int   ship_mining_is_automatic(void);
+// The biggest mining laser on the hull, a hardpoint's or the turret's.
+int   ship_mining_size(void);
+/* The remote turrets: one to a passenger chair, so one on most hulls and
+   two on the big ones (ship_passenger_seats). Turret k (in aux slot order)
+   is the gunner's in chair k. How many are fitted on the hull flown, and
+   the weapon in turret k's mount (NULL if empty, or the turret is off). */
+#define TURRET_MAX 2
+int           ship_passenger_seats(ShipClass cls);
+int           ship_turret_count(void);
+const Fitted* ship_turret_gun(int k);
 int   ship_has_module(ModuleType type);
 
 // Size of `type` fitted to an auxiliary slot and switched on, or 0 if none.

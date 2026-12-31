@@ -69,6 +69,7 @@ void station_draw_follow(const Walker* player);
 /* Split screen, the two players together: every view looks at tile (tx, ty),
    the point between them, until turned off. */
 void station_draw_share_camera(int on, float tx, float ty);
+int  station_draw_shared(void);   // one view for two just now
 // Slides the view down by `pixels` (eased), 0 to put it back: in a
 // conversation, so the people talking stand clear of the dialogue box.
 void station_draw_set_lift(int pixels);

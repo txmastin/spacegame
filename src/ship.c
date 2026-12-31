@@ -1,5 +1,6 @@
 #include "session.h"
 #include "ship.h"
+#include "ship_wear.h"
 #include "pixel.h"
 #include "world.h"
 #include "credits.h"
@@ -225,6 +226,7 @@ static const int AUX_DRAW[AUX_COUNT][SIZE_COUNT] = {
     [AUX_CHAFF]      = { 0, 2, 3, 4 },
     [AUX_OVERDRIVE]  = { 0, 4, 6, 9 },
     [AUX_BARRIER]    = { 0, 4, 6, 8 },
+    [AUX_TURRET]     = { 0, 2, 3, 4 },   // the mount; what's in it draws its own
 };
 static const int THRUSTER_DRAW[SIZE_COUNT] = { 0, 2, 4, 7 };
 #define FLIGHT_COMPUTER_DRAW 1   // kW, whatever the hull
@@ -272,6 +274,7 @@ static const char* aux_base_name(AuxType type) {
         case AUX_CHAFF:      return "Chaff Launcher";
         case AUX_OVERDRIVE:  return "Overdrive";
         case AUX_BARRIER:    return "Barrier";
+        case AUX_TURRET:     return "Remote Turret";
         default:             return "-- empty --";
     }
 }
@@ -476,21 +479,110 @@ static int stored_index(PartSpec part) {
 
 /* ---------- slots ---------- */
 
+/* ---------- the remote turrets' mounts ---------- */
+
+/* A passenger chair for each turret: one in every hull, two in the big ones
+   (station_map.c lays the chairs out by the same rule). */
+int ship_passenger_seats(ShipClass cls) {
+    const ShipClassDef* def = ship_class_def(cls);
+    return def && def->hit_size > 40 ? 2 : 1;
+}
+
+// How many turrets are fitted (on or off), and the k-th one's aux slot.
+static int turrets_of(const Ship* ship) {
+    int n = 0;
+    for (int i = 0; i < ship->aux_slot_count; i++) if (ship->aux[i].type == AUX_TURRET) n++;
+    return n < TURRET_MAX ? n : TURRET_MAX;
+}
+static int turret_aux(const Ship* ship, int k) {
+    for (int i = 0; i < ship->aux_slot_count; i++)
+        if (ship->aux[i].type == AUX_TURRET && k-- == 0) return i;
+    return -1;
+}
+// Which turret the one in aux slot `aux` is, counting from the first.
+static int turret_ordinal(const Ship* ship, int aux) {
+    int n = 0;
+    for (int i = 0; i < aux; i++) if (ship->aux[i].type == AUX_TURRET) n++;
+    return n;
+}
+
+// The size of turret k's mount, 0 with no such turret.
+static int mount_size_of(const Ship* ship, int k) {
+    int i = turret_aux(ship, k);
+    return i < 0 || k >= TURRET_MAX ? 0 : ship->aux[i].size ? ship->aux[i].size : SIZE_S;
+}
+
+// What turret k's mount holds: kept in the fleet record, by the hull's fleet slot.
+static Fitted* mount_of(const Ship* ship, int k) {
+    static Fitted none;
+    int f = (int)(ship - world.ships.fleet);
+    if (f < 0 || f >= FLEET_MAX || k < 0 || k >= TURRET_MAX) { memset(&none, 0, sizeof(none)); return &none; }
+    return &world.ships.turret_gun[f][k];
+}
+
+static int store_part(PartSpec part);
+static int put_away(Fitted* g) {
+    if (!g->type) return 1;
+    if (!store_part((PartSpec){ SLOT_HARDPOINT, g->type, g->size })) return 0;
+    memset(g, 0, sizeof(*g));
+    return 1;
+}
+
+// Turret k came off: what was in its mount goes to storage, the later ones' move up.
+static void mount_removed(Ship* ship, int k) {
+    if (k < 0 || k >= TURRET_MAX) return;
+    put_away(mount_of(ship, k));
+    for (int j = k; j + 1 < TURRET_MAX; j++) *mount_of(ship, j) = *mount_of(ship, j + 1);
+    memset(mount_of(ship, TURRET_MAX - 1), 0, sizeof(Fitted));
+}
+// A turret went on as turret k: an empty mount there, the later ones' move down.
+static void mount_added(Ship* ship, int k) {
+    if (k < 0 || k >= TURRET_MAX) return;
+    put_away(mount_of(ship, TURRET_MAX - 1));   // (never full: there are never more turrets than mounts)
+    for (int j = TURRET_MAX - 1; j > k; j--) *mount_of(ship, j) = *mount_of(ship, j - 1);
+    memset(mount_of(ship, k), 0, sizeof(Fitted));
+}
+// A smaller turret, or one gone: a weapon that no longer fits its mount goes to storage.
+static void settle_mounts(Ship* ship) {
+    for (int k = 0; k < TURRET_MAX; k++) {
+        Fitted* g = mount_of(ship, k);
+        if (g->type && (!mount_size_of(ship, k) || g->size > mount_size_of(ship, k))) put_away(g);
+    }
+}
+
+int ship_turret_count(void) {
+    return ship_is_owned() ? turrets_of(ship_get()) : 0;
+}
+
+const Fitted* ship_turret_gun(int k) {
+    if (!ship_is_owned()) return NULL;
+    const Ship* ship = ship_get();
+    int i = turret_aux(ship, k);
+    if (i < 0 || k >= TURRET_MAX || !ship->aux[i].on) return NULL;
+    const Fitted* g = mount_of(ship, k);
+    return g->type && g->on && g->type < MODULE_COUNT ? g : NULL;
+}
+
 int ship_slot_count(const Ship* ship) {
-    return ship && ship->owned ? SLOT_CORE_COUNT + ship->hardpoint_count + ship->aux_slot_count : 0;
+    if (!ship || !ship->owned) return 0;
+    return SLOT_CORE_COUNT + ship->hardpoint_count + ship->aux_slot_count + turrets_of(ship);
 }
 
 SlotClass ship_slot_class(const Ship* ship, int slot) {
     if (slot == SLOT_POWER_AT)    return SLOT_POWER;
     if (slot == SLOT_THRUSTER_AT) return SLOT_THRUSTER;
     if (slot == SLOT_COMPUTER_AT) return SLOT_COMPUTER;
-    return slot - SLOT_CORE_COUNT < ship->hardpoint_count ? SLOT_HARDPOINT : SLOT_AUX;
+    int s = slot - SLOT_CORE_COUNT;
+    if (s < ship->hardpoint_count) return SLOT_HARDPOINT;
+    return s - ship->hardpoint_count < ship->aux_slot_count ? SLOT_AUX : SLOT_TURRET;   // the mounts come last
 }
 
 int ship_slot_index(const Ship* ship, int slot) {
     if (slot < SLOT_CORE_COUNT) return 0;
     int s = slot - SLOT_CORE_COUNT;
-    return s < ship->hardpoint_count ? s : s - ship->hardpoint_count;
+    if (s < ship->hardpoint_count) return s;
+    s -= ship->hardpoint_count;
+    return s < ship->aux_slot_count ? s : s - ship->aux_slot_count;   // a mount: which turret's
 }
 
 int ship_slot_size(const Ship* ship, int slot) {
@@ -499,6 +591,7 @@ int ship_slot_size(const Ship* ship, int slot) {
     switch (ship_slot_class(ship, slot)) {
         case SLOT_HARDPOINT: return def->hardpoint_size[i] ? def->hardpoint_size[i] : SIZE_S;
         case SLOT_AUX:       return def->aux_size[i] ? def->aux_size[i] : SIZE_S;
+        case SLOT_TURRET:    return mount_size_of(ship, i);
         default:             return def->core_size ? def->core_size : SIZE_S;
     }
 }
@@ -511,12 +604,15 @@ Fitted* ship_slot(Ship* ship, int slot) {
         case SLOT_THRUSTER:  return &ship->thruster;
         case SLOT_COMPUTER:  return &ship->computer;
         case SLOT_HARDPOINT: return &ship->hardpoint[i];
+        case SLOT_TURRET:    return mount_of(ship, i);
         default:             return &ship->aux[i];
     }
 }
 
 PartSpec ship_slot_part(const Ship* ship, int slot) {
-    PartSpec part = { (unsigned char)ship_slot_class(ship, slot), 0, 0 };
+    SlotClass cls = ship_slot_class(ship, slot);
+    // The mount holds a hardpoint's part, and gives it back as one.
+    PartSpec part = { (unsigned char)(cls == SLOT_TURRET ? SLOT_HARDPOINT : cls), 0, 0 };
     const Fitted* f = ship_slot((Ship*)ship, slot);
     if (f && f->type) { part.type = f->type; part.size = f->size; }
     return part;
@@ -556,7 +652,13 @@ static int power_free(const Ship* ship) {
 
 int ship_part_fits(const Ship* ship, int slot, PartSpec part) {
     if (!ship || slot < 0 || slot >= ship_slot_count(ship) || part.type == 0) return 0;
-    return part.cls == ship_slot_class(ship, slot) && part.size <= ship_slot_size(ship, slot);
+    SlotClass cls = ship_slot_class(ship, slot);
+    if (cls == SLOT_TURRET) return part.cls == SLOT_HARDPOINT && part.size <= ship_slot_size(ship, slot);
+    // A turret for each passenger chair, and no more.
+    if (cls == SLOT_AUX && part.cls == SLOT_AUX && part.type == AUX_TURRET &&
+        ship->aux[ship_slot_index(ship, slot)].type != AUX_TURRET &&
+        turrets_of(ship) >= ship_passenger_seats(ship->ship_class)) return 0;
+    return part.cls == cls && part.size <= ship_slot_size(ship, slot);
 }
 
 // Puts `part` in the slot (which must be empty), on if the power allows.
@@ -577,19 +679,34 @@ static int seat(Ship* ship, int slot, PartSpec part) {
 int ship_fit(Ship* ship, int slot, int stored) {
     const PartSpec* want = ship_storage_get(stored);
     if (!want || !ship_part_fits(ship, slot, *want)) return 0;
+    int aux = ship_slot_class(ship, slot) == SLOT_AUX ? ship_slot_index(ship, slot) : -1;
+    int was_turret = aux >= 0 && ship->aux[aux].type == AUX_TURRET, k = aux >= 0 ? turret_ordinal(ship, aux) : -1;
+    int is_turret = want->cls == SLOT_AUX && want->type == AUX_TURRET;
+    if (was_turret && !is_turret && mount_of(ship, k)->type && world.ships.stored_count >= STORAGE_MAX)
+        return 0;   // no room for what's in its mount
     PartSpec part = take_stored(stored);
     PartSpec old = ship_slot_part(ship, slot);
     Fitted* f = ship_slot(ship, slot);
     f->type = f->size = f->on = 0;
     store_part(old);   // room: one just came out
-    return seat(ship, slot, part);
+    if (was_turret && !is_turret) mount_removed(ship, k);
+    int r = seat(ship, slot, part);
+    if (!was_turret && is_turret) mount_added(ship, k);
+    settle_mounts(ship);
+    return r;
 }
 
 int ship_unfit(Ship* ship, int slot) {
     Fitted* f = ship_slot(ship, slot);
     if (!f || !f->type) return 0;
+    int aux = ship_slot_class(ship, slot) == SLOT_AUX ? ship_slot_index(ship, slot) : -1;
+    int k = aux >= 0 && ship->aux[aux].type == AUX_TURRET ? turret_ordinal(ship, aux) : -1;
+    // A turret: room for what's in its mount too.
+    if (k >= 0 && mount_of(ship, k)->type && world.ships.stored_count + 2 > STORAGE_MAX) return 0;
     if (!store_part(ship_slot_part(ship, slot))) return 0;
     f->type = f->size = f->on = 0;
+    if (k >= 0) mount_removed(ship, k);
+    settle_mounts(ship);
     hold_to_budget(ship);
     return 1;
 }
@@ -645,6 +762,7 @@ static int commission(ShipClass cls, int style) {
     Ship* ship = &world.ships.fleet[slot];
 
     memset(ship, 0, sizeof(*ship));
+    memset(&world.ships.turret_gun[slot], 0, sizeof(world.ships.turret_gun[slot]));
     ship->owned = 1;
     ship->ship_class = cls;
     ship->style = style;
@@ -686,6 +804,7 @@ void ship_destroy(void) {
     // Everything fitted goes down with it; the rest of the fleet and the
     // spares in storage are untouched.
     memset(&world.ships.fleet[world.ships.active], 0, sizeof(Ship));
+    memset(&world.ships.turret_gun[world.ships.active], 0, sizeof(world.ships.turret_gun[0]));   // and what was in its turrets
     world.ships.active = -1;
 
     // Fall back to another hull if you have one; otherwise start over.
@@ -779,15 +898,33 @@ void ship_after_load(void) {
     }
 }
 
+// A mining laser in the turret: it cuts on its own (the Auto-Miner's way).
+static int turret_mines(void) {
+    for (int k = 0; k < TURRET_MAX; k++) {
+        const Fitted* g = ship_turret_gun(k);
+        if (g && g->type == MODULE_MINING_LASER) return 1;
+    }
+    return 0;
+}
+
 float ship_mining_range(void) {
-    if (!ship_has_module(MODULE_MINING_LASER)) return 0.0f;
+    if (!ship_has_module(MODULE_MINING_LASER) && !turret_mines()) return 0.0f;
     return MINING_RANGE_BASE;
 }
 float ship_auto_mine_pace(void) {
     return AUTO_MINER_PACE[clamp_size(ship_aux_level(AUX_AUTO_MINER))];
 }
 int ship_mining_is_automatic(void) {
-    return ship_has_module(MODULE_MINING_LASER) && ship_aux_level(AUX_AUTO_MINER) > 0;
+    return (ship_has_module(MODULE_MINING_LASER) && ship_aux_level(AUX_AUTO_MINER) > 0) || turret_mines();
+}
+
+int ship_mining_size(void) {
+    int z = ship_module_size(MODULE_MINING_LASER);
+    for (int k = 0; k < TURRET_MAX; k++) {
+        const Fitted* g = ship_turret_gun(k);
+        if (g && g->type == MODULE_MINING_LASER && g->size > z) z = g->size;
+    }
+    return z;
 }
 float ship_rover_range(void)  { return ROVER_RANGE[clamp_size(ship_aux_level(AUX_ROVER))]; }
 int   ship_rover_drones(void) { return ROVER_DRONES[clamp_size(ship_aux_level(AUX_ROVER))]; }
@@ -831,6 +968,7 @@ void ship_update_shield(Uint32 now) {
     if (capacity <= 0) { ship->shield = 0; return; }
     if (ship->shield > capacity) ship->shield = capacity;
     if (ship->shield >= capacity) return;
+    if (!ship_wear_online(SYS_SHIELDS)) { ship->shield = 0; return; }   // a panel is down (ship_wear.h): no shield at all
     if (now - last_damage_time < SHIELD_RECHARGE_DELAY_MS) return;
     if (now - last_regen_tick < 1000) return;
 
@@ -893,7 +1031,7 @@ int ship_use_ordnance(int kind) {
 }
 
 int aux_is_ability(AuxType type) {
-    return type >= AUX_EMP && type < AUX_COUNT && type != AUX_SCANNER;   // the Sensor is passive
+    return type >= AUX_EMP && type < AUX_COUNT && type != AUX_SCANNER && type != AUX_TURRET;   // the Sensor and the turret aren't keys
 }
 
 /* ---------- the shipyard ---------- */
@@ -968,6 +1106,7 @@ static const PartLine LINES[] = {
     { SLOT_AUX,       AUX_CHAFF,           1800 },
     { SLOT_AUX,       AUX_OVERDRIVE,       3200 },
     { SLOT_AUX,       AUX_BARRIER,         3000 },
+    { SLOT_AUX,       AUX_TURRET,          2600 },
 };
 #define LINE_COUNT ((int)(sizeof(LINES) / sizeof(LINES[0])))
 static StoreItem store[LINE_COUNT * 3 + 1 + ORDNANCE_COUNT];

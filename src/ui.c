@@ -276,8 +276,8 @@ int draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player
                 n += snprintf(lines[2] + n, sizeof(lines[2]) - (size_t)n, "  %s %d", TAG[k], ship_ordnance(k));
     }
     icons[2] = ICON_AMMO;
-    sprintf(lines[3], "THREAT  %d   %dm", difficulty_level(),
-            (int)difficulty_player_distance());
+    sprintf(lines[3], "THREAT  %d   %s", difficulty_level(),
+            ui_distance(difficulty_player_distance()));
     icons[3] = ICON_SKULL;
     sprintf(lines[4], "CREDITS %d", credits_get());
     icons[4] = ICON_CREDITS;
@@ -1005,7 +1005,7 @@ static void draw_map_marker(SDL_Renderer* renderer, TTF_Font* small, const Playe
         draw_text(renderer, small, name, (int)sx - w / 2, (int)sy - lift, gold, 0);
         // How far, on the line under the name.
         char range[24];
-        snprintf(range, sizeof(range), "%dm", distance);
+        snprintf(range, sizeof(range), "%s", ui_distance((float)distance));
         int rw = text_width(small, range);
         SDL_Color dim = { gold.r, gold.g, gold.b, (Uint8)(gold.a * 3 / 4) };
         draw_text(renderer, small, range, (int)sx - rw / 2, (int)sy - lift + TTF_FontHeight(small), dim, 0);
@@ -1037,7 +1037,7 @@ static void draw_map_marker(SDL_Renderer* renderer, TTF_Font* small, const Playe
     // Name and range just below the arrow (above it along the bottom edge),
     // kept inside the view.
     char label[64];
-    snprintf(label, sizeof(label), "%s %dm", name, distance);
+    snprintf(label, sizeof(label), "%s %s", name, ui_distance((float)distance));
     int w = text_width(small, label);
     int lx = (int)ax - w / 2;
     int ly = ay > cy ? (int)ay - 44 : (int)ay + 22;
@@ -1095,7 +1095,7 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
                         (int)CAVE_RADIUS + 28, ship_x, ship_y);
 
     int landing = cave_landing_here(ship_x, ship_y);
-    int y = 130;   // up on the canopy, clear of whatever you are flying at
+    int y = VIEW_WIDTH >= 1600 ? 130 : 230;   // up on the canopy, clear of whatever you are flying at (and, split, of the comms panel)
     if (landing) {
         const char* prompt = landing == CAVE_LANDING_HIDEOUT ? "LAND AT THE HIDEOUT" : "LAND ON THE ASTEROID";
         draw_text(renderer, font, prompt, (VIEW_WIDTH - text_width(font, prompt)) / 2, y, COLOR_ACCENT, 0);
@@ -1105,12 +1105,7 @@ void draw_station_marker(SDL_Renderer* renderer, TTF_Font* font, const PlayerShi
     // your speed against its limit.
     SDL_Color c;
     const char* said = docking_message(&c);
-    if (said) {
-        int sx = (VIEW_WIDTH - text_width(font, said)) / 2;
-        draw_text(renderer, font, said, sx + 2, y + 2, (SDL_Color){ 0, 0, 0, 200 }, 0);   // over the gates' glow
-        draw_text(renderer, font, said, sx, y, c, 0);
-        y += TTF_FontHeight(font) + 4;
-    }
+    (void)c;   // what the port says is on the comms panel (comms.h); here only whether it is saying something
     if (!docking_active() && !landing && !said) {
         int port = docking_can_request(player);
         if (port >= 0) {
@@ -1620,3 +1615,14 @@ SESSION_STATE(ui,
     SESSION_VAR(panel_bottom)
     SESSION_VAR(contracts_expanded) SESSION_VAR(hold_expanded)
     SESSION_VAR(list_at_bottom) SESSION_VAR(dialog_top))
+
+const char* ui_distance(float metres) {
+    static char ring[8][16];
+    static int at = 0;
+    char* out = ring[at++ & 7];
+    if (metres < 0.0f) metres = 0.0f;
+    if (metres < 1000.0f)        snprintf(out, 16, "%dm", (int)metres);
+    else if (metres < 100000.0f) snprintf(out, 16, "%.1fkm", metres / 1000.0f);
+    else                         snprintf(out, 16, "%.0fkm", metres / 1000.0f);
+    return out;
+}

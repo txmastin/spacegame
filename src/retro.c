@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static int on = 1;   // the filter, on from the start (F7 turns it off)
+static int on = 0;   // the filter: off from the start for now, while it needs work (F7 turns it on)
 static const int grid = 3;   // screen pixels a side to each of the filter's (2 tried: too slow)
 static Uint32 shown = 0;    // when a key last changed it, for the note
 static int drawing = 0;     // whether this frame went to the full-size canvas

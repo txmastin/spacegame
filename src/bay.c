@@ -2,6 +2,9 @@
 #include "fleetart.h"
 #include "station_map.h"
 #include "clock.h"
+#include "session.h"
+#include "world.h"
+#include "online.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -44,6 +47,9 @@ static void place(BerthShip ships[], int taken[], int b, const BerthShip* ship) 
     taken[b] = 1;
 }
 
+static int out_now[SESSION_PLAYERS];
+void bay_set_out(int who, int out) { if (who >= 0 && who < SESSION_PLAYERS) out_now[who] = out; }
+
 /* The whole bay, worked out afresh: cheap, and never out of date. */
 static void lay_out(BerthShip ships[BERTH_MAX]) {
     int taken[BERTH_MAX] = { 0 };
@@ -56,21 +62,36 @@ static void lay_out(BerthShip ships[BERTH_MAX]) {
         if (b >= pads) taken[b] = 1;
     }
 
-    // Yours first, in fleet order.
-    for (int f = 0; f < ship_fleet_count(); f++) {
-        const Ship* s = ship_fleet_get(f);
-        BerthShip ship;
-        memset(&ship, 0, sizeof(ship));
-        ship.kind = BERTH_YOURS;
-        ship.fleet = f;
-        ship.active = f == ship_fleet_active();
-        ship.art = *ship_look_hull(ship_look_of(s));
-        ship.span = 1;
-        snprintf(ship.label, sizeof(ship.label), "Your %s", ship_fleet_name(f));
-        int is_big = big(&ship.art);
-        int b = find_room(taken, is_big, 1);
-        if (b < 0 && is_big) b = find_room(taken, 0, 0);   // both large pads taken: squeezed in
-        if (b >= 0) place(ships, taken, b, &ship);
+    /* The players' first, seat by seat, each in fleet order: the same pads in
+       everyone's view. Someone else's only if they are at this station, and
+       not the one they are out flying. Online, seat by seat as the host has them. */
+    int me = session_current(), station = station_map_current();
+    for (int h = 0; h < SESSION_PLAYERS; h++) {
+        int w = online_local_of_seat(h);
+        if (w != me && (!session_present(w) ||
+                        *(const int*)session_var_for(w, &world.player.station) != station)) continue;
+        const FleetRecord* fr = session_var_for(w, &world.ships);
+        for (int slot = 0, f = 0; slot < FLEET_MAX; slot++) {
+            const Ship* s = &fr->fleet[slot];
+            if (!s->owned) continue;
+            BerthShip ship;
+            memset(&ship, 0, sizeof(ship));
+            ship.kind = w == me ? BERTH_YOURS : BERTH_CREW;
+            ship.owner = w;
+            ship.fleet = f++;
+            ship.active = slot == fr->active;
+            if (w != me && ship.active && out_now[w]) continue;   // away: out there with them
+            ship.art = *ship_look_hull(ship_look_of(s));
+            ship.span = 1;
+            char name[40];
+            snprintf(name, sizeof(name), "%s %s", ship_style_name(s->style), ship_class_def(s->ship_class)->name);
+            if (w == me) snprintf(ship.label, sizeof(ship.label), "Your %.40s", name);
+            else         snprintf(ship.label, sizeof(ship.label), "Player %d's %.26s", w + 1, name);
+            int is_big = big(&ship.art);
+            int b = find_room(taken, is_big, 1);
+            if (b < 0 && is_big) b = find_room(taken, 0, 0);   // both large pads taken: squeezed in
+            if (b >= 0) place(ships, taken, b, &ship);
+        }
     }
 
     // Then visitors, on a little under half of what is left.
@@ -110,6 +131,15 @@ int bay_berth_of_fleet(int fleet) {
     lay_out(ships);
     for (int b = 0; b < BERTH_MAX; b++)
         if (ships[b].kind == BERTH_YOURS && ships[b].fleet == fleet) return ships[b].first;
+    return -1;
+}
+
+int bay_berth_of_player(int who) {
+    BerthShip ships[BERTH_MAX];
+    lay_out(ships);
+    for (int b = 0; b < BERTH_MAX; b++)
+        if ((ships[b].kind == BERTH_YOURS || ships[b].kind == BERTH_CREW) && ships[b].owner == who && ships[b].active)
+            return ships[b].first;
     return -1;
 }
 

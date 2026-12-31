@@ -1716,7 +1716,7 @@ static int swap_in(StationMap* m, Theme theme, ThemeList list, int id) {
 }
 
 static void top_up_all(StationMap* m) {
-    for (int t = 1; t < THEME_COUNT; t++)
+    for (int t = 1; t < THEME_BRIDGE; t++)   // the stations' themes (a ship's bridge is never on one)
         for (int l = 0; l < LIST_KINDS; l++)
             for (int i = 0; i < decor_theme_list_size((Theme)t, (ThemeList)l); i++) {
                 int id = decor_theme_pick((Theme)t, (ThemeList)l, (unsigned)i);
@@ -1812,6 +1812,7 @@ static FaceStyle face_style_of(const StationMap* m, int x, int y) {
         case THEME_MEDBAY:
         case THEME_LAB:     return FACE_CLEAN;
         case THEME_GALLEY:  return FACE_QUARTERS;
+        case THEME_HOME:    return FACE_QUARTERS;   // only a ship's quarters: a station's homes are buildings
         default: break;
     }
     if (t->building < 0) return FACE_BULKHEAD;
@@ -1895,7 +1896,7 @@ static void name_crates(StationMap* m) {
 static void decorate(StationMap* m) {
     find_reserved(m);
     dressed_count = 0;
-    for (int t = 0; t < THEME_COUNT; t++)
+    for (int t = 0; t < THEME_BRIDGE; t++)
         for (int l = 0; l < LIST_KINDS; l++) dealt[t][l] = roll(64);
 
     for (int b = 0; b < m->building_count; b++) {
@@ -3069,6 +3070,59 @@ static void place_refiners(StationMap* m) {
     }
 }
 
+/* ---- the versus sim: a weapons console in each hangar bay ----
+
+   Any "console_weapons_on" standing in a hangar bay is one: face it to
+   challenge whoever is playing with you (station_mode.c). A bay the dice or
+   a layout left without one is given one in its corner by the way in. */
+
+static int versus_art(int id) {
+    static int art = -1;
+    if (art < 0) art = decor_find("console_weapons_on");
+    return id && id != PROP_COVERED && id == art;
+}
+
+static void place_versus(StationMap* m) {
+    int id = decor_find("console_weapons_on");
+    if (!id) return;
+    for (int b = 0; b < m->building_count; b++) {
+        const Building* bd = &m->buildings[b];
+        if (bd->kind != BUILDING_SHOP || bd->dest != DEST_HANGAR) continue;
+        int have = 0;
+        for (int y = bd->y0; y <= bd->y1 && !have; y++)
+            for (int x = bd->x0; x <= bd->x1 && !have; x++)
+                if (tile_at(m, x, y)->building == b && versus_art(tile_at(m, x, y)->prop)) have = 1;
+        if (have) continue;
+        // Against the bottom wall, by the crates at the way in; else the nearest free spot.
+        int ux = bd->x1 - 4, uy = bd->y1 - 1, tw = floor_width(id);
+        int best = -1, bx = 0, by = 0;
+        for (int y = bd->y0; y <= bd->y1; y++)
+            for (int x = bd->x0; x <= bd->x1; x++) {
+                int ok = 1;
+                for (int k = 0; k < tw && ok; k++) {
+                    const Tile* t = tile_at(m, x + k, y);
+                    ok = t->building == b && t->kind == TILE_FLOOR && !t->prop && !t->top &&
+                         can_stand_on(m, x + k, y) && !must_stay_clear(m, x + k, y) &&
+                         can_stand_on(m, x + k, y - 1);   // and room to stand at it
+                }
+                if (!ok) continue;
+                int d = abs(x - ux) + abs(y - uy);
+                if (best < 0 || d < best) { best = d; bx = x; by = y; }
+            }
+        if (best >= 0) editor_place(m, DECOR_PROP, id, 0, 0, TILE_CRATE, bx, by, 0);
+    }
+}
+
+int station_map_versus_at(int x, int y) {
+    StationMap* m = &maps[current];
+    if (!in_map(m, x, y)) return 0;
+    while (x > 0 && tile_at(m, x, y)->prop == PROP_COVERED) x--;
+    const Tile* t = tile_at(m, x, y);
+    if (!versus_art(t->prop) || t->building < 0 || t->building >= m->building_count) return 0;
+    const Building* bd = &m->buildings[t->building];
+    return bd->kind == BUILDING_SHOP && bd->dest == DEST_HANGAR;
+}
+
 /* ---- the hostel ----
 
    The empty quarters by each station's port become its hostel once the map
@@ -3731,7 +3785,479 @@ void station_map_generate_deep(int floor, unsigned seed, int style, int hatch, i
 int station_map_is_deep(void)    { return maps[current].deep_floor > 0; }
 int station_map_deep_style(void) { return maps[current].deep_floor > 0 ? maps[current].deep_style : -1; }
 int station_map_deep_floor(void) { return maps[current].deep_floor; }
-int station_map_is_away(void)    { return maps[current].is_cave || maps[current].deep_floor > 0; }
+int station_map_is_away(void)    { return maps[current].is_cave || maps[current].deep_floor > 0 || current >= STATION_MAP_SHIP; }
+
+/* ---- ship interiors ----
+
+   A ship's inside, nose up: the helm at the top, the engines at the
+   bottom. The smallest hulls are one cabin round the pilot's chair, with a
+   bunk; a little bigger, a cockpit, a cabin and an engine bay one behind
+   the other; bigger still, a bridge, a corridor down the middle with rooms
+   either side, and an engine room across the stern. */
+
+enum { SHIP_ROOM_CABIN, SHIP_ROOM_COCKPIT, SHIP_ROOM_BRIDGE, SHIP_ROOM_QUARTERS, SHIP_ROOM_CREW,
+       SHIP_ROOM_CAPTAIN, SHIP_ROOM_GALLEY, SHIP_ROOM_MEDBAY, SHIP_ROOM_LAB, SHIP_ROOM_ARMORY,
+       SHIP_ROOM_HOLD, SHIP_ROOM_SERVERS, SHIP_ROOM_ENGINE, SHIP_ROOM_SPINE };
+
+typedef struct {
+    Rect r;      // its floor, the wall's front rows along the top included
+    int  kind;
+    int  taper;  // the nose: its top rows cut in at both ends, a tile in every two rows, for this many rows
+} ShipRoom;
+
+// How far in from each side row y of the room starts: the nose's cut corners.
+static int ship_inset(const ShipRoom* room, int y) {
+    int r = y - room->r.y0;
+    return r < room->taper ? (room->taper - r + 1) / 2 : 0;
+}
+
+static Theme ship_room_theme(int kind) {
+    switch (kind) {
+        case SHIP_ROOM_CABIN:
+        case SHIP_ROOM_COCKPIT:
+        case SHIP_ROOM_BRIDGE:   return THEME_BRIDGE;
+        case SHIP_ROOM_QUARTERS:
+        case SHIP_ROOM_CREW:
+        case SHIP_ROOM_CAPTAIN:  return THEME_HOME;
+        case SHIP_ROOM_GALLEY:   return THEME_GALLEY;
+        case SHIP_ROOM_MEDBAY:   return THEME_MEDBAY;
+        case SHIP_ROOM_LAB:      return THEME_LAB;
+        case SHIP_ROOM_ARMORY:   return THEME_ARMORY;
+        case SHIP_ROOM_HOLD:     return THEME_STORAGE;
+        case SHIP_ROOM_SERVERS:  return THEME_SERVERS;
+        case SHIP_ROOM_ENGINE:   return THEME_ENGINE;
+        default:                 return THEME_TUNNEL;
+    }
+}
+
+static void ship_floor(StationMap* m, const ShipRoom* room) {
+    const Rect* r = &room->r;
+    for (int y = r->y0; y <= r->y1; y++)
+        for (int x = r->x0 + ship_inset(room, y); x <= r->x1 - ship_inset(room, y); x++) {
+            if (!in_map(m, x, y)) continue;
+            Tile* t = &m->tiles[y][x];
+            t->kind = TILE_FLOOR;
+            t->theme = (unsigned char)ship_room_theme(room->kind);
+        }
+}
+
+// A piece by name, its left end at (x, y), if it fits and cuts nothing off.
+static int ship_put(StationMap* m, const char* name, int x, int y, int ax, int ay) {
+    int id = decor_find(name);
+    return id > 0 && place_prop(m, id, x, y, NULL, ax, ay, -2);
+}
+
+// Pieces along the back wall (the first row under its front), from x0 every `step`.
+static void ship_back_row(StationMap* m, const Rect* r, const char* const* names, int n, int x0, int step,
+                          int ax, int ay) {
+    for (int i = 0, x = x0; i < n && x <= r->x1; i++, x += step) ship_put(m, names[i], x, r->y0 + FACE_ROWS, ax, ay);
+}
+
+// The room's own pieces, by what it is: the furniture that makes it that room.
+static void ship_room_pieces(StationMap* m, const ShipRoom* room, int cx, int ax, int ay) {
+    const Rect* r = &room->r;
+    int top = r->y0 + FACE_ROWS, w = r->x1 - r->x0 + 1;
+    switch (room->kind) {
+        case SHIP_ROOM_CABIN:
+            ship_put(m, "console_small", r->x0, top, ax, ay);
+            ship_put(m, "bed_blue", r->x1, r->y1, ax, ay);
+            ship_put(m, "nightstand", r->x1 - 1, r->y1, ax, ay);
+            ship_put(m, "suit_locker", r->x1, top, ax, ay);
+            // Along the walls amidships: something to eat and drink, somewhere to keep things.
+            ship_put(m, "coffee_machine", r->x0, top + 4, ax, ay);
+            ship_put(m, "food_dispenser", r->x1, top + 4, ax, ay);
+            if (r->y1 - top >= 10) ship_put(m, "locker_grey", r->x1, top + 6, ax, ay);
+            ship_put(m, "crate_small", r->x0, r->y1, ax, ay);
+            break;
+        case SHIP_ROOM_COCKPIT:
+            ship_put(m, "console_small", r->x0, top, ax, ay);
+            ship_put(m, "console_small", r->x1, top, ax, ay);
+            break;
+        case SHIP_ROOM_BRIDGE: {
+            // Stations either side of the helm, each with its chair; the
+            // captain's behind, with the star map, on a big enough bridge.
+            int big = w >= 19;
+            if (ship_put(m, "console_comms_on", cx - 5, top, ax, ay)) ship_put(m, "chair_crew_up", cx - 4, top + 1, ax, ay);
+            if (ship_put(m, "console_weapons_on", cx + 4, top, ax, ay)) ship_put(m, "chair_crew_up", cx + 4, top + 1, ax, ay);
+            if (big) {
+                if (ship_put(m, "console_science_on", r->x0 + 1, top, ax, ay)) ship_put(m, "chair_crew_up", r->x0 + 2, top + 1, ax, ay);
+                ship_put(m, "console_wide_on", r->x1 - 3, top, ax, ay);
+                ship_put(m, "chair_captain_up", cx, top + 4, ax, ay);
+                ship_put(m, "star_map_table", r->x0 + 2, top + 4, ax, ay);
+                ship_put(m, "holo_ship", r->x1 - 4, top + 4, ax, ay);
+            } else {
+                ship_put(m, "chair_captain_up", cx, top + 4, ax, ay);
+            }
+            ship_put(m, "locker_row", r->x0, r->y1, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_QUARTERS: {
+            // Two bunks: yours, and one for whoever comes along.
+            // (Against the side walls: the middle of the back wall is the way in.)
+            ship_put(m, "bed_blue", r->x0, top, ax, ay);
+            ship_put(m, "nightstand", r->x0 + 1, top, ax, ay);
+            ship_put(m, "bed_amber", r->x1, top, ax, ay);
+            ship_put(m, "nightstand", r->x1 - 1, top, ax, ay);
+            ship_put(m, "wardrobe", r->x1 - 1, r->y1, ax, ay);
+            ship_put(m, "locker_grey", r->x0, r->y1, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_CREW: {
+            // Bunks for a crew of four, a locker each.
+            static const char* const BUNKS[] = { "bunk_stack", "bunk_stack", "bunk_stack", "bunk_stack" };
+            ship_back_row(m, r, BUNKS, 4, r->x0, 2, ax, ay);
+            for (int i = 0; i < 4; i++) ship_put(m, "locker_grey", r->x0 + i * 2, r->y1, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_CAPTAIN:
+            ship_put(m, "bed_double", r->x0, top, ax, ay);
+            ship_put(m, "nightstand", r->x0 + 2, top, ax, ay);
+            ship_put(m, "desk_small", r->x1 - 1, top, ax, ay);
+            ship_put(m, "chair_amber", r->x1 - 1, top + 1, ax, ay);
+            ship_put(m, "bookshelf", r->x0, r->y1, ax, ay);
+            ship_put(m, "plant_pot", r->x1, r->y1, ax, ay);
+            break;
+        case SHIP_ROOM_GALLEY: {
+            static const char* const KITCHEN[] = { "fridge", "stove_cooking", "kitchen_counter", "kitchen_sink" };
+            ship_back_row(m, r, KITCHEN, 4, r->x0, 1, ax, ay);
+            ship_put(m, "coffee_brew", r->x1, top, ax, ay);
+            if (r->y1 - top >= 4) ship_put(m, "table_mess", (r->x0 + r->x1) / 2 - 1, top + 3, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_MEDBAY: {
+            static const char* const MED[] = { "med_bed", "iv_stand", "med_bed", "med_cabinet" };
+            ship_back_row(m, r, MED, 4, r->x0, 1, ax, ay);
+            ship_put(m, "sink_clean", r->x1, top, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_LAB: {
+            static const char* const LAB[] = { "lab_bench", "centrifuge_spin", "console_science" };
+            ship_back_row(m, r, LAB, 3, r->x0, 2, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_ARMORY: {
+            static const char* const ARMS[] = { "weapon_rack", "suit_locker", "eva_suit", "locker_red" };
+            ship_back_row(m, r, ARMS, 4, r->x0, 2, ax, ay);
+            break;
+        }
+        case SHIP_ROOM_ENGINE:
+            // A big engine room gets its reactor as its centrepiece (THEME_ENGINE's middle).
+            if (w < 15) ship_put(m, "generator_on", cx - 1, top, ax, ay);
+            break;
+        default:
+            break;
+    }
+}
+
+void station_map_generate_ship(int map, int hit, unsigned seed) {
+    if (map < STATION_MAP_SHIP || map >= STATION_MAP_COUNT) return;
+    made_serial[map]++;
+    StationMap* m = &maps[map];
+    unsigned saved = rng;
+    rng = seed * 2654435761u + 0x5A1Bu;
+
+    /* The rooms, by how big the hull is: long and narrow, nose up, the
+       nose cut in at the corners (ShipRoom's taper). */
+    enum { MARGIN = 3 };
+    ShipRoom rooms[16];
+    int n = 0, cx, doors_x[4], doors_y[4], doors = 0;
+    int gaps_x[12], gaps_y[12], gaps = 0;   // ways from a side room into the corridor: their lowest row
+    int lock_room = 0;                      // the room with the airlock in its west wall
+    if (hit <= 19) {
+        // Scout, Fighter: one long cabin, the helm in its nose and a bunk aft.
+        int W = hit <= 17 ? 5 : 6, H = hit <= 17 ? 12 : 14;
+        cx = MARGIN + W / 2;
+        rooms[n++] = (ShipRoom){ { MARGIN, MARGIN, MARGIN + W - 1, MARGIN + H - 1 }, SHIP_ROOM_CABIN, W >= 6 ? 2 : 0 };
+    } else if (hit <= 24) {
+        // Support ship, Bomber: cockpit, cabin, engine bay, one behind the other.
+        int W = hit <= 21 ? 7 : 8, Wc = W - 2;
+        cx = MARGIN + W / 2;
+        int x0c = cx - Wc / 2, y = MARGIN;
+        rooms[n++] = (ShipRoom){ { x0c, y, x0c + Wc - 1, y + 6 }, SHIP_ROOM_COCKPIT, 2 };
+        y += 8;
+        rooms[n++] = (ShipRoom){ { MARGIN, y, MARGIN + W - 1, y + 9 }, SHIP_ROOM_QUARTERS, 0 };
+        y += 11;
+        rooms[n++] = (ShipRoom){ { x0c, y, x0c + Wc - 1, y + 5 }, SHIP_ROOM_ENGINE, 0 };
+        for (int i = 0; i + 1 < n; i++) { doors_x[doors] = cx; doors_y[doors++] = rooms[i].r.y1 + 1; }
+        lock_room = 1;
+    } else {
+        // Torpedo ship and up: a bridge, rooms either side of a corridor, the engine room.
+        int large = hit > 40;
+        int side = large ? 7 : hit >= 28 ? 6 : 5, W = 2 * side + 5;
+        int Hb = large ? 10 : 8, Hp = large ? 8 : 7, He = large ? 8 : 7;
+        static const int PAIRS_MID[3][2] = {
+            { SHIP_ROOM_QUARTERS, SHIP_ROOM_GALLEY }, { SHIP_ROOM_HOLD, SHIP_ROOM_MEDBAY },
+            { SHIP_ROOM_ARMORY, SHIP_ROOM_SERVERS } };
+        static const int PAIRS_LARGE[4][2] = {
+            { SHIP_ROOM_CREW, SHIP_ROOM_CAPTAIN }, { SHIP_ROOM_GALLEY, SHIP_ROOM_MEDBAY },
+            { SHIP_ROOM_LAB, SHIP_ROOM_ARMORY }, { SHIP_ROOM_HOLD, SHIP_ROOM_SERVERS } };
+        int pairs = large ? (hit >= 66 ? 4 : 3) : (hit >= 28 ? 3 : 2);
+        cx = MARGIN + side + 2;
+        int y = MARGIN;
+        rooms[n++] = (ShipRoom){ { MARGIN, y, MARGIN + W - 1, y + Hb - 1 }, SHIP_ROOM_BRIDGE, large ? 6 : 4 };
+        y += Hb + 1;
+        int spine_y0 = y;
+        for (int p = 0; p < pairs; p++) {
+            const int* kinds = large ? PAIRS_LARGE[p] : PAIRS_MID[p];
+            rooms[n++] = (ShipRoom){ { MARGIN, y, MARGIN + side - 1, y + Hp - 1 }, kinds[0], 0 };
+            gaps_x[gaps] = MARGIN + side;         gaps_y[gaps++] = y + Hp - 1;
+            rooms[n++] = (ShipRoom){ { MARGIN + side + 5, y, MARGIN + 2 * side + 4, y + Hp - 1 }, kinds[1], 0 };
+            gaps_x[gaps] = MARGIN + side + 4;     gaps_y[gaps++] = y + Hp - 1;
+            y += Hp + 1;
+        }
+        rooms[n++] = (ShipRoom){ { MARGIN + side + 1, spine_y0, MARGIN + side + 3, y - 2 }, SHIP_ROOM_SPINE, 0 };
+        doors_x[doors] = cx; doors_y[doors++] = spine_y0 - 1;
+        rooms[n++] = (ShipRoom){ { MARGIN, y, MARGIN + W - 1, y + He - 1 }, SHIP_ROOM_ENGINE, 0 };
+        doors_x[doors] = cx; doors_y[doors++] = y - 1;
+        lock_room = 0;
+    }
+
+    int w = 0, h = 0;
+    for (int i = 0; i < n; i++) {
+        if (rooms[i].r.x1 + 1 + MARGIN > w) w = rooms[i].r.x1 + 1 + MARGIN;
+        if (rooms[i].r.y1 + 1 + MARGIN > h) h = rooms[i].r.y1 + 1 + MARGIN;
+    }
+    memset(m, 0, sizeof(*m));
+    m->w = w < MAP_MAX_W ? w : MAP_MAX_W;
+    m->h = h < MAP_MAX_H ? h : MAP_MAX_H;
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++)
+            m->tiles[y][x] = (Tile){ .kind = TILE_VOID, .dest = DEST_NONE, .district = -1, .passage = -1, .building = -1 };
+
+    for (int i = 0; i < n; i++) ship_floor(m, &rooms[i]);
+    // Doors fore and aft (in the walls across the hull); open ways, four rows
+    // tall (two of them the wall's front), from the side rooms to the corridor.
+    for (int i = 0; i < doors; i++) {
+        Tile* t = tile_at(m, doors_x[i], doors_y[i]);
+        t->kind = TILE_DOOR;
+        t->theme = THEME_TUNNEL;
+    }
+    for (int i = 0; i < gaps; i++)
+        for (int k = 0; k < 4; k++) {
+            Tile* t = tile_at(m, gaps_x[i], gaps_y[i] - k);
+            t->kind = TILE_FLOOR;
+            t->theme = THEME_TUNNEL;
+        }
+    finish_walls(m);
+    add_faces(m);
+    // The walls take after the room they face.
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) {
+            Tile* t = &m->tiles[y][x];
+            if (t->kind != TILE_WALL || t->theme) continue;
+            for (int dy = -1; dy <= 1 && !t->theme; dy++)
+                for (int dx = -1; dx <= 1 && !t->theme; dx++) {
+                    const Tile* o = tile_at(m, x + dx, y + dy);
+                    if (o->kind != TILE_WALL && o->kind != TILE_VOID) t->theme = o->theme;
+                }
+        }
+
+    // The pilot's chair, at the console under the nose.
+    const Rect* fore = &rooms[0].r;
+    int top = fore->y0 + FACE_ROWS;
+    memset(reserved, 0, sizeof(reserved));
+    find_reserved(m);
+    int hx = cx, hy = top + 1;
+    reserve_around(m, hx, hy + 1);
+    int lock_y = rooms[lock_room].r.y1 - 1;
+    int lx = rooms[lock_room].r.x0;
+    for (int dy = -1; dy <= 1; dy++) for (int dx = 0; dx <= 1; dx++) reserve(m, lx + dx, lock_y + dy);
+    for (int i = 0; i < gaps; i++)
+        for (int k = 0; k < 2; k++)
+            for (int dx = -1; dx <= 1; dx++) reserve(m, gaps_x[i] + dx, gaps_y[i] - k);
+    int ax = hx, ay = hy + 1;
+    ship_put(m, "console_nav_on", hx - 1, top, ax, ay);
+    // Never anything but the chair here: nothing is tried there first.
+    reserved[hy][hx] = 0;
+    place_prop(m, decor_find("chair_pilot_up"), hx, hy, NULL, ax, ay, -2);
+    reserved[hy][hx] = 1;
+    add_portal(m, PORTAL_HELM, hx, hy, 1, 1, -1, -1, hx, hy + 1, FACE_UP);
+    /* The passengers' chairs, beside the helm and facing ahead with it: one
+       in every ship, two in the big ones. If there is no room beside it, a
+       row back. */
+    {
+        int want = hit > 40 ? 2 : 1, got = 0;
+        static const int DX[4] = { 1, -1, 1, -1 }, DY[4] = { 0, 0, 2, 2 };
+        for (int k = 0; k < 4 && got < want; k++) {
+            int sx = hx + DX[k], sy = hy + DY[k];
+            if (!in_map(m, sx, sy + 1) || m->tiles[sy][sx].kind != TILE_FLOOR || m->tiles[sy + 1][sx].kind != TILE_FLOOR) continue;
+            if (k >= 2 && got && DX[k] == DX[k - 2]) continue;   // that side has one already
+            reserved[sy][sx] = 0;
+            int ok = place_prop(m, decor_find("chair_crew_up"), sx, sy, NULL, ax, ay, -2);
+            reserved[sy][sx] = 1;
+            if (!ok) continue;
+            reserve(m, sx, sy + 1);
+            add_portal(m, PORTAL_SEAT, sx, sy, 1, 1, -1, -1, sx, sy + 1, FACE_UP);
+            got++;
+        }
+    }
+    // The airlock, in the west wall.
+    set_kind(m, lx - 1, lock_y, TILE_WALL);
+    set_kind(m, lx - 1, lock_y + 1, TILE_WALL);
+    add_portal(m, PORTAL_AIRLOCK, lx - 1, lock_y, 1, 2, -1, -1, lx, lock_y, FACE_LEFT);
+
+    // Each room's own furniture, then odds and ends of its kind along the walls.
+    for (int i = 0; i < n; i++) {
+        const ShipRoom* room = &rooms[i];
+        ship_room_pieces(m, room, cx, ax, ay);
+        if (room->kind == SHIP_ROOM_SPINE) continue;
+        Theme theme = ship_room_theme(room->kind);
+        Area a = { room->r.x0, room->r.y0 + FACE_ROWS, room->r.x1, room->r.y1 };
+        hang_theme(m, theme, a.x0, a.x1, room->r.y0, room->kind == SHIP_ROOM_ENGINE ? 45 : 30);
+        if (room->kind == SHIP_ROOM_CABIN || room->kind == SHIP_ROOM_COCKPIT) continue;   // no room for more
+        int k = 0;
+        for (int y = a.y0; y <= a.y1 && k < SPOTS_MAX; y++)
+            for (int x = a.x0; x <= a.x1 && k < SPOTS_MAX; x++)
+                if (free_floor(m, x, y) && against_wall(m, x, y)) { spot_x[k] = x; spot_y[k] = y; k++; }
+        shuffle(spot_x, spot_y, k);
+        int cap = (a.x1 - a.x0 + a.y1 - a.y0) / 4;
+        furnish_theme(m, theme, room->kind == SHIP_ROOM_BRIDGE ? NULL : &a, k < cap ? k : cap, ax, ay, -2);
+    }
+    // A window on the stars, over the helm.
+    hang(m, decor_find("viewport_stars"), cx + 1, fore->y0);
+    hang(m, decor_find("viewport_stars"), cx - 2, fore->y0);
+    name_crates(m);
+
+    for (int i = 0; i < n && i < MAX_STORES; i++) {
+        m->stores[i].r = rooms[i].r;
+        m->stores[i].r.y0 += FACE_ROWS;
+    }
+    m->store_count = n < MAX_STORES ? n : MAX_STORES;
+    rng = saved;
+}
+
+/* A ship's furniture as a save keeps it (world.h's ShipDecor), off the map's
+   corner: everything but the pilot's chair, which stays where the helm is. */
+static int is_helm_tile(const StationMap* m, int x, int y) {
+    for (int i = 0; i < m->portal_count; i++) {
+        const StationPortal* p = &m->portals[i];
+        if ((p->kind == PORTAL_HELM || p->kind == PORTAL_SEAT) && x == p->x && y == p->y) return 1;
+    }
+    return 0;
+}
+
+int station_map_ship_read(int map, HomePiece* out, int max) {
+    if (!station_map_ship_made(map)) return 0;
+    StationMap* m = &maps[map];
+    int n = 0;
+    for (int layer = 0; layer < DECOR_LAYERS; layer++)
+        for (int y = 0; y < m->h; y++)
+            for (int x = 0; x < m->w && n < max; x++) {
+                Tile* t = &m->tiles[y][x];
+                const PropDef* p;
+                if (layer == DECOR_PROP) {
+                    if (!standing_kind(t->kind) || t->prop == PROP_COVERED || is_helm_tile(m, x, y)) continue;
+                    p = decor_prop(t->prop);
+                } else {
+                    p = decor_prop(*layer_field(t, layer));
+                    if (!p) continue;
+                }
+                HomePiece* h = &out[n++];
+                memset(h, 0, sizeof(*h));
+                snprintf(h->name, sizeof(h->name), "%s", p ? p->name : "-");
+                h->layer = (unsigned char)layer;
+                h->kind = (unsigned char)(layer == DECOR_PROP ? t->kind : 0);
+                h->orient = (unsigned char)get_orient(t, layer);
+                h->nudge = t->nudge[layer];
+                h->x = (signed char)x;
+                h->y = (signed char)y;
+            }
+    return n;
+}
+
+int station_map_ship_write(int map, const HomePiece* in, int n) {
+    edit_serial++;
+    if (!station_map_ship_made(map)) return 0;
+    StationMap* m = &maps[map];
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) {
+            Tile* t = &m->tiles[y][x];
+            if (is_helm_tile(m, x, y)) continue;
+            if (standing_kind(t->kind)) t->kind = t->under ? t->under : TILE_FLOOR;
+            t->under = 0;
+            t->prop = t->wall = t->decal = t->top = 0;
+            t->flip = 0;
+            t->shoved = 0;
+            memset(t->nudge, 0, sizeof(t->nudge));
+        }
+    int placed = 0;
+    for (int layer = 0; layer < DECOR_LAYERS; layer++)   // standing things first: the tops sit on them
+        for (int i = 0; i < n; i++) {
+            const HomePiece* h = &in[i];
+            if (h->layer != layer || !in_map(m, h->x, h->y) || is_helm_tile(m, h->x, h->y)) continue;
+            int id = strcmp(h->name, "-") ? decor_find(h->name) : 0;
+            if (layer != DECOR_PROP && !id) continue;
+            if (layer == DECOR_PROP && !id && strcmp(h->name, "-")) continue;   // art gone from the game
+            if (editor_place(m, layer, id, h->orient, h->nudge, h->kind, h->x, h->y, 0)) placed++;
+        }
+    recount_shoves(m);
+    rebuild_beds(m);
+    return placed;
+}
+
+// Whether a piece standing at (x, y), `tw` tiles wide, would be in the helm's or the airlock's way.
+int station_map_ship_keep_clear(int x, int y, int tw) {
+    const StationMap* m = &maps[current];
+    if (current < STATION_MAP_SHIP) return 0;
+    for (int i = 0; i < m->portal_count; i++) {
+        const StationPortal* p = &m->portals[i];
+        if (p->kind != PORTAL_HELM && p->kind != PORTAL_AIRLOCK && p->kind != PORTAL_SEAT) continue;
+        for (int k = 0; k < tw; k++) {
+            if (x + k == p->front_x && y == p->front_y) return 1;
+            if ((p->kind == PORTAL_HELM || p->kind == PORTAL_SEAT) && x + k == p->x && y == p->y) return 1;
+        }
+    }
+    return 0;
+}
+
+/* Where a ship can break (ship_wear.h): panels in the walls' lowest front
+   row, each over a clear spot of deck to stand on and mend it from, spread
+   out from bow to stern. Nothing in the way of the helm or the airlock. */
+int station_map_ship_spots(int map, int* xs, int* ys, int max) {
+    if (!station_map_ship_made(map) || max <= 0) return 0;
+    StationMap* m = &maps[map];
+    enum { MOST = 256 };
+    int cx[MOST], cy[MOST], n = 0;
+    for (int y = 1; y + 1 < m->h; y++)
+        for (int x = 1; x + 1 < m->w && n < MOST; x++) {
+            const Tile* t = &m->tiles[y][x];
+            // Stood at from below (a front wall), or from the side (a side wall, lower half of it).
+            int fx = x, fy = y + 1;
+            if (t->kind == TILE_FACE && m->tiles[y + 1][x].kind == TILE_FLOOR) {
+            } else if (t->kind == TILE_WALL && m->tiles[y - 1][x].kind == TILE_WALL && m->tiles[y][x + 1].kind == TILE_FLOOR &&
+                       m->tiles[y - 1][x + 1].kind == TILE_FLOOR) {
+                fx = x + 1; fy = y;
+            } else if (t->kind == TILE_WALL && m->tiles[y - 1][x].kind == TILE_WALL && m->tiles[y][x - 1].kind == TILE_FLOOR &&
+                       m->tiles[y - 1][x - 1].kind == TILE_FLOOR) {
+                fx = x - 1; fy = y;
+            } else continue;
+            if (m->tiles[fy][fx].prop) continue;
+            int in_way = 0;
+            for (int i = 0; i < m->portal_count; i++) {
+                const StationPortal* p = &m->portals[i];
+                if ((p->front_x == fx && p->front_y == fy) || (p->x == fx && p->y == fy) ||
+                    (abs(p->x - x) <= 1 && abs(p->y - y) <= 2)) in_way = 1;
+            }
+            if (in_way) continue;
+            int near = 0;   // not two side by side, nor one over another
+            for (int k = 0; k < n; k++) if (abs(cx[k] - x) <= 1 && abs(cy[k] - y) <= 1) near = 1;
+            if (near) continue;
+            cx[n] = x; cy[n] = y; n++;
+        }
+    if (n <= max) {
+        for (int i = 0; i < n; i++) { xs[i] = cx[i]; ys[i] = cy[i]; }
+        return n;
+    }
+    // Evenly through them, bow to stern (they were found row by row).
+    for (int i = 0; i < max; i++) {
+        int k = (int)(((long)i * 2 + 1) * n / (2L * max));
+        xs[i] = cx[k]; ys[i] = cy[k];
+    }
+    return max;
+}
+
+int station_map_is_ship(void) { return current >= STATION_MAP_SHIP; }
+int station_map_ship_made(int map) { return map >= STATION_MAP_SHIP && map < STATION_MAP_COUNT && maps[map].w > 0; }
 
 int station_map_room_count_in(int map) {
     return map >= 0 && map < STATION_MAP_COUNT ? maps[map].store_count : 0;
@@ -3806,6 +4332,7 @@ static void generate_station(int station) {
     // A layout someone arranged by hand, if there is one, over the dice's.
     load_layout(m, station);
     place_refiners(m);
+    place_versus(m);
     place_hostel(m, station);
     if (station == 0) build_starter_home(m);   // Kestrel Port: where everyone starts
     recount_shoves(m);   // pieces the layout nudged half onto their neighbours

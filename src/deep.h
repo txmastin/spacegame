@@ -54,4 +54,18 @@ int  deep_passage_of_group(int group);   // -1 if not one
 // What lives under a passage, on floor 1: `kinds` (FoeKind), how many.
 int  deep_passage_kinds(int station, int passage, int* kinds, int max);
 
+/* Online (online.c): a guest's game takes the host's floors (deep_set_mirror,
+   deep_mirror_take) and asks for what it needs (deep_take_ask: 1 open
+   station a's passage b, 2 make floors down to a); the host does it. */
+#include <stddef.h>
+void   deep_set_mirror(int on);
+size_t deep_state_size(void);
+void   deep_state_get(void* out);
+void   deep_mirror_take(const void* in);
+int    deep_take_ask(int* a, int* b);
+int    deep_asking(void);
+int    deep_host_open(int station, int passage);
+void   deep_host_make(int upto);
+void   deep_set_floor_for(int who, int map);
+
 #endif // DEEP_H

@@ -25,10 +25,28 @@ int  station_skip_waiting_on(int who);
 // After someone leaves: if everyone left has said yes, it's yes.
 void station_skip_recount(void);
 void station_skip_drop(void);
+/* Versus (the sim in a hangar bay): a challenge taken up, as who asked and
+   who said yes, once; and whether this player's challenge is out. */
+int  station_versus_take(int* a, int* b);
+int  station_versus_asked(void);
 // Split screen: whom this player rides with when they launch (-1: nobody).
-int  station_mode_ride_with(void);
-void station_mode_set_ride_with(int who);
+// Another player's ship boarded at its pad: theirs (a seat), once; -1 none.
+int  station_take_board_request(void);
+// Aboard someone's docked ship as it launches: now in flight.
+void station_mode_now_in_flight(void);
 void station_mode_board_other(void);   // aboard the other's ship, launching
+
+/* Ship interiors (station_map.h). station_mode_make_ship makes your own
+   ship's inside, in your slot (STATION_MAP_SHIP + your seat). Boarding
+   `map`: docked, you come in by the airlock; in flight, you get up from
+   the helm. station_mode_aboard: 0 not aboard, 1 your own ship docked, 2 a
+   ship in flight. station_take_helm_request: in flight, someone sat at the
+   helm (main.c: back to flying, or for a passenger back to their seat);
+   docked, the helm is a launch (station_take_launch_request). */
+void station_mode_make_ship(void);
+void station_mode_board_ship(int map, int in_flight);
+int  station_mode_aboard(void);
+int  station_take_helm_request(void);
 // Split screen: this update is the frame's first on foot (the world's turn).
 void station_mode_set_world_turn(int first);
 void update_station_mode(const InputState* input);
@@ -46,6 +64,16 @@ int  station_mode_merge_spot(float* x, float* y);
 /* Online (online.c): player `who` as their own game has them, set here;
    and this player's own, to send (0 if not on a deck). */
 void station_mode_puppet(int who, int map, float x, float y, int facing, int moving, int deck);
+void station_mode_remote_step(float dt, int walking);
+int  station_mode_free_to_fight(void);
+void station_mode_notice(const char* text);
+/* Online votes to sleep or wait. On the host, in a guest's session: their
+   question put to everyone (kind 0: taken back), and its answer once there is
+   one (1 yes, -1 no, 0 not yet; on a yes the clock has moved). On a guest:
+   the host's answer to this player's. */
+void station_mode_remote_ask(int kind, int minutes, const char* what);
+int  station_mode_remote_vote(void);
+void station_mode_vote_result(int answer);
 int  station_mode_avatar(int* map, float* x, float* y, int* facing, int* moving);
 
 // Non-zero while a counter screen is open over the room.
@@ -81,5 +109,14 @@ int  station_mode_wants_mouse(void);
 void station_mode_dev_look(float yaw);
 void station_mode_dev_spot(float* x, float* y);
 void station_mode_dev_put(int x, int y);
+
+// Mending a panel aboard: where it is and how far along (0..1). 0 if not.
+int station_mode_repairing(int* x, int* y, float* progress);
+
+/* Out flying, player `who` sits in ship map `map`'s helm (chair -1) or its
+   passenger seat `chair`; map -1, nowhere. Seen there by anyone walking
+   about inside. */
+void station_mode_set_seated(int who, int map, int chair);
+int  station_mode_seated_of(int who, int* chair);   // the map they sit in (-1 none), and the chair (-1 the helm)
 
 #endif

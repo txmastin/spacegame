@@ -292,6 +292,13 @@ static const ThemeDef THEMES[THEME_COUNT] = {
         "sign_hazard alarm_beacon extinguisher sign_exit pipe_h_rust",
         "oil_stain floor_number floor_decal_arrow warning_strip robot_drone",
         "" }, 45 },
+    [THEME_BRIDGE] = { {
+        "console_comms_on console_weapons_on console_science_on console_small desk_terminal computer_on "
+        "locker_row server_rack console_wide_on",
+        "holo_table star_map_table holo_ship holo_planet",
+        "radar_wall wall_screen_map viewport_stars intercom gauge_live alarm_beacon",
+        "floor_number",
+        "datapad" }, 60 },
 };
 
 #define LIST_MAX 40

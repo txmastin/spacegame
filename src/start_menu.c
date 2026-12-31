@@ -23,13 +23,14 @@
 
 #define NAME_MAX_LEN 20
 
-typedef enum { VIEW_TITLE, VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE } View;
+typedef enum { VIEW_TITLE, VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE,
+               VIEW_ONLINE, VIEW_HOST, VIEW_JOIN, VIEW_EDIT, VIEW_PICK } View;
 
 #define LOOK_CHOICES 5
 
 static View     view = VIEW_TITLE;
 static SaveInfo saves[SAVE_SLOTS];
-static int      rows[SAVE_SLOTS + 3];   // a slot, or ROW_NEW / ROW_VERSUS / ROW_QUIT
+static int      rows[SAVE_SLOTS + 4];   // a slot, or ROW_NEW / ROW_ONLINE / ROW_VERSUS / ROW_QUIT
 static int      row_count = 0;
 static int      cursor = 0;
 static int      chosen_slot = 0;
@@ -43,13 +44,86 @@ static int typed_enter = 0, typed_escape = 0, want_delete = 0, want_reroll = 0;
 static int any_press = 0;           // any key, button, click or touch: leaves the title
 static Uint32 title_started = 0;
 
-enum { ROW_NEW = -1, ROW_QUIT = -2, ROW_VERSUS = -3 };
+enum { ROW_NEW = -1, ROW_QUIT = -2, ROW_VERSUS = -3, ROW_ONLINE = -4 };
+
+/* ---- online: host or join ----
+
+   Hosting: a port (forwarded on the router), then the character to play.
+   Joining: the host's address and code, then the character to bring. The
+   last ones used are kept in online.txt beside the saves. */
+static int  online_cursor = 0;
+static int  host_port = 27960;
+static char port_text[8] = "27960";
+static char join_address[128] = "";
+static char join_code[16] = "";
+static int  picking_for = 0;            // START_HOST or START_JOIN
+static int  pick_rows[SAVE_SLOTS], pick_count = 0;
+static char* edit_buf = NULL;           // the field being typed into (VIEW_EDIT)
+static size_t edit_max = 0;
+static int  edit_digits = 0;            // the port: digits only
+static View edit_back = VIEW_HOST;
+static const char* edit_label = "";
+
+static const char* online_file(void) {
+    static char path[1024];
+    char* dir = SDL_GetPrefPath("txmastin", "spacegame");
+    snprintf(path, sizeof(path), "%sonline.txt", dir ? dir : "");
+    SDL_free(dir);
+    return path;
+}
+
+static void online_load(void) {
+    static int loaded = 0;
+    if (loaded) return;
+    loaded = 1;
+    FILE* f = fopen(online_file(), "r");
+    if (!f) return;
+    char line[200];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "port ", 5)) snprintf(port_text, sizeof(port_text), "%.*s", (int)sizeof(port_text) - 1, line + 5);
+        else if (!strncmp(line, "address ", 8)) snprintf(join_address, sizeof(join_address), "%.*s", (int)sizeof(join_address) - 1, line + 8);
+        else if (!strncmp(line, "code ", 5)) snprintf(join_code, sizeof(join_code), "%.*s", (int)sizeof(join_code) - 1, line + 5);
+    }
+    fclose(f);
+}
+
+static void online_save(void) {
+    FILE* f = fopen(online_file(), "w");
+    if (!f) return;
+    fprintf(f, "port %s\naddress %s\ncode %s\n", port_text, join_address, join_code);
+    fclose(f);
+}
+
+static int port_ok(void) {
+    int p = atoi(port_text);
+    return p >= 1024 && p <= 65535;
+}
+
+static void begin_edit(char* buf, size_t max, int digits, const char* label, View back) {
+    edit_buf = buf; edit_max = max; edit_digits = digits; edit_label = label; edit_back = back;
+    view = VIEW_EDIT;
+    SDL_StartTextInput();
+}
+
+static void begin_pick(int purpose) {
+    picking_for = purpose;
+    pick_count = 0;
+    for (int s = 0; s < SAVE_SLOTS; s++) if (saves[s].used && saves[s].compatible) pick_rows[pick_count++] = s;
+    online_cursor = 0;
+    view = VIEW_PICK;
+}
+
+int         start_menu_host_port(void) { return host_port; }
+const char* start_menu_join_address(void) { return join_address; }
+const char* start_menu_join_code(void) { return join_code; }
 
 static void refresh(void) {
     save_list(saves);
     row_count = 0;
     for (int s = 0; s < SAVE_SLOTS; s++) if (saves[s].used) rows[row_count++] = s;
     rows[row_count++] = ROW_NEW;
+    rows[row_count++] = ROW_ONLINE;
     rows[row_count++] = ROW_VERSUS;
     rows[row_count++] = ROW_QUIT;
     if (cursor >= row_count) cursor = row_count - 1;
@@ -106,6 +180,27 @@ void start_menu_handle_event(const SDL_Event* e) {
     if ((e->type == SDL_KEYDOWN && !e->key.repeat) || e->type == SDL_MOUSEBUTTONDOWN ||
         e->type == SDL_CONTROLLERBUTTONDOWN || e->type == SDL_FINGERDOWN)
         any_press = 1;
+    if (e->type == SDL_TEXTINPUT && view == VIEW_EDIT && edit_buf) {
+        for (const char* c = e->text.text; *c; c++) {
+            size_t len = strlen(edit_buf);
+            int fits = edit_digits ? (*c >= '0' && *c <= '9') : (*c > 32 && *c < 127);   // no spaces in an address
+            if (fits && len + 1 < edit_max) { edit_buf[len] = *c; edit_buf[len + 1] = '\0'; }
+        }
+    }
+    if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_BACKSPACE && view == VIEW_EDIT && edit_buf) {
+        size_t len = strlen(edit_buf);
+        if (len > 0) edit_buf[len - 1] = '\0';
+    }
+    if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_v && (e->key.keysym.mod & KMOD_CTRL) &&
+        view == VIEW_EDIT && edit_buf && SDL_HasClipboardText()) {   // an address pasted in
+        char* clip = SDL_GetClipboardText();
+        for (const char* c = clip; c && *c; c++) {
+            size_t len = strlen(edit_buf);
+            int fits = edit_digits ? (*c >= '0' && *c <= '9') : (*c > 32 && *c < 127);
+            if (fits && len + 1 < edit_max) { edit_buf[len] = *c; edit_buf[len + 1] = '\0'; }
+        }
+        SDL_free(clip);
+    }
     if (e->type == SDL_TEXTINPUT && view == VIEW_NAME) {
         if (name_suggested) { name[0] = '\0'; name_suggested = 0; }
         for (const char* c = e->text.text; *c; c++) {
@@ -123,8 +218,8 @@ void start_menu_handle_event(const SDL_Event* e) {
         }
     } else if (e->type == SDL_CONTROLLERBUTTONDOWN) {
         if (e->cbutton.button == SDL_CONTROLLER_BUTTON_X) { want_delete = 1; want_reroll = 1; }
-        if (e->cbutton.button == SDL_CONTROLLER_BUTTON_A && (view == VIEW_NAME || view == VIEW_LOOK)) typed_enter = 1;
-        if (e->cbutton.button == SDL_CONTROLLER_BUTTON_B && (view == VIEW_NAME || view == VIEW_LOOK)) typed_escape = 1;
+        if (e->cbutton.button == SDL_CONTROLLER_BUTTON_A && (view == VIEW_NAME || view == VIEW_LOOK || view == VIEW_EDIT)) typed_enter = 1;
+        if (e->cbutton.button == SDL_CONTROLLER_BUTTON_B && (view == VIEW_NAME || view == VIEW_LOOK || view == VIEW_EDIT)) typed_escape = 1;
     }
     // Backspace repeats while held.
     if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_BACKSPACE && view == VIEW_NAME) {
@@ -170,6 +265,63 @@ StartChoice start_menu_update(const InputState* input) {
             if (enter || input->menu_confirm) { view = VIEW_LIST; return START_NEW; }
             return START_NOTHING;
 
+        case VIEW_ONLINE: {
+            int n = 3;   // host, join, back
+            if (input->menu_up)   online_cursor = (online_cursor - 1 + n) % n;
+            if (input->menu_down) online_cursor = (online_cursor + 1) % n;
+            if (input->menu_cancel || escape) { view = VIEW_LIST; return START_NOTHING; }
+            if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
+            if (online_cursor == 0) { view = VIEW_HOST; online_cursor = 0; }
+            else if (online_cursor == 1) { view = VIEW_JOIN; online_cursor = join_address[0] ? 2 : 0; }
+            else view = VIEW_LIST;
+            return START_NOTHING;
+        }
+        case VIEW_HOST: {
+            int n = 3;   // port, start, back
+            if (input->menu_up)   online_cursor = (online_cursor - 1 + n) % n;
+            if (input->menu_down) online_cursor = (online_cursor + 1) % n;
+            if (input->menu_cancel || escape) { view = VIEW_ONLINE; online_cursor = 0; return START_NOTHING; }
+            if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
+            if (online_cursor == 0) begin_edit(port_text, sizeof(port_text), 1, "Port", VIEW_HOST);
+            else if (online_cursor == 1 && port_ok()) begin_pick(START_HOST);
+            else if (online_cursor == 2) { view = VIEW_ONLINE; online_cursor = 0; }
+            return START_NOTHING;
+        }
+        case VIEW_JOIN: {
+            int n = 4;   // address, code, join, back
+            if (input->menu_up)   online_cursor = (online_cursor - 1 + n) % n;
+            if (input->menu_down) online_cursor = (online_cursor + 1) % n;
+            if (input->menu_cancel || escape) { view = VIEW_ONLINE; online_cursor = 1; return START_NOTHING; }
+            if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
+            if (online_cursor == 0) begin_edit(join_address, sizeof(join_address), 0, "Host's address", VIEW_JOIN);
+            else if (online_cursor == 1) begin_edit(join_code, sizeof(join_code), 0, "Join code", VIEW_JOIN);
+            else if (online_cursor == 2 && join_address[0]) begin_pick(START_JOIN);
+            else if (online_cursor == 3) { view = VIEW_ONLINE; online_cursor = 1; }
+            return START_NOTHING;
+        }
+        case VIEW_EDIT:
+            if (enter || escape) {   // typed straight in: kept either way
+                SDL_StopTextInput();
+                view = edit_back;
+                edit_buf = NULL;
+            }
+            return START_NOTHING;
+        case VIEW_PICK: {
+            int n = pick_count + 1;   // the saves, back
+            if (input->menu_up)   online_cursor = (online_cursor - 1 + n) % n;
+            if (input->menu_down) online_cursor = (online_cursor + 1) % n;
+            View back = picking_for == START_HOST ? VIEW_HOST : VIEW_JOIN;
+            if (input->menu_cancel || escape) { view = back; online_cursor = 0; return START_NOTHING; }
+            if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
+            if (online_cursor >= pick_count) { view = back; online_cursor = 0; return START_NOTHING; }
+            chosen_slot = pick_rows[online_cursor];
+            host_port = atoi(port_text);
+            for (char* c = join_code; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');
+            online_save();
+            view = VIEW_LIST;
+            return (StartChoice)picking_for;
+        }
+
         case VIEW_DELETE:
             if (input->menu_cancel || escape) { view = VIEW_LIST; return START_NOTHING; }
             if (input->menu_confirm || input->interact || enter) {
@@ -187,6 +339,7 @@ StartChoice start_menu_update(const InputState* input) {
 
             if (rows[cursor] == ROW_QUIT) return START_QUIT;
             if (rows[cursor] == ROW_VERSUS) return START_VERSUS;
+            if (rows[cursor] == ROW_ONLINE) { online_load(); view = VIEW_ONLINE; online_cursor = 0; return START_NOTHING; }
             if (rows[cursor] == ROW_NEW) {
                 if (save_free_slot() < 0) return START_NOTHING;   // shown as full
                 begin_naming();
@@ -397,8 +550,8 @@ static void draw_title(SDL_Renderer* r, TTF_Font* font) {
 }
 
 void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
-    static char lines[SAVE_SLOTS + 3][96];
-    const char* shown[SAVE_SLOTS + 3];
+    static char lines[SAVE_SLOTS + 4][160];
+    const char* shown[SAVE_SLOTS + 4];
 
     draw_backdrop(r, font);
     if (view == VIEW_TITLE) { draw_title(r, font); return; }
@@ -435,6 +588,57 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         return;
     }
 
+    if (view == VIEW_ONLINE) {
+        const char* intro[2] = { "Play with friends over the internet, or on your own network.", "" };
+        const char* row[3] = { "Host a game", "Join a game", "Back" };
+        draw_list_screen(r, font, "PLAY ONLINE", intro, 2, row, 3, online_cursor, "Enter: choose   Esc: back");
+        return;
+    }
+    if (view == VIEW_HOST) {
+        static char port_row[48];
+        snprintf(port_row, sizeof(port_row), "Port      %s%s", port_text, port_ok() ? "" : "  (1024 to 65535)");
+        const char* intro[4] = { "Your friends join at your address on this port. Over the internet,",
+                                 "forward it on your router (TCP) to this computer first.",
+                                 "A join code to give them is shown once you are in.", "" };
+        const char* row[3] = { port_row, "Choose a character and open the game", "Back" };
+        draw_list_screen(r, font, "HOST A GAME", intro, 4, row, 3, online_cursor, "Enter: choose or change   Esc: back");
+        return;
+    }
+    if (view == VIEW_JOIN) {
+        static char a_row[160], c_row[48];
+        snprintf(a_row, sizeof(a_row), "Address   %s", join_address[0] ? join_address : "(type the host's address)");
+        snprintf(c_row, sizeof(c_row), "Code      %s", join_code[0] ? join_code : "(the host's join code)");
+        const char* intro[3] = { "The host's address: an IP, or a name, with :port if it isn't 27960.",
+                                 "The code is shown in the corner of the host's screen.", "" };
+        const char* row[4] = { a_row, c_row, "Choose a character and join", "Back" };
+        draw_list_screen(r, font, "JOIN A GAME", intro, 3, row, 4, online_cursor, "Enter: choose or change   Esc: back");
+        return;
+    }
+    if (view == VIEW_EDIT) {
+        static char field[160];
+        int blink = (SDL_GetTicks() / 500) % 2;
+        snprintf(field, sizeof(field), "%s%s", edit_buf ? edit_buf : "", blink ? "_" : " ");
+        const char* intro[2] = { edit_label, "" };
+        const char* row[1] = { field };
+        draw_list_screen(r, font, picking_for == START_HOST || edit_back == VIEW_HOST ? "HOST A GAME" : "JOIN A GAME",
+                         intro, 2, row, 1, -1, "Type it.  Ctrl+V: paste   Backspace: delete   Enter: done");
+        return;
+    }
+    if (view == VIEW_PICK) {
+        for (int i = 0; i < pick_count; i++) {
+            int s = pick_rows[i];
+            snprintf(lines[i], sizeof(lines[i]), "%-20s  Day %-4d %d cr", saves[s].name, saves[s].day, saves[s].credits);
+            shown[i] = lines[i];
+        }
+        snprintf(lines[pick_count], sizeof(lines[pick_count]), "Back");
+        shown[pick_count] = lines[pick_count];
+        const char* intro[2] = { picking_for == START_HOST ? "Who do you play? The world is this character's."
+                                                           : "Who do you bring? What they earn comes home with them.", "" };
+        draw_list_screen(r, font, picking_for == START_HOST ? "HOST A GAME" : "JOIN A GAME", intro, 2,
+                         shown, pick_count + 1, online_cursor, pick_count ? "Enter: go   Esc: back" : "Make a character first.   Esc: back");
+        return;
+    }
+
     if (view == VIEW_NAME) {
         static char field[64];
         int blink = (SDL_GetTicks() / 500) % 2;
@@ -450,6 +654,8 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         int s = rows[i];
         if (s == ROW_NEW) {
             snprintf(lines[i], sizeof(lines[i]), save_free_slot() < 0 ? "New character (no free slots)" : "New character");
+        } else if (s == ROW_ONLINE) {
+            snprintf(lines[i], sizeof(lines[i]), "Play online");
         } else if (s == ROW_VERSUS) {
             snprintf(lines[i], sizeof(lines[i]), "Versus (two players)");
         } else if (s == ROW_QUIT) {

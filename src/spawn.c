@@ -76,13 +76,36 @@ void spawn_direction(float* dx, float* dy, float* dz) {
 }
 
 // Fills in the size, shape and drift shared by every rock.
+/* A rock's size, from pebbles to the odd giant that dwarfs a ship: mostly
+   small and middling, now and then big, rarely huge -- spread evenly in
+   scale within each band, so the belt never looks like one size of rock. */
+static float rock_size(void) {
+    static const struct { float share, lo, hi; } BANDS[] = {
+        { 0.38f,   8.0f,  20.0f },   // pebbles
+        { 0.36f,  20.0f,  45.0f },   // the common run
+        { 0.18f,  45.0f,  90.0f },   // big
+        { 0.06f,  90.0f, 160.0f },   // boulders the size of a frigate
+        { 0.02f, 160.0f, 260.0f },   // giants
+    };
+    float roll = frand(), at = 0.0f;
+    for (int i = 0; i < (int)(sizeof(BANDS) / sizeof(BANDS[0])); i++) {
+        at += BANDS[i].share;
+        if (roll < at || i == (int)(sizeof(BANDS) / sizeof(BANDS[0])) - 1)
+            return BANDS[i].lo * powf(BANDS[i].hi / BANDS[i].lo, frand());
+    }
+    return 30.0f;
+}
+
 static void init_asteroid_body(Asteroid* a) {
-    a->radius = 20 + rand() % 30;
+    a->radius = rock_size();
     generate_asteroid_outline(a);
 
     float dx, dy, dz;
     spawn_direction(&dx, &dy, &dz);
-    float speed = 0.2f + (rand() % (70 - (int)(a->radius))) / 100.0f;
+    // The small ones skitter, the big ones barely move.
+    float pace = 30.0f / (a->radius + 10.0f);
+    if (pace > 1.2f) pace = 1.2f;
+    float speed = 0.05f + frand() * 0.6f * pace;
     a->vx = dx * speed;
     a->vy = dy * speed;
     a->vz = dz * speed;
@@ -90,7 +113,8 @@ static void init_asteroid_body(Asteroid* a) {
     a->dominant_ore = ore_roll_composition(a->composition, threat_here(a->x, a->y));
 
     // Richer rock is tougher rock: cutting platinum is a real commitment.
-    int base_hits = (int)a->radius / 6;
+    // Bigger is more to cut, but a giant is a long job, not an endless one.
+    int base_hits = a->radius <= 50.0f ? (int)a->radius / 6 : 8 + (int)(a->radius - 50.0f) / 15;
     a->hits_required = (int)(base_hits * ore_hardness(a->dominant_ore) + 0.5f);
     if (a->hits_required < 1) a->hits_required = 1;
 

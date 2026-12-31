@@ -2,6 +2,7 @@
 #include "credits.h"
 #include "world.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 static const AbilityDef ABILITIES[ABILITY_COUNT] = {
@@ -97,10 +98,52 @@ int ability_cost(Ability a) {
     return (d->cost * (300 - skill) + 199) / 200;
 }
 
-// A third of the time at skill 1, never from 60 on.
-float ability_fizzle_chance(Ability a) {
-    float c = 0.35f - skill_level(ability_def(a)->skill) * 0.006f;
-    return c > 0.0f ? c : 0.0f;
+/* Tiers, by school: the cheap and simple ones from the start, the big ones
+   for those who've worked at it. */
+static const unsigned char TIERS[ABILITY_COUNT] = {
+    // Elemental
+    [ABILITY_SPARK] = TIER_NOVICE, [ABILITY_VINE_SNARE] = TIER_NOVICE,
+    [ABILITY_FIREBOLT] = TIER_APPRENTICE, [ABILITY_FROST_LANCE] = TIER_APPRENTICE,
+    [ABILITY_FROST_NOVA] = TIER_ADEPT, [ABILITY_CHAIN_LIGHTNING] = TIER_ADEPT, [ABILITY_POISON_CLOUD] = TIER_ADEPT,
+    [ABILITY_TIDAL_WAVE] = TIER_EXPERT, [ABILITY_FIRE_NOVA] = TIER_EXPERT,
+    // Healing
+    [ABILITY_MEND] = TIER_NOVICE, [ABILITY_CLEANSE] = TIER_NOVICE,
+    [ABILITY_REGENERATE] = TIER_APPRENTICE, [ABILITY_WARD] = TIER_APPRENTICE,
+    [ABILITY_SMITE] = TIER_ADEPT,
+    [ABILITY_RESTORE] = TIER_EXPERT,
+    // Illusion
+    [ABILITY_FEAR] = TIER_NOVICE, [ABILITY_DAZE] = TIER_NOVICE,
+    [ABILITY_PACIFY] = TIER_APPRENTICE, [ABILITY_SHADOW_STEP] = TIER_APPRENTICE,
+    [ABILITY_SOUL_DRAIN] = TIER_ADEPT,
+    [ABILITY_ENRAGE] = TIER_EXPERT,
+    // Kinesis
+    [ABILITY_PUSH] = TIER_NOVICE, [ABILITY_BLINK] = TIER_NOVICE,
+    [ABILITY_GALE] = TIER_APPRENTICE,
+    [ABILITY_WATER_PRISON] = TIER_ADEPT, [ABILITY_GRAVITY_WELL] = TIER_ADEPT,
+    [ABILITY_THUNDERCLAP] = TIER_EXPERT,
+};
+
+AbilityTier ability_tier(Ability a) {
+    return (a >= 0 && a < ABILITY_COUNT) ? (AbilityTier)TIERS[a] : TIER_NOVICE;
+}
+
+const char* ability_tier_name(AbilityTier t) {
+    static const char* const NAMES[TIER_COUNT] = { "Novice", "Apprentice", "Adept", "Expert" };
+    return (t >= 0 && t < TIER_COUNT) ? NAMES[t] : "";
+}
+
+int ability_tier_skill(AbilityTier t) {
+    static const int AT[TIER_COUNT] = { 1, 25, 50, 75 };
+    return (t >= 0 && t < TIER_COUNT) ? AT[t] : 1;
+}
+
+int ability_skilled(Ability a) {
+    return skill_level(ability_def(a)->skill) >= ability_tier_skill(ability_tier(a));
+}
+
+void ability_needs(Ability a, char* out, int size) {
+    AbilityTier t = ability_tier(a);
+    snprintf(out, (size_t)size, "%s %s (%d)", ability_tier_name(t), skill_name(ability_def(a)->skill), ability_tier_skill(t));
 }
 
 int ability_roll(Ability a) {

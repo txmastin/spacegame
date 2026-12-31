@@ -186,6 +186,9 @@ int station_map_keep_clear(int x, int y);
    anything else. A shop with none is given one on its usual spot. */
 int station_map_refiner_at(int x, int y);
 
+// A versus sim (a weapons console in a hangar bay) on this tile of the current map.
+int station_map_versus_at(int x, int y);
+
 // The station's hostel, as its building; -1 if it has none.
 int station_map_hostel(int station);
 
@@ -265,14 +268,21 @@ void station_map_cave_room(int i, int* x0, int* y0, int* x1, int* y1);
    district's door to the next's; hatches go down a floor at a time. */
 #define DEEP_FLOORS       8
 #define STATION_MAP_DEEP  (GEO_STATION_COUNT + 1)            // floor 1's slot; floor n's is + n - 1
-#define STATION_MAP_COUNT (STATION_MAP_DEEP + DEEP_FLOORS)
+/* Ship interiors: each player's own ship, walked about inside, in a slot
+   of its own after the underways' (that player's seat, 0..3). */
+#define STATION_MAP_SHIP  (STATION_MAP_DEEP + DEEP_FLOORS)
+#define STATION_MAP_SHIPS 4
+#define STATION_MAP_COUNT (STATION_MAP_SHIP + STATION_MAP_SHIPS)
 
 typedef enum {
     PORTAL_GATE,       // a station's closed door into the underway between two districts
     PORTAL_EXIT,       // floor 1's door back out to a district
     PORTAL_UP,         // a deeper floor's way back up
     PORTAL_HATCH,      // down a floor
-    PORTAL_TELEPORT    // a deep floor's pad straight back to floor 1
+    PORTAL_TELEPORT,   // a deep floor's pad straight back to floor 1
+    PORTAL_HELM,       // a ship's pilot's chair: sit in it to fly
+    PORTAL_AIRLOCK,    // a ship's way in and out, docked
+    PORTAL_SEAT        // a passenger's chair by the helm: sit in it to ride, looking out ahead
 } PortalKind;
 
 typedef struct {
@@ -310,7 +320,23 @@ int  station_map_is_deep(void);       // the current map is an underway floor
 // Counts up each time map slot `map` is made afresh (underway floors), for what is built from it.
 unsigned station_map_made_serial(int map);
 int  station_map_deep_floor(void);    // ...which, 1.., or 0
-int  station_map_is_away(void);       // a cave's or an underway's: no people, shops or homes
+int  station_map_is_away(void);       // a cave's, an underway's or a ship's: no people, shops or homes
+/* A ship's inside, made in slot `map` (STATION_MAP_SHIP + seat) for a hull
+   `hit_size` big (ship.h: a Scout 17, a Dreadnought 69), from `seed`: a
+   one-room cabin for the smallest, up to a bridge, crew quarters for four,
+   a galley, a medbay and an engine room for the biggest. Its pilot's chair
+   is a PORTAL_HELM, its way out a PORTAL_AIRLOCK. */
+void station_map_generate_ship(int map, int hit_size, unsigned seed);
+int  station_map_is_ship(void);        // the current map is a ship's inside
+int  station_map_ship_made(int map);   // that slot has been made
+// Its furniture, all but the pilot's chair, as a save keeps it (x, y off the map's corner).
+int  station_map_ship_read(int map, HomePiece* out, int max);
+// ...and laid back over it, in place of whatever stands there now. How many went in.
+int  station_map_ship_write(int map, const HomePiece* in, int n);
+// On the current ship's map: a piece standing at (x, y), `tw` wide, would block the helm or the airlock.
+// Where the ship on map `map` can break: up to `max` wall panels (x, y), bow first. How many.
+int  station_map_ship_spots(int map, int* xs, int* ys, int max);
+int  station_map_ship_keep_clear(int x, int y, int tw);
 int  station_map_room_count_in(int map);
 void station_map_room_in(int map, int i, int* x0, int* y0, int* x1, int* y1);
 

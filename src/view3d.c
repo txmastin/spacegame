@@ -52,6 +52,7 @@ typedef struct {
     int   kind, index;
     float x, y, z, reach;          // world centre, and how far its drawing spreads
     float turn;                    // how far its cell is turned on screen
+    float squash, squash_at;       // shortened this much along this screen angle (1: not at all)
     CameraProjection p;
     float alpha;
     float k;                       // the cell's pixels per world pixel
@@ -170,6 +171,7 @@ static Item* add(int kind, int index, float x, float y, float z, float reach,
     /* A port is a landmark: however far, it shows at least this big, so it
        can be steered by -- not shrunk to a speck under its name. */
     it->far_port = 0;
+    it->squash = 1.0f; it->squash_at = 0.0f;
     if (kind == ITEM_STATION || kind == ITEM_CAVE) {
         // The floor itself shrinks with range, so a far port still reads as far.
         float dist = dist3(x, y, z, eye.x, eye.y, eye.z);
@@ -211,6 +213,24 @@ static void add_headed(int kind, int index, float x, float y, float z, float rea
        read the right way up only that way round. */
     int ship = kind == ITEM_ENEMY || kind == ITEM_MINER || kind == ITEM_OTHER;
     if (it) it->turn = turn_for(heading, d, ship ? FACING_TILT : -FACING_TILT);
+}
+
+/* A shot, as it is seen to go: by its motion past you (yours moving with you
+   leaves only the muzzle's push), and shorter the more of that is straight
+   away from you or at you -- a round going off down the sight is end on, not
+   a streak across the view. */
+static void add_shot(int index, const Projectile* p, const PlayerShip* pl, Vec3 eye) {
+    Vec3 d = v3(p->vx - pl->vx, p->vy - pl->vy, p->vz - pl->vz);
+    if (v3len(d) < 0.001f) d = v3(p->vx, p->vy, p->vz);
+    if (v3len(d) < 0.001f) d = heading_dir(p->angle, 0.0f);
+    d = v3norm(d);
+    Item* it = add(ITEM_SHOT, index, p->x, p->y, p->z, 48.0f, eye, FOG_NEAR, FOG_FAR);
+    if (!it) return;
+    it->turn = turn_for(p->angle, d, -FACING_TILT);
+    float along = v3dot(d, camera_eye_fwd());
+    float across = sqrtf(fmaxf(0.0f, 1.0f - along * along));
+    it->squash = across < 0.22f ? 0.22f : across;
+    it->squash_at = it->turn + p->angle;
 }
 
 /* How far a hull's drawing reaches from its middle, whichever way it is
@@ -286,9 +306,7 @@ static void gather(const View3dScene* s) {
     for (int i = 0; i < s->projectile_count; i++) {
         const Projectile* p = &s->projectiles[i];
         if (!p->alive) continue;
-        Vec3 d = v3(p->vx, p->vy, p->vz);
-        if (v3len(d) < 0.001f) d = heading_dir(p->angle, 0.0f);
-        add_headed(ITEM_SHOT, i, p->x, p->y, p->z, 48.0f, eye, p->angle, v3norm(d));
+        add_shot(i, p, pl, eye);
     }
     for (int i = 0; i < VFX_MAX; i++) {
         float x, y, z, reach, heading;
@@ -471,9 +489,17 @@ static void blit(SDL_Renderer* r, const Item* it) {
     Uint8 a = (Uint8)(it->alpha * 255.0f);
     SDL_Color c = premultiplied ? (SDL_Color){ a, a, a, a } : (SDL_Color){ 255, 255, 255, a };
     SDL_Vertex q[4];
+    float sq = it->squash > 0.0f && it->squash < 1.0f ? it->squash : 1.0f;
+    float ax = cosf(it->squash_at), ay = sinf(it->squash_at);
     for (int i = 0; i < 4; i++) {
-        q[i].position.x = it->p.sx + lx[i] * ca - ly[i] * sa;
-        q[i].position.y = it->p.sy + lx[i] * sa + ly[i] * ca;
+        float ox = lx[i] * ca - ly[i] * sa, oy = lx[i] * sa + ly[i] * ca;
+        if (sq < 1.0f) {   // shortened along its line of flight
+            float par = ox * ax + oy * ay;
+            ox -= par * (1.0f - sq) * ax;
+            oy -= par * (1.0f - sq) * ay;
+        }
+        q[i].position.x = it->p.sx + ox;
+        q[i].position.y = it->p.sy + oy;
         q[i].tex_coord.x = u[i];
         q[i].tex_coord.y = v[i];
         q[i].color = c;

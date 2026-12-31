@@ -1,6 +1,7 @@
 #include "gear.h"
 #include "skills.h"
 #include "world.h"
+#include "session.h"
 
 static const char* const NAMES[SKILL_COUNT] = {
     "Long blades", "Blunt weapons", "Hand-to-hand", "Firearms", "Block", "Heavy armor",
@@ -12,6 +13,8 @@ static const char* const NAMES[SKILL_COUNT] = {
 #define NEWS_MAX 16
 static int news[NEWS_MAX];
 static int news_count = 0;
+// Each player's own: what player 2 learned goes up over player 2 (session.h).
+SESSION_STATE(skills, SESSION_VAR(news) SESSION_VAR(news_count))
 
 void skills_init(void) {
     for (int s = 0; s < SKILL_COUNT; s++) {

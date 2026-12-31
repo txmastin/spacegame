@@ -9,6 +9,11 @@
 #include "geo.h"
 #include "ui.h"
 #include "credits.h"
+#include "ship.h"
+#include "world.h"
+#include "session.h"
+#include "pad_mouse.h"
+#include "input.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -21,6 +26,10 @@
 
 static int is_open = 0, closing = 0;
 static int home = -1, building = -1;
+/* Or your own ship's inside (station_map.h), opened from the hangar: the
+   whole ship is yours to arrange, all but the pilot's chair, and nothing
+   may stand in the way of the helm or the airlock. */
+static int ship_mode = 0;
 static int player_x, player_y;
 static int cam_x, cam_y;
 static int mouse_x, mouse_y;
@@ -176,7 +185,12 @@ static int fits_here(int layer, int id, int orient, int nudge, int kind, int x, 
     static const char* on_you = "You're standing there";
     static const char* blocks = "That would block the way";
     static const char* nope = "It doesn't fit there";
-    if (!station_map_piece_inside(building, layer, id, orient, x, y)) { *why = outside; return 0; }
+    if (ship_mode) {
+        if (layer == DECOR_PROP && station_map_ship_keep_clear(x, y, decor_tiles_wide(id) > 0 ? decor_tiles_wide(id) : 1)) {
+            *why = "Keep the helm and the airlock clear";
+            return 0;
+        }
+    } else if (!station_map_piece_inside(building, layer, id, orient, x, y)) { *why = outside; return 0; }
     if (layer == DECOR_PROP && station_map_piece_covers(id, kind, nudge, x, y, player_x, player_y)) { *why = on_you; return 0; }
     int f = station_map_decor_fits(layer, id, orient, nudge, kind, x, y);
     if (f == 2) { *why = blocks; return 0; }
@@ -192,10 +206,12 @@ static int hits_under_mouse(Hit* out, int max) {
     if (!tile_of_mouse(&tx, &ty)) return 0;
     for (int y = ty - 2; y <= ty + 5; y++)
         for (int x = tx - 4; x <= tx + 2; x++) {
-            if (!station_map_property_inside(station_map_current(), building, x, y)) continue;
+            if (!ship_mode && !station_map_property_inside(station_map_current(), building, x, y)) continue;
             for (int layer = 0; layer < DECOR_LAYERS; layer++) {
                 int ax, ay, id = station_map_decor_at(x, y, layer, &ax, &ay);
                 if (id < 0 || ax != x || ay != y) continue;
+                // The pilot's chair is the helm: it stays.
+                if (ship_mode && layer == DECOR_PROP && station_map_portal_at(x, y) >= 0) continue;
                 SDL_Rect b;
                 int nudge = station_map_decor_nudge(x, y, layer);
                 deck_art_piece_bounds(layer, id, station_map_decor_orient(x, y, layer), nudge, x, y, cam_x, cam_y, &b);
@@ -217,7 +233,23 @@ static int hits_under_mouse(Hit* out, int max) {
 
 /* ---- changing things ---- */
 
-static void changed(void) { home_capture(home); }
+// What is in it now, kept: in the home's record, or the ship's (world.h).
+static void changed(void) {
+    if (!ship_mode) { home_capture(home); return; }
+    int slot = world.ships.active;
+    const Ship* sh = ship_get();
+    if (slot < 0 || slot >= FLEET_MAX || !sh) return;
+    ShipDecor* d = &world.ship_decor.ship[slot];
+    d->hull = (unsigned char)(sh->ship_class + 1);
+    d->style = (unsigned char)sh->style;
+    d->count = (short)station_map_ship_read(station_map_current(), d->pieces, SHIP_DECOR_PIECES);
+}
+
+// Room aboard for one more (what a ship's record keeps).
+static int ship_has_room(void) {
+    static HomePiece scratch[SHIP_DECOR_PIECES + 1];
+    return station_map_ship_read(station_map_current(), scratch, SHIP_DECOR_PIECES + 1) < SHIP_DECOR_PIECES;
+}
 
 static void note_top(int layer, int x, int y) {
     int ax, ay;
@@ -291,6 +323,7 @@ static void buy(int slot) {
     char name[48], line[120];
     nice_name(id, kind_for(id), name, sizeof(name));
     if (home_stock_sold(slot)) { say("Bought already today. Look again tomorrow."); return; }
+    if (ship_mode && !ship_has_room()) { say("The ship is full: sell something back first"); return; }
     if (!credits_spend(furniture_price(id))) {
         snprintf(line, sizeof(line), "%s costs %d cr; you have %d", name, furniture_price(id), credits_get());
         say(line);
@@ -307,7 +340,7 @@ static void buy(int slot) {
     grab_qx = held_layer == DECOR_PROP ? decor_tiles_wide(id) * 2 : 2;
     grab_qy = 2;
     sel = 0;
-    snprintf(line, sizeof(line), "Bought: %s. Click inside your quarters to put it down", name);
+    snprintf(line, sizeof(line), "Bought: %s. Click inside your %s to put it down", name, ship_mode ? "ship" : "quarters");
     say(line);
 }
 
@@ -327,7 +360,7 @@ static void sell(void) {
     if (sel_layer == DECOR_PROP) top = station_map_decor_at(sel_x, sel_y, DECOR_TOP, &ax, &ay);
     if (home_piece_is_catalog(top)) { say("Move the catalog off it first"); return; }
     int own = own_id(sel_layer, id, sel_x, sel_y);
-    if (sel_layer == DECOR_PROP && home_piece_is_storage(own) && home_storage_count(home) <= 1 &&
+    if (!ship_mode && sel_layer == DECOR_PROP && home_piece_is_storage(own) && home_storage_count(home) <= 1 &&
         home_chest_count(home) > 0) {
         say("Empty the chest first: this is the last place you have to keep things");
         return;
@@ -353,6 +386,7 @@ void home_deco_open(int h, int px, int py) {
     if (!hm || !hm->owned || hm->station != station_map_current()) return;
     const Building* b = station_map_building(hm->building);
     if (!b) return;
+    ship_mode = 0;
     home = h;
     building = hm->building;
     player_x = px;
@@ -361,6 +395,25 @@ void home_deco_open(int h, int px, int py) {
     int mid_x = (b->x0 + b->x1 + 1) * TILE_SCREEN / 2, mid_y = (b->y0 + b->y1 + 1) * TILE_SCREEN / 2;
     cam_x = mid_x - (VIEW_WIDTH - PANEL_W) / 2;
     cam_y = mid_y - VIEW_HEIGHT / 2;
+    station_draw_hold_camera(1, cam_x, cam_y);
+    is_open = 1;
+    closing = 0;
+    sel = 0;
+    hold = HOLD_NONE;
+    pressing = 0;
+    SDL_GetMouseState(&mouse_x, &mouse_y);
+    say("Click a piece to pick it, drag to move it; buy from the catalog on the right");
+}
+
+void home_deco_open_ship(int px, int py) {
+    if (!station_map_is_ship() || station_map_current() != STATION_MAP_SHIP + session_current()) return;
+    ship_mode = 1;
+    home = building = -1;
+    player_x = px;
+    player_y = py;
+    // The ship in the middle of what the panel leaves; a long one is panned along.
+    cam_x = station_map_width() * TILE_SCREEN / 2 - (VIEW_WIDTH - PANEL_W) / 2;
+    cam_y = player_y * TILE_SCREEN - VIEW_HEIGHT / 2;
     station_draw_hold_camera(1, cam_x, cam_y);
     is_open = 1;
     closing = 0;
@@ -382,7 +435,37 @@ static void close_deco(void) {
 
 int home_deco_update(void) {
     if (closing) { closing = 0; return 2; }
-    return is_open;
+    if (!is_open) return 0;
+    // Arrows, WASD or the right stick pan along a ship too long for the view.
+    static Uint32 last = 0;
+    Uint32 now = SDL_GetTicks();
+    float dt = (now - last) / 1000.0f;
+    if (dt > 0.05f) dt = 0.05f;
+    last = now;
+    float vx = 0.0f, vy = 0.0f;
+    const Uint8* keys = SDL_GetKeyboardState(NULL);
+    if (keys[SDL_SCANCODE_LEFT]  || keys[SDL_SCANCODE_A]) vx -= 1.0f;
+    if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) vx += 1.0f;
+    if (keys[SDL_SCANCODE_UP]    || keys[SDL_SCANCODE_W]) vy -= 1.0f;
+    if (keys[SDL_SCANCODE_DOWN]  || keys[SDL_SCANCODE_S]) vy += 1.0f;
+    // A controller: the left stick is the mouse, A its button; B backs out,
+    // X sells, Y mirrors, Start is done.
+    static const PadMouseKeys PAD = { .b = SDLK_ESCAPE, .x = SDLK_x, .y = SDLK_m, .start = SDLK_RETURN };
+    pad_mouse_update(&PAD);
+    float px, py;
+    pad_mouse_pan(&px, &py);
+    vx += px; vy += py;
+    if (ship_mode && (vx || vy)) {
+        cam_x += (int)(vx * 900.0f * dt);
+        cam_y += (int)(vy * 900.0f * dt);
+        int max_x = station_map_width() * TILE_SCREEN - VIEW_WIDTH / 2, max_y = station_map_height() * TILE_SCREEN - VIEW_HEIGHT / 2;
+        if (cam_x < -VIEW_WIDTH / 2) cam_x = -VIEW_WIDTH / 2;
+        if (cam_y < -VIEW_HEIGHT / 2) cam_y = -VIEW_HEIGHT / 2;
+        if (cam_x > max_x) cam_x = max_x;
+        if (cam_y > max_y) cam_y = max_y;
+        station_draw_hold_camera(1, cam_x, cam_y);
+    }
+    return 1;
 }
 
 /* ---- input ---- */
@@ -521,21 +604,23 @@ void home_deco_draw(SDL_Renderer* r, TTF_Font* font) {
     if (!is_open) return;
     const SDL_Color white = { 235, 235, 240, 255 }, dim = { 150, 150, 160, 255 }, accent = { 150, 255, 150, 255 },
                     gold = { 255, 215, 120, 255 };
-    const Home* hm = home_get(home);
-    const Building* b = station_map_building(building);
-    if (!hm || !b) return;
+    const Home* hm = ship_mode ? NULL : home_get(home);
+    const Building* b = ship_mode ? NULL : station_map_building(building);
+    if (!ship_mode && (!hm || !b)) return;
 
     // Everything but the home in shadow.
+    if (!ship_mode) {
     SDL_Rect in = { b->x0 * TILE_SCREEN - cam_x, b->y0 * TILE_SCREEN - cam_y,
                     (b->x1 - b->x0 + 1) * TILE_SCREEN, (b->y1 - b->y0 + 1) * TILE_SCREEN };
     fill(r, (SDL_Rect){ 0, 0, VIEW_WIDTH, in.y }, 0, 0, 0, 175);
     fill(r, (SDL_Rect){ 0, in.y + in.h, VIEW_WIDTH, VIEW_HEIGHT - in.y - in.h }, 0, 0, 0, 175);
     fill(r, (SDL_Rect){ 0, in.y, in.x, in.h }, 0, 0, 0, 175);
     fill(r, (SDL_Rect){ in.x + in.w, in.y, VIEW_WIDTH - in.x - in.w, in.h }, 0, 0, 0, 175);
+    }
 
     int tx, ty;
     int on_map = tile_of_mouse(&tx, &ty) && !over_panel();
-    if (on_map && hold == HOLD_NONE && station_map_property_inside(station_map_current(), building, tx, ty))
+    if (on_map && hold == HOLD_NONE && (ship_mode || station_map_property_inside(station_map_current(), building, tx, ty)))
         outline(r, (SDL_Rect){ tx * TILE_SCREEN - cam_x, ty * TILE_SCREEN - cam_y, TILE_SCREEN, TILE_SCREEN },
                 (SDL_Color){ 255, 255, 255, 255 }, 70, 1);
 
@@ -572,8 +657,9 @@ void home_deco_draw(SDL_Renderer* r, TTF_Font* font) {
     // Across the top: whose, where, and what is picked.
     fill(r, (SDL_Rect){ 0, 24, VIEW_WIDTH, 72 }, 0, 0, 0, 190);
     char line[200];
-    snprintf(line, sizeof(line), "DECORATING   %s, %s, %s", home_label(home), geo_district(b->district)->name,
-             geo_station(hm->station)->name);
+    if (ship_mode) snprintf(line, sizeof(line), "CUSTOMIZING   your %s", ship_class_name());
+    else snprintf(line, sizeof(line), "DECORATING   %s, %s, %s", home_label(home), geo_district(b->district)->name,
+                  geo_station(hm->station)->name);
     draw_text(r, font, line, 40, 32, accent, 0);
     snprintf(line, sizeof(line), "%d cr", credits_get());
     draw_text(r, font, line, VIEW_WIDTH - PANEL_W - 200, 32, gold, 0);
@@ -596,10 +682,19 @@ void home_deco_draw(SDL_Renderer* r, TTF_Font* font) {
     draw_panel(r, font);
 
     fill(r, (SDL_Rect){ 0, VIEW_HEIGHT - 88, VIEW_WIDTH, 88 }, 0, 0, 0, 190);
-    draw_text(r, font, "Click pick   Drag move (Alt: whole tiles)   M mirror   X sell back (half price)   "
-                       "Click the catalog to buy", 40, VIEW_HEIGHT - 80, dim, 0);
-    draw_text(r, font, "Right-click / Esc drop what's in hand (a new piece goes back, refunded)   "
-                       "Esc or Enter when done", 40, VIEW_HEIGHT - 48, dim, 0);
+    if (input_controller_connected()) {
+        draw_text(r, font, "Left stick: cursor   A pick / hold A to drag / A on the catalog to buy   Y mirror   X sell back (half price)",
+                  40, VIEW_HEIGHT - 80, dim, 0);
+        draw_text(r, font, ship_mode ? "B drop what's in hand (a new piece is refunded)   Right stick pan   Start when done"
+                                     : "B drop what's in hand (a new piece is refunded)   Start when done",
+                  40, VIEW_HEIGHT - 48, dim, 0);
+    } else {
+        draw_text(r, font, "Click pick   Drag move (Alt: whole tiles)   M mirror   X sell back (half price)   "
+                           "Click the catalog to buy", 40, VIEW_HEIGHT - 80, dim, 0);
+        draw_text(r, font, ship_mode ? "Right-click / Esc drop what's in hand   WASD pan   Esc or Enter when done"
+                                     : "Right-click / Esc drop what's in hand (a new piece goes back, refunded)   "
+                                       "Esc or Enter when done", 40, VIEW_HEIGHT - 48, dim, 0);
+    }
 
     if (message[0] && !SDL_TICKS_PASSED(SDL_GetTicks(), message_until)) {
         int w = 0, h = 0;
@@ -608,11 +703,12 @@ void home_deco_draw(SDL_Renderer* r, TTF_Font* font) {
         fill(r, box, 0, 0, 0, 200);
         draw_text(r, font, message, box.x + 20, box.y + 8, white, 0);
     }
+    pad_mouse_draw(r);
 }
 
 /* Split screen: one player decorating their home: the editor, its camera, what is held (session.h). */
 SESSION_STATE(home_deco,
-    SESSION_VAR(is_open) SESSION_VAR(closing) SESSION_VAR(home) SESSION_VAR(building)
+    SESSION_VAR(is_open) SESSION_VAR(closing) SESSION_VAR(home) SESSION_VAR(building) SESSION_VAR(ship_mode)
     SESSION_VAR(player_x) SESSION_VAR(player_y) SESSION_VAR(cam_x) SESSION_VAR(cam_y)
     SESSION_VAR(mouse_x) SESSION_VAR(mouse_y) SESSION_VAR(sel) SESSION_VAR(sel_layer)
     SESSION_VAR(sel_x) SESSION_VAR(sel_y) SESSION_VAR(hold) SESSION_VAR(held_slot)

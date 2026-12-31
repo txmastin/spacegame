@@ -23,6 +23,13 @@ static struct {
 static int floor_now = 0;        // this player's floor, 0 if not down here
 static int came_side = 0;        // ...and the end of floor 1 they came in by
 static unsigned uses = 0;        // every time down is a new place
+/* Online, a guest's game: the floors are the host's. Its `stack` comes from
+   the host (deep_mirror_take); the maps are made here from the same seed, up
+   to as far as the host has made them, and whoever lives there comes from
+   the host's list of foes. What it needs made, it asks for. */
+static int mirror = 0;
+static int made_here = 0;
+static int ask_kind = 0, ask_a = 0, ask_b = 0;
 
 SESSION_STATE(deep, SESSION_VAR(floor_now) SESSION_VAR(came_side))
 
@@ -211,6 +218,16 @@ static void tidy_foes(void) {
 }
 
 static void make_floors(int upto) {
+    if (mirror) {
+        while (made_here < upto && made_here < stack.made) {
+            int f = ++made_here;
+            unsigned h = stack.seed ^ (unsigned)f * 0x9E3779B1u;
+            h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
+            int teleport = f >= 4 && (h & 0x100u);
+            station_map_generate_deep(f, stack.seed, stack.style, f < DEEP_FLOORS, teleport);
+        }
+        return;
+    }
     tidy_foes();
     while (stack.made < upto && stack.made < DEEP_FLOORS) {
         int f = ++stack.made;
@@ -225,6 +242,7 @@ static void make_floors(int upto) {
 }
 
 static void forget(void) {
+    if (mirror) return;   // the host's to forget
     int fighting = combat_anyone_fighting();
     for (int f = 1; f <= DEEP_FLOORS; f++) {
         int map = deep_map_of(f);
@@ -259,6 +277,19 @@ static int place_by(int map, PortalKind kind, int side, int* x, int* y, int* fac
 }
 
 int deep_enter(int station, int passage, int side, int* x, int* y, int* face, char* why, int size) {
+    if (mirror) {
+        why[0] = 0;
+        if (!stack.active || stack.station != station || stack.passage != passage || stack.made < 1) {
+            ask_kind = 1; ask_a = station; ask_b = passage;   // the host opens it, and says
+            return 0;
+        }
+        make_floors(1);
+        if (!place_by(deep_map_of(1), PORTAL_EXIT, side, x, y, face)) return 0;
+        floor_now = 1;
+        came_side = side;
+        set_pace();
+        return 1;
+    }
     if (stack.active && (stack.station != station || stack.passage != passage)) {
         if (others_inside()) {
             snprintf(why, (size_t)size, "Sealed from the other side. Someone's down another way.");
@@ -287,6 +318,11 @@ int deep_enter(int station, int passage, int side, int* x, int* y, int* face, ch
 int deep_down(int* x, int* y, int* face, char* why, int size) {
     if (floor_now <= 0) return 0;
     if (floor_now >= DEEP_FLOORS) { snprintf(why, (size_t)size, "It goes no deeper."); return 0; }
+    if (mirror && stack.made < floor_now + 1) {
+        why[0] = 0;
+        ask_kind = 2; ask_a = floor_now + 1; ask_b = 0;
+        return 0;
+    }
     make_floors(floor_now + 1);
     if (!place_by(deep_map_of(floor_now + 1), PORTAL_UP, -1, x, y, face)) return 0;
     floor_now++;
@@ -364,4 +400,69 @@ void deep_after_load(void) {
     for (int f = 1; f <= DEEP_FLOORS; f++) scrap_remove_station(deep_map_of(f));
     scrap_remove_outside_districts();
     job_tunnels_closed();
+}
+
+/* ---- online (online.c) ---- */
+
+typedef struct { int active, station, passage, style; unsigned seed; int made; } DeepState;
+
+void deep_set_mirror(int on) { mirror = on; made_here = 0; ask_kind = 0; }
+
+size_t deep_state_size(void) { return sizeof(DeepState); }
+void deep_state_get(void* out) {
+    DeepState d = { stack.active, stack.station, stack.passage, stack.style, stack.seed, stack.made };
+    memcpy(out, &d, sizeof(d));
+}
+
+void deep_mirror_take(const void* in) {
+    DeepState d;
+    memcpy(&d, in, sizeof(d));
+    if (d.made < 0 || d.made > DEEP_FLOORS) return;
+    if (d.active != stack.active || d.seed != stack.seed || d.station != stack.station || d.passage != stack.passage)
+        made_here = 0;   // somewhere new: its maps made afresh
+    stack.active = d.active;
+    stack.station = d.station;
+    stack.passage = d.passage;
+    stack.style = d.style;
+    stack.seed = d.seed;
+    stack.made = d.made;
+    if (floor_now > 0) make_floors(floor_now);   // where you stand, at least
+}
+
+// What a guest's game wants the host to do: 1 open (station, passage), 2 make floors to (a).
+int deep_take_ask(int* a, int* b) {
+    int k = ask_kind;
+    *a = ask_a; *b = ask_b;
+    ask_kind = 0;
+    return k;
+}
+int deep_asking(void) { return ask_kind != 0; }
+
+// The host, for a guest: open the way down under (station, passage). 0 if someone's down another.
+int deep_host_open(int station, int passage) {
+    if (stack.active && (stack.station != station || stack.passage != passage)) {
+        if (others_inside()) return 0;
+        forget();
+    }
+    if (!stack.active) {
+        tidy_foes();
+        stack.active = 1;
+        stack.station = station;
+        stack.passage = passage;
+        stack.style = station_map_deep_style_of(station, passage);
+        stack.seed = (unsigned)world.time.minutes * 2654435761u ^ (++uses * 0x85EBCA6Bu) ^
+                     (unsigned)(station << 8 ^ passage) * 0xC2B2AE35u;
+        stack.made = 0;
+    }
+    make_floors(1);
+    return 1;
+}
+
+void deep_host_make(int upto) {
+    if (stack.active && upto >= 1 && upto <= DEEP_FLOORS) make_floors(upto);
+}
+
+// Whoever stands on `map`: their floor, for who is down there (both ends, for the others).
+void deep_set_floor_for(int who, int map) {
+    *(int*)session_var_for(who, &floor_now) = floor_of_map(map);
 }

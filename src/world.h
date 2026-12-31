@@ -32,7 +32,7 @@
 #include "mail.h"
 #include "broker.h"
 
-#define WORLD_VERSION 39
+#define WORLD_VERSION 41
 
 typedef struct {
     char name[24];           // the character's, chosen at the start
@@ -83,6 +83,9 @@ typedef struct {
     int  active;                       // index into fleet, -1 if none
     PartSpec stored[STORAGE_MAX];      // spare parts, fleet-wide
     int      stored_count;
+    /* 41: what each hull's remote turret mounts hold (hardpoint parts), by
+       fleet slot. Last, so an older save opens a gap here (save.c). */
+    Fitted   turret_gun[FLEET_MAX][TURRET_MAX];
 } FleetRecord;
 
 typedef struct {
@@ -132,6 +135,24 @@ typedef struct {
     unsigned      seen_techs;
 } QuickRecord;
 
+/* Each of your ships' insides as you have furnished them (station_map.h's
+   ship interiors), by fleet slot: laid over the yard's own furniture when
+   you board her. Only for the hull it was made in (a slot sold and filled
+   again starts as the yard made it). Each player's own, like the fleet. */
+#define SHIP_DECOR_PIECES 160
+typedef struct {
+    unsigned char hull;        // 1 + the ShipClass it was furnished in; 0 as the yard made it
+    unsigned char style;       // ...and its style
+    short         count;
+    HomePiece     pieces[SHIP_DECOR_PIECES];
+} ShipDecor;
+typedef struct {
+    ShipDecor      ship[FLEET_MAX];
+    /* Which of each ship's panels are broken (ship_wear.h), a bit each, bow
+       first, by fleet slot. */
+    unsigned short broken[FLEET_MAX];
+} ShipDecorRecord;
+
 typedef struct {
     TimeRecord    time;
     DailyRecord   daily;
@@ -156,6 +177,7 @@ typedef struct {
     ScrapRecord   scrap;     // 37: last, so older worlds just end before it
     HomeRecord    homes;     // 38: after that, for the same reason
     QuickRecord   quick;     // 39: the same again
+    ShipDecorRecord ship_decor;   // 40: and again
 } World;
 
 extern World world;

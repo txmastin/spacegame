@@ -13,6 +13,8 @@ typedef enum { LOCK_NONE, LOCK_ENEMY, LOCK_ROCK, LOCK_STATION, LOCK_CIVILIAN, LO
 #define LOCK_RANGE 3000.0f   // the furthest a lock takes
 
 void lock_clear(void);
+// Locked onto player `who`'s ship (session.h numbering): versus, each round.
+void lock_set_player(int who);
 /* Split screen: the other players' ships out there, and whose each is (their
    session), for this player to lock; hostile in versus. Set each frame,
    before lock_pick and lock_where. */
