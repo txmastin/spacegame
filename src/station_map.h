@@ -81,6 +81,7 @@ void station_map_set_current(int station);
 int  station_map_current(void);
 // Split screen: player `who`'s (session.h).
 int station_map_current_for(int who);
+void station_map_set_current_for(int who, int station);   // online: where someone else's game says they are
 
 /* ---- the current station ---- */
 

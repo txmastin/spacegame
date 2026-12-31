@@ -39,7 +39,7 @@ WIN_OBJ_DIR   = obj-win
 WIN_OUT       = build/win64
 WIN_OBJECTS   = $(patsubst $(SRC_DIR)/%.c, $(WIN_OBJ_DIR)/%.o, $(SOURCES))
 WIN_CFLAGS    = -O2 -Wall -Wextra -Wno-missing-field-initializers -std=c99 -MMD -MP $(shell $(WIN_PKG) --cflags $(WIN_LIBS) 2>/dev/null)
-WIN_LDFLAGS   = $(shell $(WIN_PKG) --libs $(WIN_LIBS) 2>/dev/null) -lm -static-libgcc
+WIN_LDFLAGS   = $(shell $(WIN_PKG) --libs $(WIN_LIBS) 2>/dev/null) -lws2_32 -lm -static-libgcc
 WIN_DLLS      = $(wildcard $(WIN_PREFIX)/bin/*.dll)
 
 windows: $(WIN_OUT)/game.exe

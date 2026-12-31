@@ -98,3 +98,24 @@ something can be played early:
     ~/.local/opt/win64.
   - The game now finds its own folder if it is started from elsewhere.
   - Not yet run on Windows.
+- **Steps 1 and 2 of the new plan: network, and walking together (2026-12-30).**
+  - net.c is TCP with framed messages, never blocking, on POSIX and Winsock.
+  - online.c does the handshake: magic, protocol, and a build fingerprint
+    (the World layout and the layout files' hash), then the join code. The
+    guest brings their character (record, ships, quick slots). The host
+    seats them in 2 or 3 and sends its world.
+  - The guest's game loads that world with its own character in it
+    (`load_host_world`). save_write then writes only the character, back to
+    the guest's own slot (`save_set_online_guest`).
+  - The guest sends its walker about 30 times a second; the host sends
+    everyone's, and the clock, 20 times a second. Each end draws the others
+    100 ms behind, smoothed between samples by the sender's own clock
+    (Track in online.c).
+  - On a guest's game the clock, refiners and daily events are the host's
+    to run. Fights, and launching to space, say "not ready yet". People
+    still move by the guest's own game for now, out of step with the host's.
+  - Command line: `--host [port] [code]`, `--join host[:port] code [slot]`,
+    and `--load n` to go straight into a slot.
+  - Tested as two processes on one machine: a guest walking a loop was
+    seen by the host smoothly about 100 ms behind, and leaving freed the
+    seat.

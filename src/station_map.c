@@ -3962,6 +3962,9 @@ int station_map_arrival(int district, StationDest via, int* x, int* y) {
 }
 
 int station_map_current_for(int who) { return *(int*)session_var_for(who, &current); }
+void station_map_set_current_for(int who, int station) {
+    if (station >= 0 && station < STATION_MAP_COUNT) *(int*)session_var_for(who, &current) = station;
+}
 
 /* Split screen: which station each player is on (session.h). The maps
    themselves are everyone's. */

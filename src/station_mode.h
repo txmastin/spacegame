@@ -43,6 +43,10 @@ void draw_station_mode_ui(SDL_Renderer* renderer, TTF_Font* font);
    in a fight or a menu on the deck; not talking, napping, in first person,
    decorating or fading out. Returns 0 if not. */
 int  station_mode_merge_spot(float* x, float* y);
+/* Online (online.c): player `who` as their own game has them, set here;
+   and this player's own, to send (0 if not on a deck). */
+void station_mode_puppet(int who, int map, float x, float y, int facing, int moving, int deck);
+int  station_mode_avatar(int* map, float* x, float* y, int* facing, int* moving);
 
 // Non-zero while a counter screen is open over the room.
 int station_board_is_open(void);

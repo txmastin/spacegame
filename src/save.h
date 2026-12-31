@@ -8,6 +8,8 @@
 
    save_load and save_write work on the slot chosen with save_use_slot. */
 
+#include "world.h"
+
 #define SAVE_SLOTS 8
 
 // What the start menu shows without loading the whole world.
@@ -54,6 +56,14 @@ int  save_write_guest_for(int who);
 void save_end_guest(int who);         // they have gone: no more writing back
 int  save_guest_slot(int who);        // -1 with no one visiting there
 int  save_slot_visiting(int slot);    // 1 if a visitor is playing out of `slot` now
+
+/* Online. A guest's character out of their own slot, to bring along: the
+   version it was saved at, or 0 if it would not read. */
+int  save_read_character(int slot, PlayerRecord* player, FleetRecord* ships, QuickRecord* quick);
+// The guest's game: from now on save_write writes only the character, into `slot` (-1: off).
+void save_set_online_guest(int slot);
+// The host's world, as it came, in place of `world` (as save_load does from a file).
+int  save_load_world_from(const World* w);
 
 // Where the chosen slot lives, for log messages.
 const char* save_path(void);

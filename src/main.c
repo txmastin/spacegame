@@ -53,6 +53,9 @@
 #include "home.h"
 #include "home_view.h"
 #include "view.h"
+#include "online.h"
+#include "net.h"
+#include <ctype.h>
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -92,11 +95,16 @@ static void new_world(const char* name, Appearance look) {
 }
 
 // The chosen slot's save over a fresh world. Returns 0 if it would not load.
+static void after_world_loaded(void);
 static int load_world(void) {
     new_world("", appearance_plain(LOOK_PILOT));
     if (!save_load()) return 0;
     SDL_Log("Loaded %s", save_path());
+    after_world_loaded();
+    return 1;
+}
 
+static void after_world_loaded(void) {
     // A save from partway through development can lack whole systems.
     // Fill in anything missing rather than throw the save away.
     if (world.foe_count == 0) foes_generate();
@@ -106,7 +114,24 @@ static int load_world(void) {
     people_apply_layout();   // the shared layout says where people keep to
     deep_after_load();       // no underway floors, nor anything left in the old tunnels
     station_mode_restore();
-    return 1;
+}
+
+/* Online, as a guest: the host's world, with your own character in it,
+   stepping off in the hangar of the host's station. Only your character is
+   ever saved, back to your own slot. */
+static void load_host_world(const World* w) {
+    int station = w->player.station;
+    new_world("", appearance_plain(LOOK_PILOT));
+    save_load_world_from(w);
+    after_world_loaded();
+    online_join_character(&world.player, &world.ships, &world.quick);
+    world.player.station = station;
+    world.player.visited |= 1u << station;
+    world.cave.inside = 0;
+    ship_after_load();
+    gear_after_load(WORLD_VERSION);
+    save_set_online_guest(online_guest_slot());
+    station_mode_reset();
 }
 
 /* Split screen: each player's seat at the game -- where they are (on foot or
@@ -120,6 +145,7 @@ typedef struct {
     SpaceAction action;          // what their flight asked for this frame
     int         riding;          // a passenger: the seat whose ship they are aboard, else -1
     int         used;            // someone is in this seat
+    int         remote;          // an online guest: their own game moves them (online.c)
 } Seat;
 
 #define SPLIT_BAR 2   // px: the black bar between split views
@@ -193,6 +219,28 @@ static void join_player(int who, int slot) {
     seat[who] = (Seat){ .mode = MODE_STATION, .riding = -1 };
     seat_taken(who, 1);
     SDL_Log("Player %d joins from slot %d", who + 1, slot + 1);
+}
+
+/* An online guest, with the character they brought, into seat `who`: on
+   player 1's station, in its hangar. Their own game runs them; here they
+   are walked as it says (online_host_apply). */
+static void join_remote(int who, const OnlineJoin* j) {
+    session_reset(who);
+    int station = *(int*)session_var_for(0, &world.player.station);
+    session_use(who);
+    world.player = j->player;
+    world.ships = j->ships;
+    world.quick = j->quick;
+    world.player.station = station;
+    world.player.visited |= 1u << station;
+    world.cave.inside = 0;
+    ship_after_load();
+    gear_after_load(WORLD_VERSION);
+    station_mode_reset();
+    session_use(0);
+    seat[who] = (Seat){ .mode = MODE_STATION, .riding = -1, .remote = 1 };
+    seat_taken(who, 1);
+    SDL_Log("Player %d (%s) joins online", who + 1, j->player.name);
 }
 
 /* Someone joins while player 1 flies: aboard player 1's ship, as a
@@ -535,6 +583,43 @@ static void find_game_folder(void) {
     SDL_free(base);
 }
 
+/* Online: a code for guests to give, easy to read out (no 0/O, 1/I). */
+static void make_code(char* out, size_t size) {
+    static const char LETTERS[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    size_t n = size - 1 < 6 ? size - 1 : 6;
+    for (size_t i = 0; i < n; i++) out[i] = LETTERS[(unsigned)rand() % (sizeof(LETTERS) - 1)];
+    out[n] = 0;
+}
+
+/* Joining someone's game: "Connecting..." until their world has come, or
+   why not. Returns 1 when it is here to load; 0 (after showing why) if not. */
+static int wait_for_host(SDL_Renderer* renderer, TTF_Font* font, const char* where) {
+    Uint32 failed_at = 0;
+    for (;;) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) return 0;
+            if (failed_at && (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN)) return 0;
+            input_handle_event(&e);
+        }
+        online_guest_frame();
+        int st = online_join_state();
+        if (st == ONLINE_READY) return 1;
+        if (st == ONLINE_FAILED && !failed_at) failed_at = SDL_GetTicks();
+        if (failed_at && SDL_GetTicks() - failed_at > 15000) return 0;
+        char line[200];
+        if (st == ONLINE_FAILED) snprintf(line, sizeof(line), "%s  (any key)", online_join_error());
+        else snprintf(line, sizeof(line), "%s %s...", st == ONLINE_WAITING ? "Joining" : "Connecting to", where);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        int tw = 0, th = 0;
+        TTF_SizeText(font, line, &tw, &th);
+        draw_text(renderer, font, line, (SCREEN_WIDTH - tw) / 2, (SCREEN_HEIGHT - th) / 2, (SDL_Color){ 220, 232, 255, 255 }, 0);
+        SDL_RenderPresent(renderer);
+        SDL_Delay(16);
+    }
+}
+
 int main(int argc, char** argv) {
     find_game_folder();
     SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER);
@@ -571,7 +656,40 @@ int main(int argc, char** argv) {
 
     srand((unsigned)time(NULL));
     input_init();
-    (void)argc; (void)argv;
+    /* Online, from the command line for now:
+         --host [port] [code]          open this game to guests
+         --join host[:port] code [n]   join someone's, bringing save slot n (1 on)
+         --load n                      straight into save slot n, past the menu */
+    int host_port = 0;
+    char host_code[16] = "";
+    char join_host[128] = "";
+    int join_port = NET_PORT_DEFAULT, join_slot = 0, load_slot = -1;
+    const char* join_code = "";
+    for (int a = 1; a < argc; a++) {
+        if (!strcmp(argv[a], "--host")) {
+            host_port = NET_PORT_DEFAULT;
+            if (a + 1 < argc && isdigit((unsigned char)argv[a + 1][0])) host_port = atoi(argv[++a]);
+            if (a + 1 < argc && argv[a + 1][0] != '-') snprintf(host_code, sizeof(host_code), "%s", argv[++a]);
+        } else if (!strcmp(argv[a], "--load") && a + 1 < argc) {
+            load_slot = atoi(argv[++a]) - 1;
+        } else if (!strcmp(argv[a], "--join") && a + 1 < argc) {
+            snprintf(join_host, sizeof(join_host), "%s", argv[++a]);
+            // host:port, but an IPv6 address is all colons: only one colon is a port.
+            char* colon = strrchr(join_host, ':');
+            if (colon && colon == strchr(join_host, ':')) { join_port = atoi(colon + 1); *colon = 0; }
+            if (join_host[0] == '[') {   // [v6]:port
+                memmove(join_host, join_host + 1, strlen(join_host));
+                char* close = strchr(join_host, ']');
+                if (close) { if (close[1] == ':') join_port = atoi(close + 2); *close = 0; }
+            }
+            if (a + 1 < argc && argv[a + 1][0] != '-') join_code = argv[++a];
+            if (a + 1 < argc && isdigit((unsigned char)argv[a + 1][0])) join_slot = atoi(argv[++a]) - 1;
+        }
+    }
+    if (host_port) {
+        if (!host_code[0]) make_code(host_code, sizeof(host_code));
+        if (!online_host_open(host_port, host_code)) SDL_Log("Online: port %d won't open", host_port);
+    }
 
     // Start at the menu: continue a character, or make a new one, to its song.
     music_init();
@@ -579,6 +697,36 @@ int main(int argc, char** argv) {
     music_play_menu();
     int in_menu = 1;
     for (int i = 0; i < SESSION_PLAYERS; i++) seat[i].riding = -1;
+    if (load_slot >= 0 && !join_host[0]) {
+        save_use_slot(load_slot);
+        if (load_world()) {
+            in_menu = 0;
+            seat[0].mode = MODE_STATION;
+            seat[0].riding = -1;
+            music_play_game(1500);
+        } else {
+            SDL_Log("Slot %d won't load", load_slot + 1);
+        }
+    }
+    if (join_host[0]) {
+        char where[160];
+        snprintf(where, sizeof(where), "%s port %d", join_host, join_port);
+        int seat_no;
+        const World* hw;
+        if (online_join(join_host, join_port, join_code, join_slot) && wait_for_host(renderer, font, where) &&
+            (hw = online_join_world(&seat_no)) != NULL) {
+            save_use_slot(join_slot);
+            load_host_world(hw);
+            online_join_playing();
+            in_menu = 0;
+            seat[0].mode = MODE_STATION;
+            seat[0].riding = -1;
+            music_play_game(1500);
+            SDL_Log("Online: joined %s as player %d", where, seat_no + 1);
+        } else {
+            online_guest_leave();
+        }
+    }
     int running = 1;
 
     Uint32 last_time = SDL_GetTicks();
@@ -618,6 +766,18 @@ int main(int argc, char** argv) {
             }
         }
         input_update();
+        online_host_frame();
+        online_guest_frame();
+        if (!in_menu && online_join_state() == ONLINE_FAILED) {
+            // The host is gone: your character as it stands, and back to the menu.
+            SDL_Log("Online: %s", online_join_error());
+            save_write();
+            save_set_online_guest(-1);
+            online_guest_leave();
+            in_menu = 1;
+            start_menu_open();
+            music_play_menu();
+        }
         // Player 2 in, without a controller yet: the first free one to press A or Start is theirs.
         if (seat[1].used && !input_controller_connected_for(1)) input_claim_pad(1);
         people_motion_frame();   // the frame's count, for moving each station's people once
@@ -636,9 +796,10 @@ int main(int argc, char** argv) {
         int paused = in_menu      ? 1
                    : seats > 1    ? pause_both >= 0
                                   : seat_paused(0);
-        if (!paused) clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
-        if (!in_menu) refine_update();   // the refiners work on the clock
-        if (!in_menu) daily_catch_up();   // nothing happens until midnight
+        // A guest's clock is the host's (online.c); the world's goings-on are the host's to run.
+        if (!paused && !online_guest()) clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
+        if (!in_menu && !online_guest()) refine_update();   // the refiners work on the clock
+        if (!in_menu && !online_guest()) daily_catch_up();   // nothing happens until midnight
 
         // DEBUG: instant cash for trying out equipment. Delete this block, the
         // `debug_credits` field, and its bindings in input.c when done testing.
@@ -658,10 +819,13 @@ int main(int argc, char** argv) {
             choice = start_menu_update(input_get());
         } else {
             int world_turn = 1;   // the first player on foot moves the world's own things
+            online_host_apply();    // online guests where their games say
+            online_guest_apply();   // and, as a guest, everyone else
             FOR_SEATS(i) {
                 Seat* st = &seat[i];
                 st->action = SPACE_ACTION_NONE;
                 st->wreck_showing = st->wreck_towed = 0;
+                if (st->remote) continue;   // their own game runs them
                 // Everything stopped by the other: only they move, in their pause menu.
                 if (pause_both >= 0 && pause_both != i) continue;
                 // The other wants to sleep or wait: this player's yes or no, and
@@ -710,6 +874,7 @@ int main(int argc, char** argv) {
                 }
                 session_use(0);
             }
+            online_host_send();   // everyone's whereabouts, to the guests
             // The field out there, once, round every ship still flying.
             if (pause_both < 0) {
                 PlayerShip* flying[SESSION_PLAYERS];
@@ -781,6 +946,15 @@ int main(int argc, char** argv) {
             view_end(renderer);
         }
         retro_end(renderer, font);
+        if (online_hosting()) {
+            // Open to guests: what they need to join, small, bottom right.
+            char line[96];
+            snprintf(line, sizeof(line), "Online: port %d  code %s  guests %d", online_host_port(), online_host_code(),
+                     online_host_guests());
+            int tw = 0, th = 0;
+            TTF_SizeText(font, line, &tw, &th);
+            draw_text(renderer, font, line, SCREEN_WIDTH - tw - 16, SCREEN_HEIGHT - th - 10, (SDL_Color){ 150, 150, 160, 255 }, 0);
+        }
         /* Split: a thin black bar down the middle, so the two halves read
            as two screens. Drawn last, over the filtered frame, so it stays
            sharp and black. */
@@ -825,13 +999,24 @@ int main(int argc, char** argv) {
             }
         } else {
             for (int i = 0; i < SESSION_PLAYERS && running; i++) {
-                if (!seat[i].used) continue;
+                if (!seat[i].used || seat[i].remote) continue;
                 session_use(i);
                 int leaving = seat_after_update(i, &running);
                 session_use(0);
                 if (leaving) leave_player(i);
             }
             if (running) {
+                // Online guests asking in, and those gone.
+                OnlineJoin j;
+                while (online_host_take_join(&j)) {
+                    int free = -1;
+                    for (int s = 2; s < SESSION_PLAYERS && free < 0; s++) if (!seat[s].used) free = s;
+                    if (seat[0].mode != MODE_STATION) online_host_refuse(j.id, "The host is out flying: try again once they've docked.");
+                    else if (free < 0) online_host_refuse(j.id, "The game is full.");
+                    else { join_remote(free, &j); online_host_seat(j.id, free); }
+                }
+                int gone;
+                while ((gone = online_host_take_leave()) >= 0) leave_player(gone);
                 // Player 1 asking a second player in.
                 int slot = station_take_join_request();
                 if (slot >= 0) join_player(1, slot);
@@ -878,6 +1063,7 @@ int main(int argc, char** argv) {
     if (!in_menu && seat[0].mode == MODE_STATION) save_write();
     else if (!in_menu && seats > 1) save_write_guest();
 
+    online_shutdown();
     input_shutdown();
     view_shutdown();
     render_shutdown();          // the pinned camera's offscreen target

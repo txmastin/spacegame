@@ -63,6 +63,7 @@
 #include "journal_view.h"
 #include "retro.h"
 #include "view.h"
+#include "online.h"
 #include <math.h>
 
 #include <SDL.h>
@@ -969,6 +970,7 @@ static void update_hangar_panel(const InputState* input) {
             show_notice("%s", ship_flight_problem());
             return;
         }
+        if (action == HANGAR_ACTION_LAUNCH && online_guest()) { show_notice("Flying together online isn't ready yet."); return; }
         if (action == HANGAR_ACTION_LAUNCH)
             launch_requested = 1;
 
@@ -2036,6 +2038,7 @@ static void interact_ahead(void) {
     }
 
     if (facing_cave_exit(fx, fy)) {
+        if (online_guest()) { show_notice("Flying together online isn't ready yet."); return; }
         launch_requested = 1;   // back aboard, and off
         return;
     }
@@ -2196,7 +2199,7 @@ static void update_walking(const InputState* input, float dt) {
     // Something hostile noticing you starts a fight right where you are.
     float px, py;
     player_spot(&px, &py);
-    if (combat_try_start(px, py, player.facing)) {
+    if (!online_guest() && combat_try_start(px, py, player.facing)) {
         screen = SCREEN_FIGHT;
         fight_view = FIGHT_VIEW_PLAY;
         foot_queued = ACT_NONE;
@@ -2322,6 +2325,7 @@ static float aim_now(void) { return aim_on ? aim_angle : combat_facing_angle(pla
 static void fight_with(int foe) {
     float px, py;
     player_spot(&px, &py);
+    if (online_guest()) { show_notice("Fights online aren't ready yet."); return; }   // the host's to run (docs/online-plan.md)
     if (!combat_start_with(foe, px, py, player.facing)) return;
     screen = SCREEN_FIGHT;
     fight_view = FIGHT_VIEW_PLAY;
@@ -3656,6 +3660,27 @@ static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
 }
 
 static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font);
+
+/* Online: another player as their own game has them -- on this deck or not,
+   where, facing which way, walking or still -- drawn and walked round here
+   like anyone (online.c). */
+void station_mode_puppet(int who, int map, float x, float y, int facing, int moving, int deck) {
+    *(int*)session_var_for(who, &on_deck) = deck;
+    station_map_set_current_for(who, map);
+    Walker* w = session_var_for(who, &player);
+    walker_set_free(w, x, y);
+    w->facing = (Facing)facing;
+    w->moving = moving;
+}
+
+// This player's own, for sending: 0 if they aren't on a deck just now.
+int station_mode_avatar(int* map, float* x, float* y, int* facing, int* moving) {
+    *map = station_map_current();
+    walker_position(&player, x, y);
+    *facing = player.facing;
+    *moving = player.moving;
+    return on_deck;
+}
 
 int station_mode_merge_spot(float* x, float* y) {
     if (!on_deck || fp_on || decorate_mode_is_open() || home_deco_is_open() || nap_active() ||

@@ -116,8 +116,15 @@ static int guest_slot[SESSION_PLAYERS] = { -1, -1, -1, -1 };
 static int writing = 1;
 void save_set_writing(int on) { writing = on; }
 
+/* Online, as a guest: the world is the host's, so only your character goes
+   back to your own slot (online_slot). -1: not a guest. */
+static int online_slot = -1;
+static int write_character(int to_slot, int who);
+void save_set_online_guest(int s) { online_slot = s; }
+
 int save_write(void) {
     if (!writing) return 0;
+    if (online_slot >= 0) return write_character(online_slot, 0);
     /* Player 1's world, whoever is playing this moment: their character and
        their cave, out of the sessions (session.h). */
     static World out;
@@ -288,10 +295,16 @@ int save_write_guest(void) {
 int save_write_guest_for(int who) {
     if (!writing) return 0;
     if (who <= 0 || who >= SESSION_PLAYERS || guest_slot[who] < 0) return 1;
+    return write_character(guest_slot[who], who);
+}
+
+/* Player `who`'s character into slot `to_slot`, over what is there; the rest
+   of that slot's world, and where they were in it, left alone. */
+static int write_character(int to_slot, int who) {
     static World theirs;
     SaveHeader header;
     int from = WORLD_VERSION;
-    if (!read_slot(guest_slot[who], &theirs, &from, &header)) return 0;
+    if (!read_slot(to_slot, &theirs, &from, &header)) return 0;
     const PlayerRecord* p = session_var_for(who, &world.player);
     const FleetRecord* fleet = session_var_for(who, &world.ships);
     PlayerRecord home = theirs.player;
@@ -309,7 +322,26 @@ int save_write_guest_for(int who) {
     header.size = (unsigned)sizeof(World);
     snprintf(header.name, sizeof(header.name), "%s", theirs.player.name);
     header.credits = theirs.player.credits;
-    return write_slot(guest_slot[who], &header, &theirs);
+    return write_slot(to_slot, &header, &theirs);
+}
+
+int save_read_character(int s, PlayerRecord* player, FleetRecord* ships, QuickRecord* quick) {
+    static World theirs;
+    int from = WORLD_VERSION;
+    if (s < 0 || s >= SAVE_SLOTS || !read_slot(s, &theirs, &from, NULL)) return 0;
+    *player = theirs.player;
+    *ships = theirs.ships;
+    *quick = theirs.quick;
+    return from;
+}
+
+int save_load_world_from(const World* w) {
+    world = *w;
+    ship_after_load();
+    gear_after_load(WORLD_VERSION);
+    scrap_generate();
+    home_sync();
+    return 1;
 }
 
 void save_end_guest(int who) { if (who > 0 && who < SESSION_PLAYERS) guest_slot[who] = -1; }
