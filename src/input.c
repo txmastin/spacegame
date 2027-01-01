@@ -1,4 +1,5 @@
 #include "session.h"
+#include "display.h"
 #include "input.h"
 #include "pad_mouse.h"
 #include "tap.h"
@@ -326,7 +327,7 @@ static void update_player(int who) {
     static const Uint8 no_keys[SDL_NUM_SCANCODES];
     const Uint8* keys = who == 0 ? SDL_GetKeyboardState(NULL) : no_keys;
     Uint32 buttons = 0;
-    if (who == 0) buttons = SDL_GetMouseState(&st->mouse_x, &st->mouse_y);
+    if (who == 0) buttons = display_mouse_state(&st->mouse_x, &st->mouse_y);
     int* prev_held = pi->prev_held;
     int flying = pi->flying;
 #define state (*st)

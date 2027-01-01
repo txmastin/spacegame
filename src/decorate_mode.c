@@ -1,4 +1,5 @@
 #include "decorate_mode.h"
+#include "display.h"
 #include "station_map.h"
 #include "station_draw.h"
 #include "deck_art.h"
@@ -631,7 +632,7 @@ void decorate_mode_open(void) {
     hold = HOLD_NONE;
     pressing = panning = 0;
     last_tick = SDL_GetTicks();
-    SDL_GetMouseState(&mouse_x, &mouse_y);
+    display_mouse_state(&mouse_x, &mouse_y);
     say("Decorate mode: F2 to go back to the game");
 }
 

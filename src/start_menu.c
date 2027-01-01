@@ -1,6 +1,7 @@
 #include "skin.h"
 #include "tap.h"
 #include "start_menu.h"
+#include "settings_menu.h"
 #include "sprite.h"
 #include "save.h"
 #include "geo.h"
@@ -30,7 +31,7 @@ typedef enum { VIEW_TITLE, VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE,
 
 static View     view = VIEW_TITLE;
 static SaveInfo saves[SAVE_SLOTS];
-static int      rows[SAVE_SLOTS + 4];   // a slot, or ROW_NEW / ROW_ONLINE / ROW_VERSUS / ROW_QUIT
+static int      rows[SAVE_SLOTS + 5];   // a slot, or ROW_NEW / ROW_ONLINE / ROW_VERSUS / ROW_QUIT
 static int      row_count = 0;
 static int      cursor = 0;
 static int      chosen_slot = 0;
@@ -44,7 +45,7 @@ static int typed_enter = 0, typed_escape = 0, want_delete = 0, want_reroll = 0;
 static int any_press = 0;           // any key, button, click or touch: leaves the title
 static Uint32 title_started = 0;
 
-enum { ROW_NEW = -1, ROW_QUIT = -2, ROW_VERSUS = -3, ROW_ONLINE = -4 };
+enum { ROW_NEW = -1, ROW_QUIT = -2, ROW_VERSUS = -3, ROW_ONLINE = -4, ROW_SETTINGS = -5 };
 
 /* ---- online: host or join ----
 
@@ -129,6 +130,7 @@ static void refresh(void) {
     rows[row_count++] = ROW_NEW;
     rows[row_count++] = ROW_ONLINE;
     rows[row_count++] = ROW_VERSUS;
+    rows[row_count++] = ROW_SETTINGS;
     rows[row_count++] = ROW_QUIT;
     if (cursor >= row_count) cursor = row_count - 1;
 }
@@ -242,6 +244,7 @@ StartChoice start_menu_update(const InputState* input) {
     int enter = typed_enter, escape = typed_escape, del = want_delete, reroll = want_reroll;
     int pressed = any_press;
     typed_enter = typed_escape = want_delete = want_reroll = any_press = 0;
+    if (settings_menu_is_open()) { settings_menu_update(input); return START_NOTHING; }
 
     switch (view) {
         case VIEW_TITLE:
@@ -343,6 +346,7 @@ StartChoice start_menu_update(const InputState* input) {
 
             if (rows[cursor] == ROW_QUIT) return START_QUIT;
             if (rows[cursor] == ROW_VERSUS) return START_VERSUS;
+            if (rows[cursor] == ROW_SETTINGS) { settings_menu_open(); return START_NOTHING; }
             if (rows[cursor] == ROW_ONLINE) { online_load(); view = VIEW_ONLINE; online_cursor = 0; return START_NOTHING; }
             if (rows[cursor] == ROW_NEW) {
                 if (save_free_slot() < 0) return START_NOTHING;   // shown as full
@@ -554,8 +558,8 @@ static void draw_title(SDL_Renderer* r, TTF_Font* font) {
 }
 
 void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
-    static char lines[SAVE_SLOTS + 4][160];
-    const char* shown[SAVE_SLOTS + 4];
+    static char lines[SAVE_SLOTS + 5][160];
+    const char* shown[SAVE_SLOTS + 5];
 
     draw_backdrop(r, font);
     if (view == VIEW_TITLE) { draw_title(r, font); return; }
@@ -660,6 +664,8 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
             snprintf(lines[i], sizeof(lines[i]), "Play online");
         } else if (s == ROW_VERSUS) {
             snprintf(lines[i], sizeof(lines[i]), "Versus (two players)");
+        } else if (s == ROW_SETTINGS) {
+            snprintf(lines[i], sizeof(lines[i]), "Settings");
         } else if (s == ROW_QUIT) {
             snprintf(lines[i], sizeof(lines[i]), "Quit");
         } else if (!saves[s].compatible) {
@@ -686,4 +692,5 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
     const char* intro[1] = { "" };
     draw_list_screen(r, font, "KEPLER BELT", intro, 1, shown, row_count, cursor,
                      "Enter: play    Del / X: delete a save");
+    settings_menu_draw(r, font);   // over the list, when it is open
 }

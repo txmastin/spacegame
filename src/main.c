@@ -54,6 +54,8 @@
 #include "home.h"
 #include "home_view.h"
 #include "view.h"
+#include "display.h"
+#include "fp_view.h"
 #include "online.h"
 #include "net.h"
 #include "rewind.h"
@@ -1113,6 +1115,7 @@ static int wait_for_host(SDL_Renderer* renderer, TTF_Font* font, const char* whe
     for (;;) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            display_fix_event(&e);
             if (e.type == SDL_QUIT) { SDL_PushEvent(&e); return 0; }   // and on to the main loop, which quits
             if (failed_at && (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN)) return 0;
             input_handle_event(&e);
@@ -1130,7 +1133,7 @@ static int wait_for_host(SDL_Renderer* renderer, TTF_Font* font, const char* whe
         int tw = 0, th = 0;
         TTF_SizeText(font, line, &tw, &th);
         draw_text(renderer, font, line, (SCREEN_WIDTH - tw) / 2, (SCREEN_HEIGHT - th) / 2, (SDL_Color){ 220, 232, 255, 255 }, 0);
-        SDL_RenderPresent(renderer);
+        display_present(renderer);
         SDL_Delay(16);
     }
 }
@@ -1179,7 +1182,7 @@ int main(int argc, char** argv) {
 
     SDL_Window* window = SDL_CreateWindow("Kepler Belt",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        SCREEN_WIDTH, SCREEN_HEIGHT, SDL_WINDOW_SHOWN);
+        SCREEN_WIDTH, SCREEN_HEIGHT, SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
     /* Presented in step with the display, or the picture tears as it scrolls.
        The game moves a step a frame, so that is right as it stands only on a
        display of about 60 Hz: anything faster, or no vsync at all, and the
@@ -1188,6 +1191,7 @@ int main(int argc, char** argv) {
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!renderer) renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    display_init(window, renderer);   // settings.txt: windowed, fullscreen or borderless, and how big
     int pace_frames = 1;
     {
         SDL_RendererInfo info;
@@ -1262,7 +1266,10 @@ int main(int argc, char** argv) {
         SDL_Event event;
 
         while (SDL_PollEvent(&event)) {
+            display_fix_event(&event);
             if (event.type == SDL_QUIT) running = 0;
+            // The window changed mode and the drawing surfaces were lost with it: bake again what was baked.
+            if (event.type == SDL_RENDER_TARGETS_RESET || event.type == SDL_RENDER_DEVICE_RESET) fp_view_forget();
             input_handle_event(&event);
             if (in_menu) start_menu_handle_event(&event);
             if (!in_menu && seat[0].mode == MODE_STATION) decorate_mode_handle_event(&event);
@@ -1785,7 +1792,7 @@ int main(int argc, char** argv) {
             if (!anyone_out && space_mode_field_live()) space_mode_drop_field();
         }
 
-        SDL_RenderPresent(renderer);
+        display_present(renderer);
         /* The song for the room: down the underways, the fight's song, all
            the time, fights or none; else the asteroid's, if anyone is walking
            about on one (its fights leave it be too); else a fight's, wherever

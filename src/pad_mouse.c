@@ -1,4 +1,5 @@
 #include "pad_mouse.h"
+#include "display.h"
 #include "input.h"
 #include "camera.h"
 
@@ -54,7 +55,7 @@ void pad_mouse_update(const PadMouseKeys* keys) {
     // and let whatever is held already (the button that opened it) go first.
     if (now - last_tick > 250 || last_tick == 0) {
         int mx, my;
-        SDL_GetMouseState(&mx, &my);
+        display_mouse_state(&mx, &my);
         cur_x = (float)mx; cur_y = (float)my;
         for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) was_down[b] = input_pad_button((SDL_GameControllerButton)b);
         used_at = 0;
@@ -66,7 +67,7 @@ void pad_mouse_update(const PadMouseKeys* keys) {
     {
         int mx, my;
         static int last_mx = -1, last_my = -1;
-        SDL_GetMouseState(&mx, &my);
+        display_mouse_state(&mx, &my);
         if ((mx != last_mx || my != last_my) && last_mx >= 0) { cur_x = (float)mx; cur_y = (float)my; used_at = 0; }
         last_mx = mx; last_my = my;
     }

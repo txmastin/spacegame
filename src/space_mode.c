@@ -33,7 +33,7 @@
 #include "vfx.h"
 #include "view3d.h"
 #include "cockpit.h"
-#include "controls_menu.h"
+#include "settings_menu.h"
 #include "lock.h"
 #include "heat.h"
 #include "field.h"
@@ -103,7 +103,7 @@ static void build_pause_options(const char* labels[PAUSE_OPTION_COUNT]) {
     labels[PAUSE_HELM] = pause_passenger ? "Walk about the ship" : "Leave the helm";
     labels[PAUSE_JOURNAL] = "Journal";
     labels[PAUSE_FLIGHT] = pause_flight_label;
-    labels[PAUSE_CONTROLS] = "Flight controls";
+    labels[PAUSE_CONTROLS] = "Settings";
     labels[PAUSE_COOP] = session_current() == 0 && !session_present(1) ? "Player 2: join"
                        : station_mode_pause_both() >= 0 ? "Pause both: on" : "Pause both: off";
     labels[PAUSE_EXIT]   = versus == 2 ? "Forfeit the match"   // a match from a station's sim (main.c)
@@ -399,8 +399,8 @@ static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceA
         return 1;
     }
 
-    if (paused && controls_menu_is_open()) {
-        controls_menu_update(input);   // Esc and B close it, not the pause menu
+    if (paused && settings_menu_is_open()) {
+        settings_menu_update(input);   // Esc and B close it, not the pause menu
         return 1;
     }
 
@@ -443,7 +443,7 @@ static int update_pause_menu(PlayerShip* player, const InputState* input, SpaceA
                     open_join();
                     if (join_count > 0) joining = 1;
                     break;
-                case PAUSE_CONTROLS: controls_menu_open(); break;
+                case PAUSE_CONTROLS: settings_menu_open(); break;
                 case PAUSE_EXIT: *action = SPACE_ACTION_EXIT; break;
                 default: break;
             }
@@ -913,7 +913,7 @@ void draw_space_passenger(SDL_Renderer* renderer, TTF_Font* font, int pilot) {
         return;
     }
     if (paused && reading_journal)        { journal_draw(renderer, font); return; }
-    if (paused && controls_menu_is_open()) { controls_menu_draw(renderer, font); return; }
+    if (paused && settings_menu_is_open()) { settings_menu_draw(renderer, font); return; }
     if (paused) {
         const char* pause_options[PAUSE_OPTION_COUNT];
         build_pause_options(pause_options);
@@ -1065,9 +1065,9 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
         journal_draw(renderer, font);
         return;
     }
-    if (paused && controls_menu_is_open()) {
+    if (paused && settings_menu_is_open()) {
         draw_world(renderer, player, 0);
-        controls_menu_draw(renderer, font);
+        settings_menu_draw(renderer, font);
         return;
     }
     if (paused && joining) {

@@ -1,4 +1,5 @@
 #include "session.h"
+#include "display.h"
 #include "home_view.h"
 #include "home.h"
 #include "station_map.h"
@@ -401,7 +402,7 @@ void home_deco_open(int h, int px, int py) {
     sel = 0;
     hold = HOLD_NONE;
     pressing = 0;
-    SDL_GetMouseState(&mouse_x, &mouse_y);
+    display_mouse_state(&mouse_x, &mouse_y);
     say("Click a piece to pick it, drag to move it; buy from the catalog on the right");
 }
 
@@ -420,7 +421,7 @@ void home_deco_open_ship(int px, int py) {
     sel = 0;
     hold = HOLD_NONE;
     pressing = 0;
-    SDL_GetMouseState(&mouse_x, &mouse_y);
+    display_mouse_state(&mouse_x, &mouse_y);
     say("Click a piece to pick it, drag to move it; buy from the catalog on the right");
 }
 

@@ -716,7 +716,7 @@ void retro_end(SDL_Renderer* r, TTF_Font* font) {
     }
     if (views == 0 && scene_of[0] == RETRO_NONE) { bare[0] = (SDL_Rect){ 0, 0, VIEW_WIDTH, VIEW_HEIGHT }; bare_count = views = 1; }
     if (views > 0 && bare_count == views) {
-        SDL_SetRenderTarget(r, NULL);
+        SDL_SetRenderTarget(r, view_screen());
         SDL_RenderCopy(r, full, NULL, NULL);
         flush_text(r);
         drawing = 0;
@@ -744,7 +744,7 @@ void retro_end(SDL_Renderer* r, TTF_Font* font) {
         filter_views(w, h, k);
         SDL_UpdateTexture(out, NULL, pixels, w * 4);
     }
-    SDL_SetRenderTarget(r, NULL);
+    SDL_SetRenderTarget(r, view_screen());
     SDL_RenderCopy(r, out, NULL, NULL);
 
     // Scan lines: the bottom screen row of each of the grid's rows, darkened.

@@ -7,7 +7,9 @@ static SDL_Texture* canvas[2];        // each slot's, made at the size it is use
 static int canvas_w[2], canvas_h[2];
 static SDL_Renderer* canvas_owner;
 
-static SDL_Texture* base = NULL;      // the whole frame: the window, or the retro filter's canvas
+static SDL_Texture* base = NULL;      // the whole frame: the screen, or the retro filter's canvas
+static SDL_Texture* screen = NULL;    // what stands for the window (display.h), NULL for the window itself
+#define BASE (base ? base : screen)
 static int drawing = -1;              // the slot drawn into a canvas of its own, -1 for none
 static int slot_now = 0;
 static SDL_Rect area_now = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
@@ -19,6 +21,8 @@ static SDL_Rect used_area[2];
 void view_frame_begin(void) { used[0] = used[1] = 0; }
 
 void view_set_base(SDL_Texture* t) { base = t; }
+void view_set_screen(SDL_Texture* t) { screen = t; }
+SDL_Texture* view_screen(void) { return screen; }
 
 void view_begin(SDL_Renderer* r, int slot, SDL_Rect area, int takes_pointer) {
     if (slot < 0 || slot > 1) slot = 0;
@@ -69,7 +73,7 @@ void view_begin_over(SDL_Renderer* r, int slot, SDL_Rect area, int takes_pointer
 void view_end(SDL_Renderer* r) {
     if (over) { SDL_RenderSetViewport(r, NULL); over = 0; }
     if (drawing >= 0) {
-        SDL_SetRenderTarget(r, base);
+        SDL_SetRenderTarget(r, BASE);
         SDL_RenderCopy(r, canvas[drawing], NULL, &area_now);
     }
     drawing = -1;
@@ -80,7 +84,7 @@ void view_end(SDL_Renderer* r) {
     area_now = (SDL_Rect){ 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
 }
 
-SDL_Texture* view_target(void) { return drawing >= 0 ? canvas[drawing] : base; }
+SDL_Texture* view_target(void) { return drawing >= 0 ? canvas[drawing] : BASE; }
 int view_takes_pointer(void) { return pointer; }
 int view_slot(void) { return slot_now; }
 SDL_Rect view_area(void) { return area_now; }

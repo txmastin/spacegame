@@ -42,7 +42,7 @@
 #include "stock.h"
 #include "clock.h"
 #include "flight.h"
-#include "controls_menu.h"
+#include "settings_menu.h"
 #include "artifact.h"
 #include "debug_view.h"
 #include "job.h"
@@ -1131,7 +1131,7 @@ static void update_talk(const InputState* input, float dt) {
 static void open_inventory(void);   // the inventory, below
 
 static void update_pause(const InputState* input) {
-    if (controls_menu_is_open()) { controls_menu_update(input); return; }   // its own Esc and B
+    if (settings_menu_is_open()) { settings_menu_update(input); return; }   // its own Esc and B
     // Start or ESC toggles it off; B backs out. ESC also raises cancel, and
     // the pause check already handled that press.
     if (input->pause || (input->menu_cancel && !input->pause)) {
@@ -1155,7 +1155,7 @@ static void update_pause(const InputState* input) {
         case PAUSE_ABILITIES: screen = SCREEN_ABILITIES; abilities_menu_open(); break;
         case PAUSE_JOBS:   screen = SCREEN_JOBS; journal_open();         break;
         case PAUSE_FLIGHT: flight_next_model();                          break;
-        case PAUSE_CONTROLS: controls_menu_open();                       break;
+        case PAUSE_CONTROLS: settings_menu_open();                       break;
         case PAUSE_COOP:
             if (session_current() != 0 || session_present(1)) {   // stop the world for everyone, or start it again
                 pause_both_by = pause_both_by < 0 ? session_current() : -1;
@@ -4266,12 +4266,12 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
         const char* coop = session_current() == 0 && !session_present(1) ? "Player 2: join"
                          : pause_both_by >= 0 ? "Pause both: on" : "Pause both: off";
         const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Wait", "Inventory", "Abilities", "Journal", "Character", flight,
-                                                    "Flight controls", coop,
+                                                    "Settings", coop,
                                                     session_current() > 0 ? "Leave" : "Exit Game" };
         static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_RELOAD, ICON_BAG, ICON_MAGIC, ICON_NOTEPAD, ICON_HELMET,
                                                         ICON_ROCKET, ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, options, icons, PAUSE_OPTION_COUNT, pause_selected);
-        controls_menu_draw(renderer, font);
+        settings_menu_draw(renderer, font);
     } else if (screen == SCREEN_NONE) {
         if (first_person()) fp_view_overlay(renderer, font, 0);
         else if (!nap_active() && part == PART_ALL) draw_usable_marks(renderer);
@@ -4479,7 +4479,7 @@ int station_mode_dev_tour(int i, char* label, int label_size) {
     TOUR("wait", wait_selected = 0; screen = SCREEN_WAIT)
     TOUR("journal_tasks", screen = SCREEN_JOBS; journal_open();
          InputState right; memset(&right, 0, sizeof right); right.menu_right = 1; journal_update(&right))
-    TOUR("controls", pause_selected = 0; pause_from = SCREEN_NONE; screen = SCREEN_PAUSE; controls_menu_open())
+    TOUR("settings", pause_selected = 0; pause_from = SCREEN_NONE; screen = SCREEN_PAUSE; settings_menu_open())
     TOUR("order", order_selected = 0; screen = SCREEN_ORDER)
     TOUR("training", training_selected = 0; screen = SCREEN_TRAINING)
     TOUR("fitting", fitting_open(); fitting_return = SCREEN_SHOP; screen = SCREEN_FITTING)

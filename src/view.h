@@ -31,6 +31,10 @@ SDL_Rect view_area(void);
    texture standing in for it -- the retro filter's, which then filters the
    whole frame once, each view's part in its own look. */
 void view_set_base(SDL_Texture* frame);
+/* What stands for the window itself: the picture display.h scales onto it.
+   Drawing "to the screen" goes here, never to NULL. */
+void view_set_screen(SDL_Texture* screen);
+SDL_Texture* view_screen(void);
 // At the start of a frame, before any view: forgets the last frame's views.
 void view_frame_begin(void);
 // Where view `slot` went this frame; 0 if it was not drawn.
