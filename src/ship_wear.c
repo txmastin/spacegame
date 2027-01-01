@@ -14,7 +14,7 @@ const char* ship_wear_system_name(ShipSystem s) { return s >= 0 && s < SYS_COUNT
 
 // How many panels a hull has, by its size.
 static int spots_of(const Ship* sh) {
-    if (!sh || !sh->owned) return 0;
+    if (!sh || sh->owned != SHIP_FLYABLE) return 0;
     int hit = ship_class_def(sh->ship_class)->hit_size;
     return hit <= 19 ? 5 : hit <= 24 ? 6 : hit <= 40 ? 8 : 10;
 }
@@ -132,5 +132,5 @@ int ship_wear_repair(int seat, int spot) {
 int ship_wear_dark(int seat) {
     unsigned short* mask;
     Ship* sh = ship_of(seat, &mask);
-    return sh && sh->owned && sh->max_hull > 0 && sh->hull * 4 < sh->max_hull;
+    return sh && sh->owned == SHIP_FLYABLE && sh->max_hull > 0 && sh->hull * 4 < sh->max_hull;
 }

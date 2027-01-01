@@ -38,7 +38,7 @@
 
 /* ---- what is shown ---- */
 
-typedef enum { E_WEAPON, E_ARMOR, E_JEWEL, E_FOOD, E_SALVAGE, E_ARTIFACT, E_PARCEL, E_STORY, E_TECH, E_SPELL } EntryKind;
+typedef enum { E_WEAPON, E_ARMOR, E_JEWEL, E_FOOD, E_SALVAGE, E_ARTIFACT, E_PARCEL, E_STORY, E_TECH, E_SPELL, E_KIT } EntryKind;
 
 // Special attacks and psionics have their own screen now (abilities_menu.c).
 typedef enum { TAB_ALL, TAB_WEAPONS, TAB_ARMOR, TAB_JEWELRY, TAB_FOOD, TAB_SALVAGE, TAB_OTHER, TAB_COUNT } Tab;
@@ -78,6 +78,9 @@ static void say(const char* text) {
     has_message = 1;
 }
 
+static int camp_asked = 0;
+int inventory_take_camp(void) { int c = camp_asked; camp_asked = 0; return c; }
+
 const char* inventory_message(void) {
     if (!has_message) return NULL;
     has_message = 0;
@@ -92,7 +95,7 @@ static int in_tab(EntryKind k) {
         case TAB_JEWELRY: return k == E_JEWEL;
         case TAB_FOOD:    return k == E_FOOD;
         case TAB_SALVAGE: return k == E_SALVAGE;
-        case TAB_OTHER:   return k == E_ARTIFACT || k == E_PARCEL || k == E_STORY;
+        case TAB_OTHER:   return k == E_ARTIFACT || k == E_PARCEL || k == E_STORY || k == E_KIT;
         default:          return 0;
     }
 }
@@ -159,6 +162,12 @@ static void build(void) {
         e->count = it->count;
         snprintf(e->name, sizeof(e->name), "%s", salvage_def((Salvage)it->type)->name);
     }
+    for (int i = 0; i < BAG_MAX; i++) {
+        const BagItem* it = bag_item(i);
+        if (!it || it->kind != BAG_KIT || !(e = add(E_KIT, it->type, ICON_CHEST))) continue;
+        e->count = it->count;
+        gear_item_name(BAG_KIT, it->type, GRADE_STANDARD, e->name, sizeof(e->name));
+    }
     int held[ARTIFACT_COUNT];
     int n = artifact_carried(held, ARTIFACT_COUNT);
     for (int i = 0; i < n; i++) {
@@ -169,7 +178,7 @@ static void build(void) {
     for (int j = 0; j < job_count(); j++) {
         const Job* job = job_get(j);
         int carrying = (job->kind == JOB_DELIVER && job->state == JOB_ACTIVE) ||
-                       (job->kind == JOB_FETCH && job->state == JOB_READY);
+                       ((job->kind == JOB_FETCH || job->kind == JOB_RECOVER) && job->state == JOB_READY);
         if (!carrying || !(e = add(E_PARCEL, j, ICON_BAG))) continue;
         snprintf(e->name, sizeof(e->name), "%s", job->item);
         if (e->name[0] >= 'a' && e->name[0] <= 'z') e->name[0] = (char)(e->name[0] - 'a' + 'A');
@@ -267,6 +276,7 @@ static float entry_weight(const Entry* e) {
         case E_ARMOR:   return armor_def((Armor)e->type)->weight;
         case E_SALVAGE: return salvage_def((Salvage)e->type)->weight;
         case E_FOOD:    return 0.3f;
+        case E_KIT:     return CAMP_KIT_WEIGHT;
         default:        return 0.0f;
     }
 }
@@ -297,7 +307,7 @@ static int describe(const Entry* e, char lines[8][112], SDL_Color colors[8]) {
             gear_damage((Weapon)e->type, (Grade)e->grade, &lo, &hi);
             if (e->artifact) LINE(GOLD, "Artifact: one of a kind");
             else             LINE(grade_color((Grade)e->grade), "Grade: %s", grade_name((Grade)e->grade));
-            LINE(WHITE, "Damage %d-%d   %s, reach %d", lo, hi, SHAPES[d->shape], d->range);
+            LINE(WHITE, "Damage %d-%d   %s, reach %d, %s", lo, hi, SHAPES[d->shape], d->range, weapon_pace_name((Weapon)e->type));
             LINE(DIM, "Uses %s%s", skill_name(d->skill), d->knocks_out ? ". Knocks out" : "");
             break;
         }
@@ -305,7 +315,7 @@ static int describe(const Entry* e, char lines[8][112], SDL_Color colors[8]) {
             const ArmorDef* d = armor_def((Armor)e->type);
             if (e->artifact) LINE(GOLD, "Artifact: one of a kind");
             else             LINE(grade_color((Grade)e->grade), "Grade: %s", grade_name((Grade)e->grade));
-            LINE(WHITE, "Takes %d off every hit", gear_armor_protection((Armor)e->type, (Grade)e->grade));
+            LINE(WHITE, "Cuts every hit by %d%%", (int)(armor_cut(gear_armor_protection((Armor)e->type, (Grade)e->grade)) * 100.0f + 0.5f));
             LINE(DIM, "%s armor (%s)", d->heavy ? "Heavy" : "Light", skill_name(d->skill));
             break;
         }
@@ -341,6 +351,11 @@ static int describe(const Entry* e, char lines[8][112], SDL_Color colors[8]) {
             LINE(WHITE, "Salvage, tier %d", d->tier);
             break;
         }
+        case E_KIT:
+            LINE(DIM, "Bedroll and a little stove. One use.");
+            LINE(WHITE, "A proper night's sleep wherever you are");
+            LINE(DIM, "Enter: bed down here");
+            break;
         case E_ARTIFACT:
             LINE(GOLD, "Artifact");
             break;
@@ -442,6 +457,9 @@ static void use_entry(const Entry* e, int* changed) {
             break;
         case E_SALVAGE:
             say("Salvage: sell it at an armory or a trader.");
+            break;
+        case E_KIT:
+            camp_asked = 1;   // the station's to do: it closes this and beds you down (inventory_take_camp)
             break;
         default:
             break;
@@ -691,7 +709,8 @@ static void draw_doll(SDL_Renderer* r, TTF_Font* font) {
     // What it adds up to.
     char line[96];
     int y = 680;
-    snprintf(line, sizeof(line), "Protection %d    Move %d", gear_protection(), gear_move_range());
+    snprintf(line, sizeof(line), "Protection %d (%d%% off)    Move %d", gear_protection(),
+             (int)(armor_cut(gear_protection()) * 100.0f + 0.5f), gear_move_range());
     draw_text(r, font, line, 48, y, WHITE, 0);
     y += 40;
     snprintf(line, sizeof(line), "Health %d/%d   Psi %d   Fatigue %d", world.player.health, stat_health_max(),
@@ -838,4 +857,4 @@ void inventory_draw(SDL_Renderer* r, TTF_Font* font) {
 SESSION_STATE(inventory,
     SESSION_VAR(entries) SESSION_VAR(entry_count) SESSION_VAR(tab) SESSION_VAR(focus)
     SESSION_VAR(slot) SESSION_VAR(cell) SESSION_VAR(scroll_row) SESSION_VAR(message)
-    SESSION_VAR(has_message))
+    SESSION_VAR(has_message) SESSION_VAR(camp_asked))

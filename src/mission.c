@@ -126,7 +126,8 @@ static void generate_mission(Mission* m, MissionFaction faction, int port) {
             // contract is a short list of hard rocks rather than an impossible
             // pile. The reward pays a premium over simply selling the ore.
             float scarcity = sqrtf((float)ore_value(m->ore));
-            m->target = (int)((m->difficulty * 50) / scarcity);
+            // A hold or two of it, not a dozen trips (ship.c's holds run 30 to 280).
+            m->target = (int)((m->difficulty * 24) / scarcity);
             if (m->target < 5) m->target = 5;
 
             m->reward = m->target * ore_value(m->ore) * 3 + m->difficulty * 150;

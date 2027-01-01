@@ -15,6 +15,7 @@
 #include "station_map.h"
 #include "world.h"
 #include "clock.h"
+#include "gear.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,7 @@
 #define AWAY_DAYS_MIN       3   // in a hostel this long before wanting home
 
 static int ready_notice = 0;
+static char ready_line[160];
 static char failed_notice[160];
 
 /* What gets carried, by who is asking. */
@@ -34,6 +36,26 @@ static const char* const PARCELS[] = {
 static const char* const SHADY_PARCELS[] = {
     "an unmarked package", "a padded envelope", "a case with no label", "a small heavy box",
 };
+/* Lost down in the underways, and now on whoever lives there. */
+static const char* const LOST_THINGS[] = {
+    "a signet ring", "a survey drive", "a keycard", "a family locket", "a logbook",
+    "a prototype regulator", "a sealed data core", "a service medal", "a set of dog tags",
+    "a pocket watch", "an access codebook", "a pair of mag-boots",
+};
+/* What people go looking for: the better salvage, the rarer the less often. */
+#define WANTED_TIER_MIN 3
+static int wanted_roll(void) {
+    int r = daily_roll(20), tier = r < 10 ? 3 : r < 17 ? 4 : 5;
+    Salvage pick[SALVAGE_COUNT];
+    int n = 0;
+    for (int i = 0; i < SALVAGE_COUNT; i++) if (salvage_def((Salvage)i)->tier == tier) pick[n++] = (Salvage)i;
+    return n ? pick[daily_roll(n)] : SALVAGE_SENSOR_CORE;
+}
+// The piece of salvage a wanted job is after, in your pack: 1 if you have one.
+static int wanted_have(const Job* job) { return bag_find(BAG_SALVAGE, job->foe_kind, GRADE_STANDARD) >= 0; }
+
+#define RECOVER_FLOOR_MIN 3
+#define RECOVER_FLOOR_MAX 6
 #define COUNT(a) ((int)(sizeof(a) / sizeof(a[0])))
 
 void job_init(void) {
@@ -281,6 +303,34 @@ static int post(int district) {
     job->district = g->district;
     job->posted_day = world.daily.last_day;
 
+    // Something lost down below, and someone down there has it now.
+    int passages = station_map_passage_count_in(g->station);
+    if (passages > 0 && daily_roll(5) == 0) {
+        int passage = daily_roll(passages);
+        job->kind = JOB_RECOVER;
+        job->group = (signed char)deep_group_of_passage(passage);
+        job->needed = (short)(RECOVER_FLOOR_MIN + daily_roll(RECOVER_FLOOR_MAX - RECOVER_FLOOR_MIN + 1));
+        snprintf(job->item, sizeof(job->item), "%s", LOST_THINGS[daily_roll(COUNT(LOST_THINGS))]);
+        // Deeper is worse, and the harder underways start worse.
+        int style = station_map_deep_style_of(g->station, passage);
+        job->reward = 180 + 110 * (job->needed - RECOVER_FLOOR_MIN) + 60 * (style == 4) + daily_roll(4) * 15;
+        job->state = JOB_POSTED;
+        return 1;
+    }
+
+    // Someone after a piece of the good salvage.
+    if (daily_roll(6) == 0) {
+        Salvage s = (Salvage)wanted_roll();
+        const SalvageDef* d = salvage_def(s);
+        job->kind = JOB_WANTED;
+        job->foe_kind = (signed char)s;
+        snprintf(job->item, sizeof(job->item), "a %s", d->name);
+        for (char* c = job->item + 2; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+        job->reward = d->value * 2 + 40 + daily_roll(4) * 10;   // well over a trader's price
+        job->state = JOB_POSTED;
+        return 1;
+    }
+
     // The law and the guild want the tunnels cleared; the rest want errands.
     int fighters = g->faction == FACTION_PORT_AUTHORITY || g->faction == FACTION_MERCENARY_GUILD;
     if (fighters || daily_roll(4) == 0) {
@@ -463,6 +513,14 @@ int job_accept(int j) {
             journal_add("%s, in %s, wants passage to %s. They'll follow me to the ship.", person_name(job->giver),
                         place, geo_station(job->dest)->name);
             break;
+        case JOB_WANTED:
+            journal_add("%s, in %s, is looking for %s, and will pay %d cr for one.", person_name(job->giver),
+                        place, job->item, job->reward);
+            break;
+        case JOB_RECOVER:
+            journal_add("%s, in %s, lost %s on level %d of the %s. Whatever lives down there has it now.",
+                        person_name(job->giver), place, job->item, job->needed, passage_name(job->station, job->group));
+            break;
     }
     return 1;
 }
@@ -474,6 +532,8 @@ int job_step_with(int person) {
         // A passenger taken from the board: go and fetch them.
         if (job->state == JOB_ACTIVE && job->kind == JOB_PASSENGER && !job->sprung && job->giver == person) return j;
         if (job->state == JOB_READY && job->giver == person) return j;
+        // Looking for something: once you have one.
+        if (job->state == JOB_ACTIVE && job->kind == JOB_WANTED && job->giver == person && wanted_have(job)) return j;
     }
     return -1;
 }
@@ -501,6 +561,12 @@ static void write_finished(const Job* job) {
             journal_add("Set %s down at %s. %d cr for the ride.", person_name(job->giver),
                         geo_station(job->dest)->name, job->reward);
             break;
+        case JOB_RECOVER:
+            journal_add("Gave %s back to %s. %d cr.", job->item, person_name(job->giver), job->reward);
+            break;
+        case JOB_WANTED:
+            journal_add("Found %s for %s. %d cr, better than any trader.", job->item, first_name(job->giver), job->reward);
+            break;
     }
 }
 
@@ -523,6 +589,9 @@ static void finish(Job* job) {
                  passage_name(job->station, job->group));
     else if (job->kind == JOB_PASSENGER)
         snprintf(deed, sizeof(deed), "flew %s to %s", person_name(job->giver), geo_station(job->dest)->name);
+    else if (job->kind == JOB_RECOVER)
+        snprintf(deed, sizeof(deed), "went down to level %d of the %s and came back", job->needed,
+                 passage_name(job->station, job->group));
     else
         snprintf(deed, sizeof(deed), "did a job for %s", person_name(job->giver));
     snprintf(text, sizeof(text), "Somebody %s.", deed);
@@ -542,6 +611,12 @@ int job_do_step(int j) {
         return 0;
     }
     if (job->state == JOB_ACTIVE && job->kind == JOB_DELIVER) { finish(job); return pay; }
+    if (job->state == JOB_ACTIVE && job->kind == JOB_WANTED) {
+        if (!wanted_have(job)) return 0;
+        bag_remove(BAG_SALVAGE, job->foe_kind, GRADE_STANDARD, 1);
+        finish(job);
+        return pay;
+    }
     if (job->state == JOB_ACTIVE && job->kind == JOB_FETCH) {
         journal_add("Collected %s from %s. Now back to %s.", job->item, person_name(job->other), first_name(job->giver));
         job->state = JOB_READY;
@@ -551,11 +626,44 @@ int job_do_step(int j) {
     return 0;
 }
 
+/* Which of the foes on an underway floor has a recover job's thing: the
+   same one every time it is asked (a mix of where each started and the job),
+   so it needs no keeping, and the floor made afresh hands it to someone new. */
+static int recover_carrier(const Job* job, int map) {
+    unsigned salt = (unsigned)job->giver * 2654435761u ^ (unsigned)job->posted_day * 0x85EBCA6Bu;
+    unsigned best_score = 0;
+    int best = -1;
+    for (int i = 0; i < foe_count(); i++) {
+        const Foe* f = foe_get(i);
+        if (f->station != map) continue;
+        unsigned h = salt ^ ((unsigned)(unsigned short)f->home_x << 16 | (unsigned short)f->home_y);
+        h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16;
+        if (best < 0 || h > best_score) { best_score = h; best = i; }
+    }
+    return best;
+}
+
+// A foe down on an underway floor: the thing a recover job is after, if they had it.
+static void recover_check(Job* job, int foe, const Foe* f) {
+    if (f->station < STATION_MAP_DEEP || f->station != deep_map_of(job->needed)) return;
+    if (deep_station_of_map(f->station) != job->station || deep_group_of_passage(deep_passage()) != job->group) return;
+    if (recover_carrier(job, f->station) != foe) return;
+    journal_add("Found %s on one of them, down on level %d. Time to take it back to %s.", job->item,
+                job->needed, first_name(job->giver));
+    char item[40];
+    snprintf(item, sizeof(item), "%s", job->item);
+    if (item[0] >= 'a' && item[0] <= 'z') item[0] = (char)(item[0] - 32);
+    snprintf(ready_line, sizeof(ready_line), "%s! It was on them. Take it back to %s.", item, person_name(job->giver));
+    job->state = JOB_READY;
+    ready_notice = 1;
+}
+
 void job_foe_down(int foe) {
     const Foe* f = foe_get(foe);
     if (!f) return;
     for (int j = 0; j < JOB_MAX; j++) {
         Job* job = &world.jobs[j];
+        if (job->state == JOB_ACTIVE && job->kind == JOB_RECOVER) { recover_check(job, foe, f); continue; }
         if (job->state != JOB_ACTIVE || job->kind != JOB_CULL) continue;
         // Down in the underways, it is the passage above that counts.
         int station = f->station, group = f->group;
@@ -567,9 +675,12 @@ void job_foe_down(int foe) {
                         foe_plural(job->foe_kind), passage_name(job->station, job->group), first_name(job->giver));
             job->state = JOB_READY;
             ready_notice = 1;
+            ready_line[0] = '\0';
         }
     }
 }
+
+const char* job_ready_line(void) { return ready_line[0] ? ready_line : "Job done. Go back and tell them."; }
 
 int job_take_ready_notice(void) {
     int n = ready_notice;
@@ -716,6 +827,12 @@ void job_title_of(const Job* job, char* out, int size) {
         case JOB_PASSENGER:
             snprintf(out, (size_t)size, "Fly %s to %s", person_name(job->giver), geo_station(job->dest)->name);
             break;
+        case JOB_RECOVER:
+            snprintf(out, (size_t)size, "Recover %s, %d levels down", job->item, job->needed);   // where: in the pitch
+            break;
+        case JOB_WANTED:
+            snprintf(out, (size_t)size, "Find %s for %s", job->item, person_name(job->giver));
+            break;
     }
     if (job->twist == TWIST_NIGHT_DROP)
         snprintf(out, (size_t)size, "Drop %s in the %s after dark", job->item,
@@ -751,6 +868,15 @@ void job_next_step(int j, char* out, int size) {
             else snprintf(out, (size_t)size, "%s is with you. Land at %s.", person_name(job->giver),
                           geo_station(job->dest)->name);
             break;
+        case JOB_RECOVER:
+            snprintf(out, (size_t)size, "Down to level %d of the %s: one of them there has %s.", job->needed,
+                     passage_name(job->station, job->group), job->item);
+            break;
+        case JOB_WANTED:
+            where(job->giver, place, sizeof(place));
+            if (wanted_have(job)) snprintf(out, (size_t)size, "You have one. Take it to %s in %s.", person_name(job->giver), place);
+            else snprintf(out, (size_t)size, "Find %s. Foes drop them, deeper down more often.", job->item);
+            break;
     }
     if (job->twist == TWIST_NIGHT_DROP && job->state == JOB_ACTIVE)
         snprintf(out, (size_t)size, "Leave it at the marked spot in the %s, %s, after dark.",
@@ -776,26 +902,42 @@ void job_board_line(int j, int here, char* out, int size) {
     snprintf(out, (size_t)size, "%-54.54s %-17.17s %4d cr", title, from, job->reward);
 }
 
+int job_person_gruff(int person) {
+    const Person* p = people_get(person);
+    return !p || p->faction == FACTION_BLACK_MARKET || p->faction == FACTION_PIRATES ||
+           p->liking < JOB_LIKING_FOR_WARMTH;
+}
+
 void job_pitch(int j, char* out, int size) {
     const Job* job = job_get(j);
     if (!job) { out[0] = '\0'; return; }
     char place[96];
+    int gruff = job_person_gruff(job->giver);
     switch (job->kind) {
         case JOB_CULL:
-            snprintf(out, (size_t)size, "There are %s all through the %s, and nobody can get through. "
-                     "Put down %d of them and there's %d in it for you.",
-                     foe_plural(job->foe_kind), passage_name(job->station, job->group), job->needed, job->reward);
+            if (gruff)
+                snprintf(out, (size_t)size, "There are %s all through the %s, and nobody can get through. "
+                         "Put down %d of them and there's %d in it for you.",
+                         foe_plural(job->foe_kind), passage_name(job->station, job->group), job->needed, job->reward);
+            else
+                snprintf(out, (size_t)size, "We've got %s all through the %s, and folks can't get through. "
+                         "Could you thin them out for us? %d of them would make all the difference, and there's %d in it for you.",
+                         foe_plural(job->foe_kind), passage_name(job->station, job->group), job->needed, job->reward);
             break;
         case JOB_DELIVER:
             if (job->twist == TWIST_NIGHT_DROP) {
-                snprintf(out, (size_t)size, "I need %s left in the %s on %s. After dark, when nobody's about, "
-                         "and don't wait around for whoever picks it up. %d for it.", job->item,
+                snprintf(out, (size_t)size, gruff
+                         ? "I need %s left in the %s on %s. After dark, when nobody's about, "
+                           "and don't wait around for whoever picks it up. %d for it."
+                         : "Would you leave %s in the %s on %s for me? After dark, when it's quiet, "
+                           "and no need to wait for whoever collects it. %d for your trouble.", job->item,
                          station_map_area_name_in(job->dest, job->drop_x, job->drop_y),
                          geo_station(job->dest)->name, job->reward);
                 break;
             }
             where(job->other, place, sizeof(place));
-            snprintf(out, (size_t)size, "I need %s taken to %s, in %s. Don't open it. %d on delivery.",
+            snprintf(out, (size_t)size, gruff ? "I need %s taken to %s, in %s. Don't open it. %d on delivery."
+                                              : "Could you take %s to %s, in %s, for me? They're expecting it. %d when it's there, and thank you.",
                      job->item, person_name(job->other), place, job->reward);
             break;
         case JOB_PASSENGER: {
@@ -810,13 +952,28 @@ void job_pitch(int j, char* out, int size) {
         }
         case JOB_FETCH:
             where(job->other, place, sizeof(place));
-            snprintf(out, (size_t)size, "%s in %s is holding %s for me. Bring it back and it's %d.",
+            snprintf(out, (size_t)size, gruff ? "%s in %s is holding %s for me. Bring it back and it's %d."
+                                              : "%s in %s is holding %s for me. Would you bring it back here? %d for the trouble, and my thanks.",
                      person_name(job->other), place, job->item, job->reward);
+            break;
+        case JOB_WANTED:
+            snprintf(out, (size_t)size, gruff
+                     ? "I want %s. Find me one and it's %d. More than any trader pays."
+                     : "I've been looking everywhere for %s. If you come across one, I'd pay %d for it, "
+                       "a good deal more than a trader would.", job->item, job->reward);
+            break;
+        case JOB_RECOVER:
+            snprintf(out, (size_t)size, gruff
+                     ? "I lost %s down in the %s, level %d. Something down there has it now. Bring it back and it's %d."
+                     : "I dropped %s down in the %s, level %d, and I didn't dare go back for it. One of the things "
+                       "down there will have it now. If you could bring it back, there's %d in it, and I'd be ever so grateful.",
+                     job->item, passage_name(job->station, job->group), job->needed, job->reward);
             break;
     }
     if (job->twist == TWIST_RUSH) {
         size_t len = strlen(out);
-        snprintf(out + len, (size_t)size - len, " And I need it done in %d days, not a day more.", JOB_RUSH_DAYS);
+        snprintf(out + len, (size_t)size - len, gruff ? " And I need it done in %d days, not a day more."
+                                                      : " I'm afraid I need it within %d days, though.", JOB_RUSH_DAYS);
     }
 }
 
@@ -859,6 +1016,17 @@ int job_checklist(const Job* job, int finished, char lines[][JOB_STEP_TEXT], int
             where(job->giver, place, sizeof(place));
             STEP(job->sprung, "Meet %s in %s.", person_name(job->giver), place);
             STEP(0, "Fly them to %s.", geo_station(job->dest)->name);
+            break;
+        case JOB_WANTED:
+            STEP(finished || wanted_have(job), "Find %s.", job->item);
+            where(job->giver, place, sizeof(place));
+            STEP(0, "Bring it to %s in %s.", person_name(job->giver), place);
+            break;
+        case JOB_RECOVER:
+            STEP(ready, "Go down to level %d of the %s.", job->needed, passage_name(job->station, job->group));
+            STEP(ready, "Find %s on one of them down there.", job->item);
+            where(job->giver, place, sizeof(place));
+            STEP(0, "Bring it back to %s in %s.", person_name(job->giver), place);
             break;
     }
 #undef STEP

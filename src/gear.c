@@ -83,6 +83,33 @@ const WeaponDef* weapon_def(Weapon w) {
     return &WEAPONS[(w >= 0 && w < WEAPON_COUNT) ? w : 0];
 }
 
+float weapon_pace(Weapon w) {
+    switch (w) {
+        case WEAPON_FISTS: case WEAPON_CLAWS:           return 0.80f;
+        case WEAPON_KNIFE: case WEAPON_COMBAT_KNIFE:
+        case WEAPON_VIBRO_KNIFE: case WEAPON_SAINT_OF_KNIVES: return 0.80f;
+        case WEAPON_SMG:                                return 0.75f;
+        case WEAPON_SABRE: case WEAPON_DUELING_SABRE:
+        case WEAPON_MONO_EDGE: case WEAPON_MACHETE:     return 1.10f;
+        case WEAPON_PIPE:                               return 1.10f;
+        case WEAPON_SHOCK_MAUL:                         return 1.30f;
+        case WEAPON_BREACHING_MAUL:                     return 1.30f;
+        case WEAPON_PLASMA_RIFLE: case WEAPON_WIDOWS_CARBINE:
+        case WEAPON_HELION_RIFLE:                       return 1.10f;
+        case WEAPON_SCATTERGUN:                         return 1.20f;
+        case WEAPON_RAIL_CARBINE:                       return 1.25f;
+        default:                                        return 1.00f;
+    }
+}
+const char* weapon_pace_name(Weapon w) {
+    float p = weapon_pace(w);
+    return p < 0.9f ? "quick" : p > 1.15f ? "slow" : "steady";
+}
+float armor_cut(int protection) {
+    float cut = protection * 0.08f;
+    return cut < 0.0f ? 0.0f : cut > 0.60f ? 0.60f : cut;
+}
+
 const ArmorDef* armor_def(Armor a) {
     return &ARMORS[(a >= 0 && a < ARMOR_COUNT) ? a : 0];
 }
@@ -101,8 +128,9 @@ float grade_value(Grade g)      { return GRADE_VALUE[clamp_grade(g)]; }
 void gear_item_name(int kind, int type, Grade g, char* out, int size) {
     const char* base = kind == BAG_WEAPON ? weapon_def((Weapon)type)->name
                      : kind == BAG_ARMOR  ? armor_def((Armor)type)->name
+                     : kind == BAG_KIT    ? "Camp kit"
                      : salvage_def((Salvage)type)->name;
-    if (kind == BAG_SALVAGE || g == GRADE_STANDARD) { snprintf(out, (size_t)size, "%s", base); return; }
+    if (kind == BAG_SALVAGE || kind == BAG_KIT || g == GRADE_STANDARD) { snprintf(out, (size_t)size, "%s", base); return; }
     // "Fine shotgun": the grade leads, the piece follows in lower case.
     char lower[48];
     snprintf(lower, sizeof(lower), "%s", base);
@@ -129,8 +157,9 @@ int gear_armor_protection(Armor a, Grade g) {
 int gear_price(int kind, int type, Grade g) {
     int base = kind == BAG_WEAPON ? weapon_def((Weapon)type)->price
              : kind == BAG_ARMOR  ? armor_def((Armor)type)->price
+             : kind == BAG_KIT    ? CAMP_KIT_PRICE
              : salvage_def((Salvage)type)->value;
-    if (kind == BAG_SALVAGE) return base;
+    if (kind == BAG_SALVAGE || kind == BAG_KIT) return base;
     return (int)(base * grade_value(g) + 0.5f);
 }
 
@@ -146,7 +175,7 @@ static const SalvageDef SALVAGE[SALVAGE_COUNT] = {
     { "Power cell",             1.0f,  40, 2, "Still holds a charge. Every machine on the station wants one." },
     { "Servo motor",            2.0f,  55, 2, "A working actuator, the kind loaders and butlers are full of." },
     { "Optic lens",             0.2f,  45, 2, "Ground glass from a camera or a scope, unscratched." },
-    { "Sensor core",            0.8f, 110, 3, "The sealed heart of a scanner. Navigators and police both pay for these." },
+    { "Sensor core",            0.8f, 110, 3, "The sealed heart of a scanner. Navigators and the Port Authority both pay for these." },
     { "Data shard",             0.1f,  90, 3, "Encrypted storage. Somebody wants what is on it, or wants it wiped." },
     { "Gyro stabilizer",        1.5f, 140, 3, "Keeps a drone or a gun level. Precision work, hard to make." },
     { "Fusion capacitor",       2.0f, 260, 4, "Military surplus, or off a pirate's sidearm. Handle it gently." },
@@ -183,7 +212,7 @@ const BagItem* bag_item(int i) {
 }
 
 int bag_find(int kind, int type, Grade g) {
-    if (kind == BAG_SALVAGE) g = GRADE_STANDARD;
+    if (kind == BAG_SALVAGE || kind == BAG_KIT) g = GRADE_STANDARD;
     for (int i = 0; i < BAG_MAX; i++) {
         const BagItem* it = &world.player.bag[i];
         if (it->kind == kind && it->type == type && it->grade == g && it->count > 0) return i;
@@ -193,7 +222,7 @@ int bag_find(int kind, int type, Grade g) {
 
 int bag_add(int kind, int type, Grade g, int n) {
     if (n <= 0 || kind == BAG_EMPTY) return 0;
-    if (kind == BAG_SALVAGE) g = GRADE_STANDARD;
+    if (kind == BAG_SALVAGE || kind == BAG_KIT) g = GRADE_STANDARD;
     int i = bag_find(kind, type, g);
     if (i < 0) {
         for (i = 0; i < BAG_MAX && world.player.bag[i].kind != BAG_EMPTY; i++) {}
@@ -226,6 +255,7 @@ float bag_item_weight(const BagItem* it) {
         case BAG_WEAPON:  return weapon_def((Weapon)it->type)->weight;
         case BAG_ARMOR:   return armor_def((Armor)it->type)->weight;
         case BAG_SALVAGE: return salvage_def((Salvage)it->type)->weight;
+        case BAG_KIT:     return CAMP_KIT_WEIGHT;
     }
     return 0.0f;
 }
@@ -272,7 +302,7 @@ float gear_load(void) {
     return kg;
 }
 
-float gear_capacity(void) { return 30.0f + skill_level(SKILL_ATHLETICS) * 0.5f; }
+float gear_capacity(void) { return 75.0f + skill_level(SKILL_ATHLETICS) * 0.5f; }
 
 int gear_overloaded(void) {
     float load = gear_load(), cap = gear_capacity();

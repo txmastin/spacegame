@@ -37,7 +37,12 @@ void refine_init(void);
 void refine_update(void);
 
 // The trader refiner in `building` on `station`: what it holds.
-int refine_waiting(int station, int building);            // raw units still to do
+int refine_waiting(int station, int building);
+/* The current player's ship's Ore Refiner: notes whether it has ore to work,
+   and (`work`) works it, on the clock. Every player, every frame. */
+void refine_update_ship(int work);
+// Player `who`'s ship's Ore Refiner is at work (raw ore in the hold), as of their last update.
+int refine_ship_working(int who);            // raw units still to do
 int refine_ready(int station, int building);              // refined units to collect
 int refine_ready_of(int station, int building, OreType ore);
 // How far through what it was given it is, 0..1 (1 when idle).

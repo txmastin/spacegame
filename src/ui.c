@@ -4,6 +4,7 @@
 #include "lock.h"
 #include "world.h"
 #include "ui.h"
+#include "rest.h"
 #include "retro.h"
 #include "docking.h"
 
@@ -313,7 +314,7 @@ int draw_ui_box(SDL_Renderer* renderer, TTF_Font* font, const PlayerShip* player
         SDL_Color color = COLOR_WHITE;
         if (bounty_get() > 0 && i == line_count - 1) color = COLOR_UNAFFORDABLE;
         else if (i == 4) color = COLOR_CREDITS;
-        else if (i == 5) color = COLOR_DIM;
+        else if (i == 5) color = rest_clock_red() ? (SDL_Color){ 235, 70, 60, 255 } : COLOR_DIM;   // about to drop (rest.h)
         SDL_Color tint = (i < 4) ? COLOR_ACCENT : color;
         skin_icon(renderer, icons[i], x, y, line_height, tint);
         draw_text(renderer, font, lines[i], x + icon_column(font), y, color, 0);

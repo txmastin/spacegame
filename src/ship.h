@@ -146,8 +146,12 @@ typedef struct {
     float         mass;
 } ShipClassDef;
 
+/* A fleet slot's `owned`: empty, yours to fly, or a wreck waiting on an
+   insurance claim at a shipyard (ship_insurance_claim). */
+enum { SHIP_EMPTY = 0, SHIP_FLYABLE = 1, SHIP_WRECKED = 2 };
+
 typedef struct {
-    int        owned;                     // 0 once the ship is destroyed
+    int        owned;                     // SHIP_EMPTY, SHIP_FLYABLE, or SHIP_WRECKED once destroyed
     ShipClass  ship_class;
     int        hull;                      // damage persists until repaired
     int        max_hull;
@@ -218,6 +222,16 @@ void  ship_init(void);
 Ship* ship_get(void);              // the hull you are currently flying
 int   ship_is_owned(void);
 
+/* Insurance. A destroyed ship is a wreck (SHIP_WRECKED), kept as it was
+   fitted; at any shipyard it is yours again, hull whole, for a tenth of its
+   hull's price and every part on it (the starter Scout too). With no other
+   ship to fly, the yard lends you what you're short: your credits go below
+   zero, and what you earn pays it off (credits_borrow). */
+int   ship_wreck_count(void);
+int   ship_wreck_slot(int k);          // fleet slot of the k-th wreck, or -1
+int   ship_insurance_cost(int slot);
+int   ship_insurance_claim(int slot);  // what was paid, or -1 (too poor, say)
+
 /* The fleet. Indices are stable while nothing is bought or lost. */
 int   ship_fleet_count(void);
 Ship* ship_fleet_get(int index);
@@ -232,6 +246,12 @@ int         shipyard_price(int index);
 int         shipyard_buy(int index);   // 1 on success; the new hull becomes active
 int         shipyard_look(int index);  // the class and style that row sells (SHIP_LOOK)
 const char* shipyard_name(int index);  // "Nairan Scout"
+
+/* The hold: how many units of ore (raw and refined together) the hull being
+   flown carries. The Fighter's is the smallest, the Support ship (a hauler)
+   the biggest. What you have stays yours over it (a smaller hull, say): you
+   just take no more till there is room. */
+int   ship_hold_capacity(void);
 
 // Slot counts of the hull currently flown; 0 when the ship is gone.
 int   ship_hardpoint_count(void);

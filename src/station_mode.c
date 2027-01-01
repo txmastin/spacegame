@@ -1,5 +1,6 @@
 #include "session.h"
 #include "station_mode.h"
+#include "rest.h"
 #include "ship_wear.h"
 #include "music.h"
 #include "decor.h"
@@ -101,13 +102,13 @@ typedef enum {
     SCREEN_DEV_GIVE,  // DEBUG: F4, any item or ability, free
     SCREEN_BOARD,     // the contract board: local work
     SCREEN_JOBS,      // the journal: your jobs to tick off, and the diary
-    SCREEN_WAIT,      // letting time pass, from the pause menu
     SCREEN_JOIN,      // split screen: which save player 2 brings in
     SCREEN_REFINER,   // an ore trader's refiner: load raw ore, collect refined
     SCREEN_HOSTEL,    // a hostel bed: rent it for the night
     SCREEN_FITTING,   // the hull laid out, parts going on and off (fitting.c)
     SCREEN_ACROSS,    // at a staffed counter: do business, or talk
-    SCREEN_HOME       // a home's chest, its bed, or buying it (home_view.c)
+    SCREEN_HOME,      // a home's chest, its bed, or buying it (home_view.c)
+    SCREEN_VERSUS     // versus: which of your ships you take in
 } Screen;
 
 // SCREEN_ACROSS: what the counter is, and who stands behind it.
@@ -134,6 +135,32 @@ enum { ACT_NONE, ACT_ATTACK, ACT_SPECIAL, ACT_SPELL };
 static int   foot_queued = ACT_NONE;    // pressed mid-step: done when it ends
 static int   foot_cast = -1;            // a spell coming together walking about (Ability), or -1
 static float foot_cast_left = 0.0f;     //   and how long before it goes
+/* The blow goes as the attack is let go: a tap, the ordinary one; held
+   this long first, the heavy blow (the sprite shakes once it's charged,
+   station_draw), for the weapon's most damage. */
+#define HEAVY_CHARGE_SECONDS 0.8f
+enum { BLOW_NONE, BLOW_LIGHT, BLOW_HEAVY };
+static float charge_held = 0.0f;         // seconds the attack has been held down
+static int   charge_pressed = 0;         // ...since a press seen here (not one carried in from a menu)
+static Uint32 charge_seen = 0;           // when it was last looked at (a screen away drops it)
+
+// The blow let go this frame, if any.
+static int charge_step(const InputState* input, float dt) {
+    Uint32 now = SDL_GetTicks();
+    if (now - charge_seen > 150) { charge_held = 0.0f; charge_pressed = 0; }
+    charge_seen = now;
+    if (input->attack || input->clicked) { charge_pressed = 1; charge_held = 0.0f; }
+    if (input->attack_held && charge_pressed) {
+        charge_held += dt;
+        station_draw_set_charged(charge_held >= HEAVY_CHARGE_SECONDS);
+        return BLOW_NONE;
+    }
+    int blow = !charge_pressed ? BLOW_NONE : charge_held >= HEAVY_CHARGE_SECONDS ? BLOW_HEAVY : BLOW_LIGHT;
+    charge_held = 0.0f;
+    charge_pressed = 0;
+    station_draw_set_charged(0);
+    return blow;
+}
 static float foot_ready_in = 0.0f;      // seconds before the next
 static int   eat_open = 0;              // walking about: the list of things to eat is up
 static int   dial_open = 0, dial_pick = 0;   // the quick-slot dial, held up (input's, kept for drawing)
@@ -234,7 +261,7 @@ static int  counter_building = -1;
 
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
-enum { PAUSE_RESUME, PAUSE_WAIT, PAUSE_INVENTORY, PAUSE_ABILITIES, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CONTROLS,
+enum { PAUSE_RESUME, PAUSE_INVENTORY, PAUSE_ABILITIES, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CONTROLS,
        PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
 
 /* Split screen. Player 1, alone and docked, asks a second player in from a
@@ -335,9 +362,8 @@ static StationDest travel_via = DEST_NONE;
 #define FADE_IN_MS  600
 
 typedef enum { FADE_NONE, FADE_OUT, FADE_IN } FadePhase;
-typedef enum { ARRIVE_TRAVEL, ARRIVE_KNOCKED_OUT, ARRIVE_WAIT } ArrivalKind;
-static int wait_minutes = 0;   // ARRIVE_WAIT
-static int wait_selected = 0;
+typedef enum { ARRIVE_TRAVEL, ARRIVE_KNOCKED_OUT, ARRIVE_COLLAPSE } ArrivalKind;
+static int dropped_tonight = 0;   // fell asleep on your feet (ARRIVE_COLLAPSE), or out cold, this night
 
 static FadePhase   fade = FADE_NONE;
 static Uint32      fade_started = 0;
@@ -479,6 +505,36 @@ static void close_screens(void) {
     open_dest = DEST_NONE;
     dev_desk = 0;
     talk_end();
+}
+
+/* A new character: in their own room on this station, the starter
+   quarters, beside the bed if there's floor there (else anywhere inside). */
+void station_mode_start_at_home(void) {
+    int st = world.player.station;
+    for (int i = 0; i < home_count(); i++) {
+        const Home* h = home_get(i);
+        if (!h->owned || h->station != st) continue;
+        const Building* b = station_map_building_in(st, h->building);
+        if (!b) continue;
+        int fx = -1, fy = -1;
+        static const int DX[4] = { 0, 1, -1, 0 }, DY[4] = { 1, 0, 0, -1 };
+        for (int y = b->y0 + 1; y < b->y1 && fx < 0; y++)
+            for (int x = b->x0 + 1; x < b->x1 && fx < 0; x++) {
+                int ax, ay, id = station_map_decor_at(x, y, DECOR_PROP, &ax, &ay);
+                if (id <= 0) id = station_map_prop(x, y);
+                if (id <= 0 || !home_piece_is_bed(id)) continue;
+                for (int k = 0; k < 4 && fx < 0; k++)
+                    if (station_map_walkable(x + DX[k], y + DY[k]) &&
+                        station_map_building_at(x + DX[k], y + DY[k]) == h->building) { fx = x + DX[k]; fy = y + DY[k]; }
+            }
+        for (int y = b->y0 + 1; y < b->y1 && fx < 0; y++)
+            for (int x = b->x0 + 1; x < b->x1 && fx < 0; x++)
+                if (station_map_walkable(x, y)) { fx = x; fy = y; }
+        if (fx < 0) continue;
+        walker_place(&player, fx, fy, FACE_DOWN);
+        remember_position();
+        return;
+    }
 }
 
 void station_mode_reset(void) {
@@ -977,11 +1033,19 @@ static void update_shipyard_panel(const InputState* input) {
 
     if (input->menu_confirm) {
         const HangarRow* chosen = hangar_get_row(shipyard_selected);
-        int hull = chosen && chosen->kind == HANGAR_ROW_HULL;
-        if (hangar_activate(shipyard_selected) != HANGAR_ACTION_HULL && hull) {
+        int hull = chosen && chosen->kind == HANGAR_ROW_HULL, claim = chosen && chosen->kind == HANGAR_ROW_CLAIM;
+        HangarAction act = hangar_activate(shipyard_selected);
+        if (act != HANGAR_ACTION_HULL && hull) {
             if (ship_fleet_count() >= FLEET_MAX) show_notice("Your fleet is full: %d hulls.", FLEET_MAX);
             else                                 show_notice("Not enough credits.");
         }
+        if (claim && act == HANGAR_ACTION_CLAIMED) {
+            if (credits_get() < 0)   // nothing else to fly, and short: the yard lent it
+                show_notice("The yard lends you the claim. You owe %d cr: what you earn pays it off.", -credits_get());
+            else
+                show_notice("Claim paid: %d cr. The ship is patched up and waiting in your hangar.", hangar_last_claim_paid());
+            save_write();
+        } else if (claim) show_notice("Not enough credits for the claim.");
         const HangarRow* row = hangar_get_row(shipyard_selected);
         if (!row || !row->selectable)
             shipyard_selected = hangar_next_selectable(shipyard_selected, +1);
@@ -1145,11 +1209,6 @@ static void update_pause(const InputState* input) {
     if (!input->menu_confirm) return;
     switch (pause_selected) {
         case PAUSE_RESUME: screen = (Screen)pause_from;                  break;
-        case PAUSE_WAIT:
-            if (pause_from == SCREEN_FIGHT) { show_notice("Not in the middle of a fight."); break; }
-            wait_selected = 0;
-            screen = SCREEN_WAIT;
-            break;
         case PAUSE_CHARACTER: screen = SCREEN_CHARACTER;                 break;
         case PAUSE_INVENTORY: open_inventory();                          break;
         case PAUSE_ABILITIES: screen = SCREEN_ABILITIES; abilities_menu_open(); break;
@@ -1228,23 +1287,62 @@ static int medbay_spot(int* ox, int* oy) {
 }
 
 // The move itself, made while the screen is black.
+static int minutes_to_morning(void);
+static int ship_bed_at(int x, int y);
+static void nap_in_bed_asleep(int bed_x, int bed_y, int back_x, int back_y);
+
+/* Aboard a ship: its bed (the top of it, as drawn), and a floor tile
+   beside it to get up onto. 0 if it has none. */
+static int bed_aboard(int* bx, int* by, int* ox, int* oy) {
+    int w = station_map_width(), h = station_map_height();
+    static const int DX[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, DY[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            if (!ship_bed_at(x, y)) continue;
+            int ax = x, ay = y;
+            if (station_map_decor_at(x, y, DECOR_PROP, &ax, &ay) < 0) { ax = x; ay = y; }
+            for (int k = 0; k < 8; k++)
+                if (station_map_walkable(x + DX[k], y + DY[k])) {
+                    *bx = ax; *by = ay; *ox = x + DX[k]; *oy = y + DY[k];
+                    return 1;
+                }
+        }
+    return 0;
+}
+
 static void arrive(void) {
     if (arrival_kind == ARRIVE_TRAVEL) {
         close_screens();
         station_map_set_current(arrival_travel.station);
         place_at_arrival(arrival_travel.district, arrival_travel.via);
-    } else if (arrival_kind == ARRIVE_WAIT) {
-        // Time passes; time heals (the regeneration catches it up).
-        clock_advance(wait_minutes);
-        people_motion_reset();   // everyone where their hours have put them
-        char when[32];
-        clock_format(when, sizeof(when));
-        show_notice("%s.", when);
+    } else if (arrival_kind == ARRIVE_COLLAPSE) {
+        /* Asleep on your feet (rest.h): you wake where you dropped, in the
+           morning, lighter in the pocket and worn out. With others playing
+           the clock is everyone's: main moves it once all are down. */
+        close_screens();
+        int bx, by, ox, oy;
+        if (station_map_is_ship()) {
+            /* Aboard: a ship has a bed. You wake in it, rested, nothing
+               lost -- a proper night's sleep (the nap runs the rest). */
+            rest_slept();
+            world.player.health = stat_health_max();
+            if (session_players() < 2) { clock_advance(minutes_to_morning()); people_motion_reset(); }
+            regen_from = world.time.minutes;
+            if (bed_aboard(&bx, &by, &ox, &oy)) nap_in_bed_asleep(bx, by, ox, oy);
+            else show_notice("You wake where you nodded off, rested.");
+            save_write();
+            return;
+        }
+        int lost = rest_collapse();
+        if (session_players() < 2) { clock_advance(minutes_to_morning()); people_motion_reset(); }
+        regen_from = world.time.minutes;
+        if (lost > 0) show_notice("You wake where you fell, %d cr lighter. You're worn out till you sleep properly.", lost);
+        else          show_notice("You wake where you fell, worn out till you sleep properly.");
     } else if (arrival_kind == ARRIVE_KNOCKED_OUT) {
         // Somebody drags you to the medbay of the nearest port, wherever
         // you went down. Your pockets get lighter on the way, and the day
         // moves on without you.
-        int lost = credits_get() / 4;
+        int lost = credits_get() > 0 ? credits_get() / 4 : 0;   // nothing to take from a debt
         credits_spend(lost);
         // Split screen: the other plays on, so the clock can't jump for you.
         if (session_players() < 2) clock_advance(6 * 60);
@@ -1262,6 +1360,7 @@ static void arrive(void) {
             where = "in the medbay";
         }
         regen_from = world.time.minutes;
+        if (rest_stage() == REST_ASLEEP) dropped_tonight = 1;   // out cold is night enough: not asleep on your feet on top
         if (lost > 0) show_notice("You come to %s, %d cr lighter.", where, lost);
         else          show_notice("You come to %s.", where);
     }
@@ -1274,6 +1373,9 @@ static int update_fade(void) {
 
     Uint32 elapsed = SDL_GetTicks() - fade_started;
     if (fade == FADE_OUT && elapsed >= FADE_OUT_MS) {
+        // Asleep on your feet with others playing: dark till the clock reaches morning (main moves it).
+        if (arrival_kind == ARRIVE_COLLAPSE && rest_stage() == REST_ASLEEP && session_players() > 1 &&
+            !station_map_is_ship()) return 1;   // aboard, the bed's nap waits for morning instead
         arrive();
         fade = FADE_IN;
         fade_started = SDL_GetTicks();
@@ -1502,7 +1604,7 @@ static int ask_skip(int kind, const char* what) {
     skip_since = SDL_GetTicks();
     snprintf(skip_what, sizeof(skip_what), "%s", what);
     // Online, as a guest: the host puts it to everyone, and says how it went.
-    if (online_guest()) online_guest_vote_start(kind, kind == SKIP_WAIT ? wait_minutes : 0, what);
+    if (online_guest()) online_guest_vote_start(kind, kind == SKIP_VERSUS ? station_versus_ship(skip_by) : 0, what);
     return 0;
 }
 // The answer to this player's question: 1 yes, -1 no, 0 none yet (or none asked).
@@ -1570,6 +1672,124 @@ int station_versus_take(int* a, int* b) {
 int station_versus_asked(void) { return skip_kind == SKIP_VERSUS && skip_by == session_current() && !skip_answer; }
 void station_skip_drop(void) { skip_by = -1; skip_kind = SKIP_NONE; skip_answer = 0; }
 
+/* ---- versus: which of your ships you take in ---- */
+
+/* Picked as you challenge, or as you say yes to one. A fleet slot plus one
+   (0: none picked, the one you fly); everyone's, not one player's, so the
+   host reads them all as the match starts. */
+static int versus_ship_of[SESSION_PLAYERS];
+static void send_challenge(void);
+enum { VS_PICK_SHIP, VS_PICK_UNARMED };
+static int vs_pick = VS_PICK_SHIP, vs_answering = 0, vs_cursor = 0, vs_slot = -1;
+static int vs_slots[FLEET_MAX], vs_slot_count = 0;
+
+int station_versus_ship(int who) {
+    return who >= 0 && who < SESSION_PLAYERS ? versus_ship_of[who] - 1 : -1;
+}
+void station_versus_set_ship(int who, int slot) {
+    if (who >= 0 && who < SESSION_PLAYERS) versus_ship_of[who] = slot >= 0 && slot < FLEET_MAX ? slot + 1 : 0;
+}
+int station_skip_is_versus(void) { return skip_kind == SKIP_VERSUS; }
+int station_mode_versus_picking(int who) { return *(Screen*)session_var_for(who, &screen) == SCREEN_VERSUS; }
+
+// A gun on any hardpoint (the mining laser mines: it is no gun).
+static int slot_has_guns(int slot) {
+    const Ship* s = &world.ships.fleet[slot];
+    for (int i = 0; i < s->hardpoint_count; i++)
+        if (s->hardpoint[i].type && s->hardpoint[i].type != MODULE_MINING_LASER) return 1;
+    return 0;
+}
+
+// Still a question to say yes to (it may have been taken back, or lapsed).
+static int vs_still_asked(void) {
+    int me = session_current();
+    return online_guest() ? online_guest_vote_question() != NULL : station_skip_waiting_on(me);
+}
+
+// The ship settled on: the challenge goes out, or the yes.
+static void vs_done(void) {
+    int me = session_current();
+    screen = SCREEN_NONE;
+    if (!vs_answering) {
+        memset(versus_ship_of, 0, sizeof(versus_ship_of));   // a new match: nobody else has picked yet
+        station_versus_set_ship(me, vs_slot);
+        send_challenge();
+        return;
+    }
+    if (!vs_still_asked()) { show_notice("The challenge is off."); return; }
+    station_versus_set_ship(me, vs_slot);
+    if (online_guest()) online_guest_vote_answer_ship(vs_slot);
+    else station_skip_answer_by(me, 1);
+}
+
+// The ship looked at: fine with guns, else asked first.
+static void vs_choose(int slot) {
+    vs_slot = slot;
+    if (slot_has_guns(slot)) { vs_done(); return; }
+    vs_pick = VS_PICK_UNARMED;
+    vs_cursor = 0;
+    screen = SCREEN_VERSUS;
+}
+
+static void versus_pick_open(int answering) {
+    vs_answering = answering;
+    vs_slot_count = 0;
+    vs_cursor = 0;
+    for (int i = 0; i < FLEET_MAX; i++) {
+        if (world.ships.fleet[i].owned != SHIP_FLYABLE) continue;
+        if (i == world.ships.active) vs_cursor = vs_slot_count;
+        vs_slots[vs_slot_count++] = i;
+    }
+    if (!vs_slot_count) { show_notice("You have no ship to fly."); return; }
+    if (vs_slot_count == 1) { vs_choose(vs_slots[0]); return; }   // nothing to choose between
+    vs_pick = VS_PICK_SHIP;
+    screen = SCREEN_VERSUS;
+}
+void station_mode_versus_accept(void) { versus_pick_open(1); }
+
+static void update_versus_pick(const InputState* input) {
+    if (vs_answering && !vs_still_asked()) { screen = SCREEN_NONE; show_notice("The challenge is off."); return; }
+    int rows = vs_pick == VS_PICK_SHIP ? vs_slot_count + 1 : 2;   // the ships and Back; Yes and No
+    if (input->menu_up)   vs_cursor = (vs_cursor + rows - 1) % rows;
+    if (input->menu_down) vs_cursor = (vs_cursor + 1) % rows;
+    if (input->menu_jump > 0 && input->menu_jump <= rows) vs_cursor = input->menu_jump - 1;
+    if (input->menu_cancel) {
+        // Back from the question to the ships (if there was a choice); else out, the challenge still to answer.
+        if (vs_pick == VS_PICK_UNARMED && vs_slot_count > 1) { vs_pick = VS_PICK_SHIP; vs_cursor = 0; return; }
+        screen = SCREEN_NONE;
+        return;
+    }
+    if (!input->menu_confirm) return;
+    if (vs_pick == VS_PICK_SHIP) {
+        if (vs_cursor >= vs_slot_count) { screen = SCREEN_NONE; return; }
+        vs_choose(vs_slots[vs_cursor]);
+        return;
+    }
+    if (vs_cursor == 0) vs_done();
+    else if (vs_slot_count > 1) { vs_pick = VS_PICK_SHIP; vs_cursor = 0; }
+    else screen = SCREEN_NONE;
+}
+
+static void draw_versus_pick(SDL_Renderer* r, TTF_Font* font) {
+    if (vs_pick == VS_PICK_UNARMED) {
+        const char* rows[2] = { "Yes", "No" };
+        const char* intro[1] = { "No hardpoints installed. Continue?" };
+        draw_list_screen(r, font, "VERSUS", intro, 1, rows, 2, vs_cursor, "Esc  back");
+        return;
+    }
+    static char names[FLEET_MAX][96];
+    const char* rows[FLEET_MAX + 1];
+    for (int k = 0; k < vs_slot_count; k++) {
+        int slot = vs_slots[k];
+        snprintf(names[k], sizeof(names[k]), "%s%s%s", ship_fleet_name(k),
+                 slot == world.ships.active ? "   (flying now)" : "", slot_has_guns(slot) ? "" : "   no guns");
+        rows[k] = names[k];
+    }
+    rows[vs_slot_count] = "Back";
+    const char* intro[1] = { vs_answering ? "Which ship do you take into the match?" : "Which ship do you take into the match? The challenge goes out once you pick." };
+    draw_list_screen(r, font, "VERSUS", intro, 1, rows, vs_slot_count + 1, vs_cursor, "Esc  back");
+}
+
 /* The versus sim: put a match to everyone else playing, or take the
    challenge back. The match itself is main.c's, once someone says yes. */
 static void use_versus_sim(void) {
@@ -1580,8 +1800,14 @@ static void use_versus_sim(void) {
     }
     if (session_players() < 2) { show_notice("Versus needs someone else playing: nobody to challenge."); return; }
     if (skip_by >= 0) { show_notice("Someone is waiting on an answer already."); return; }
+    versus_pick_open(0);   // which ship first; the challenge goes out once it is picked
+}
+
+// Your ship picked: the challenge out with it.
+static void send_challenge(void) {
+    if (skip_by >= 0) { show_notice("Someone is waiting on an answer already."); return; }
     char line[64];
-    snprintf(line, sizeof(line), "%.20s challenges you: versus, first to 3.", world.player.name);
+    snprintf(line, sizeof(line), "%.20s " VERSUS_QUESTION_MARK ", first to 3.", world.player.name);
     ask_skip(SKIP_VERSUS, line);
     show_notice("Challenge sent. Waiting for an answer...");
 }
@@ -1589,7 +1815,7 @@ static void use_versus_sim(void) {
 // A challenge of yours turned down (or let lapse): said, and put away.
 static void versus_declined(void) {
     if (skip_kind != SKIP_VERSUS || skip_by != session_current() || skip_answer >= 0) return;
-    if (skip_no_by >= 0 && session_players() == 2) show_notice("Player %d would rather not.", skip_no_by + 1);
+    if (skip_no_by >= 0 && session_players() == 2) show_notice("Player %d would rather not.", online_player_number(skip_no_by));
     else show_notice("Nobody's up for a match right now.");
     station_skip_drop();
 }
@@ -1609,7 +1835,11 @@ void station_mode_remote_ask(int kind, int minutes, const char* what) {
     }
     if (kind != SKIP_WAIT && kind != SKIP_SLEEP && kind != SKIP_VERSUS) return;
     char line[64];
-    if (kind == SKIP_VERSUS) snprintf(line, sizeof(line), "%.20s challenges you: versus, first to 3.", world.player.name);
+    if (kind == SKIP_VERSUS) {
+        snprintf(line, sizeof(line), "%.20s " VERSUS_QUESTION_MARK ", first to 3.", world.player.name);
+        memset(versus_ship_of, 0, sizeof(versus_ship_of));   // a new match: nobody else has picked yet
+        station_versus_set_ship(me, minutes);                 // theirs came with it
+    }
     else if (kind == SKIP_SLEEP) snprintf(line, sizeof(line), "%s wants to sleep till morning.", world.player.name);
     else snprintf(line, sizeof(line), "%s wants to wait %dh %02dm.", world.player.name, minutes / 60, minutes % 60);
     remote_kind[me] = kind;
@@ -1657,11 +1887,14 @@ static const InputState* nap_input;   // this frame's, for getting up while aski
 static NapPhase nap = NAP_NONE;
 static Uint32   nap_started = 0;
 static int      nap_bed_x, nap_bed_y;
+static int      nap_camp = 0;      // bedded down on a camp kit, not in a bed: it is used up by morning
+static int      nap_forced = 0;    // two in the morning came while lying there: asleep now, nobody asked
 
 static int nap_active(void) { return nap != NAP_NONE; }
 
 static void nap_cancel(void) {
     nap = NAP_NONE;
+    nap_camp = nap_forced = 0;
     station_draw_player_in_bed(0);
 }
 
@@ -1687,6 +1920,35 @@ static void sleep_until_morning(void) {
     player.y = ay;
     player.progress = 0.0f;
     player.moving = 1;
+    nap_camp = nap_forced = 0;
+    nap_phase(NAP_IN);
+}
+
+/* Put to bed asleep (fallen asleep aboard: ARRIVE_COLLAPSE): in it, dark,
+   dreaming till the morning, then up beside it as from any night's sleep. */
+static void nap_in_bed_asleep(int bed_x, int bed_y, int back_x, int back_y) {
+    nap_bed_x = bed_x; nap_bed_y = bed_y;
+    nap_back_x = back_x; nap_back_y = back_y;
+    nap_face = FACE_DOWN;
+    walker_place(&player, bed_x, bed_y, FACE_DOWN);
+    station_draw_player_in_bed(1);
+    nap_camp = 0;
+    nap_forced = 1;
+    nap_phase(NAP_DREAM);
+}
+
+// A camp kit: down where you stand, for the night.
+static void camp_here(void) {
+    nap_bed_x = nap_back_x = player.x;
+    nap_bed_y = nap_back_y = player.y;
+    nap_face = player.facing;
+    player.free = 0;
+    player.from_x = player.x;
+    player.from_y = player.y;
+    player.progress = 0.0f;
+    player.moving = 0;
+    nap_forced = 0;
+    nap_camp = 1;
     nap_phase(NAP_IN);
 }
 
@@ -1699,10 +1961,12 @@ static int update_nap(void) {
             player.progress = elapsed / (float)NAP_IN_MS;
             if (elapsed >= NAP_IN_MS) {
                 walker_place(&player, nap_bed_x, nap_bed_y, nap_face);
-                station_draw_player_in_bed(1);
+                station_draw_player_in_bed(nap_camp ? 2 : 1);   // a camp kit: a bedroll on the floor
                 char what[64];
-                snprintf(what, sizeof(what), "Player %d wants to sleep till morning.", session_current() + 1);
-                nap_phase(ask_skip(SKIP_SLEEP, what) ? NAP_DARK : NAP_ASKING);
+                snprintf(what, sizeof(what), "Player %d wants to sleep till morning.", online_player_number(session_current()));
+                // Past two with others playing: asleep at once, everyone's night (main moves the clock).
+                if (rest_stage() == REST_ASLEEP && session_players() > 1) { nap_forced = 1; nap_phase(NAP_DARK); }
+                else nap_phase(ask_skip(SKIP_SLEEP, what) ? NAP_DARK : NAP_ASKING);
             }
             break;
         case NAP_ASKING: {   // lying there, the clock running, till the other says
@@ -1710,7 +1974,7 @@ static int update_nap(void) {
             if (answer > 0) { nap_phase(NAP_DARK); break; }
             if (answer < 0 || (nap_input && nap_input->menu_cancel)) {
                 skip_withdraw();
-                if (answer < 0) show_notice("Player %d isn't ready to sleep.", skip_no_by + 1);
+                if (answer < 0) show_notice("Player %d isn't ready to sleep.", online_player_number(skip_no_by));
                 nap_phase(NAP_LIGHT);
                 nap_started = SDL_GetTicks() - NAP_LIGHT_MS;   // up at once: it never got dark
             }
@@ -1718,15 +1982,17 @@ static int update_nap(void) {
         }
         case NAP_DARK:
             if (elapsed >= NAP_DARK_MS) {
-                // The night itself, while it's dark.
-                clock_advance(minutes_to_morning());
+                // The night itself, while it's dark (unless it's everyone's, past two: main's).
+                if (!(nap_forced && session_players() > 1)) clock_advance(minutes_to_morning());
                 world.player.health = stat_health_max();
+                rest_slept();   // slept properly: no longer worn out
+                if (nap_camp) bag_remove(BAG_KIT, KIT_CAMP, GRADE_STANDARD, 1);
                 people_motion_reset();
                 nap_phase(NAP_DREAM);
             }
             break;
         case NAP_DREAM:
-            if (elapsed >= NAP_DREAM_MS) nap_phase(NAP_LIGHT);
+            if (elapsed >= NAP_DREAM_MS && rest_stage() != REST_ASLEEP) nap_phase(NAP_LIGHT);   // the night's over
             break;
         case NAP_LIGHT:
             if (elapsed >= NAP_LIGHT_MS) {
@@ -1748,7 +2014,9 @@ static int update_nap(void) {
             if (elapsed >= NAP_OUT_MS) {
                 walker_place(&player, nap_back_x, nap_back_y, player.facing);
                 nap = NAP_NONE;
-                show_notice("You sleep until morning and wake rested.");
+                if (nap_camp) show_notice("You sleep rough, but well enough. The camp kit is spent.");
+                else show_notice("You sleep until morning and wake rested.");
+                nap_camp = nap_forced = 0;
                 save_write();
             }
             break;
@@ -1904,58 +2172,6 @@ static void spring_ambush(void) {
             }
 }
 
-/* ---- waiting ---- */
-
-#define WAIT_OPTIONS 4
-static int wait_option_minutes(int option) {
-    int now = clock_hour() * 60 + clock_minute();
-    switch (option) {
-        case 0:  return 60;
-        case 1:  return 3 * 60;
-        case 2:  return (6 * 60 - now + MINUTES_PER_DAY) % MINUTES_PER_DAY;    // till morning
-        default: return (18 * 60 - now + MINUTES_PER_DAY) % MINUTES_PER_DAY;   // till evening
-    }
-}
-
-static void update_wait(const InputState* input) {
-    if (input->menu_up)   wait_selected = (wait_selected - 1 + WAIT_OPTIONS) % WAIT_OPTIONS;
-    if (input->menu_down) wait_selected = (wait_selected + 1) % WAIT_OPTIONS;
-    if (!input->menu_confirm) return;
-    int minutes = wait_option_minutes(wait_selected);
-    if (minutes <= 0) minutes = MINUTES_PER_DAY;   // already that hour: a whole day round
-    wait_minutes = minutes;
-    screen = SCREEN_NONE;
-    char what[64];
-    snprintf(what, sizeof(what), "Player %d wants to wait %dh %02dm.", session_current() + 1,
-             minutes / 60, minutes % 60);
-    if (!ask_skip(SKIP_WAIT, what)) {
-        show_notice("Asking player %d...", 2 - session_current());
-        return;
-    }
-    arrival_kind = ARRIVE_WAIT;
-    start_fade("Time passes...");
-}
-
-static void draw_wait(SDL_Renderer* r, TTF_Font* font) {
-    static char lines[WAIT_OPTIONS][48];
-    const char* rows[WAIT_OPTIONS];
-    Icon icons[WAIT_OPTIONS];
-    static const char* const WHAT[WAIT_OPTIONS] = { "An hour", "Three hours", "Until morning (06:00)", "Until evening (18:00)" };
-    for (int i = 0; i < WAIT_OPTIONS; i++) {
-        int m = wait_option_minutes(i);
-        if (m <= 0) m = MINUTES_PER_DAY;
-        snprintf(lines[i], sizeof(lines[i]), "%-22s %2dh %02dm", WHAT[i], m / 60, m % 60);
-        rows[i] = lines[i];
-        icons[i] = ICON_RELOAD;
-    }
-    char now[32], intro[64];
-    clock_format(now, sizeof(now));
-    snprintf(intro, sizeof(intro), "It's %s. You heal as time passes.", now);
-    const char* intro_lines[1] = { intro };
-    draw_list_screen_icons(r, font, "WAIT", intro_lines, 1, rows, icons, WAIT_OPTIONS, wait_selected,
-                           "Shops open as their keepers come in, from 05:00.");
-}
-
 static void update_travel(const InputState* input) {
     if (travel_count == 0) return;
 
@@ -2087,9 +2303,9 @@ static void describe_portal(const StationPortal* p, char* out, size_t size) {
         case PORTAL_TELEPORT: snprintf(out, size, "Teleporter back to level 1"); return;
         case PORTAL_HELM:
             if (helm_taken_by(station_map_current()) >= 0)
-                snprintf(out, size, "Player %d has the helm", helm_taken_by(station_map_current()) + 1);
+                snprintf(out, size, "Player %d has the helm", online_player_number(helm_taken_by(station_map_current())));
             else if (station_map_current() != STATION_MAP_SHIP + session_current())
-                snprintf(out, size, "Take the helm of player %d's ship", station_map_current() - STATION_MAP_SHIP + 1);
+                snprintf(out, size, "Take the helm of player %d's ship", online_player_number(station_map_current() - STATION_MAP_SHIP));
             else snprintf(out, size, aboard == 2 ? "Take the helm" : "Take the helm and launch");
             return;
         case PORTAL_SEAT:
@@ -2226,6 +2442,9 @@ void station_mode_make_ship(void) {
         if (d->hull == sh->ship_class + 1 && d->style == sh->style && d->count > 0)
             station_map_ship_write(map, d->pieces, d->count > SHIP_DECOR_PIECES ? SHIP_DECOR_PIECES : d->count);
     }
+    // An Ore Refiner fitted: its machine aboard, spinning while there is raw ore in the hold (deck_art.c).
+    if (ship_is_owned() && ship_aux_level(AUX_REFINER) > 0) station_map_ship_add_piece(map, "refiner");
+    else station_map_ship_remove_piece(map, "refiner");
 }
 
 void station_mode_dev_ship(int ship_class) {
@@ -2294,7 +2513,7 @@ static int helm_taken_by(int map) {
 
 static void take_helm(void) {
     int map = station_map_current(), by = helm_taken_by(map);
-    if (aboard == 2 && by >= 0) { show_notice("Player %d has the helm.", by + 1); return; }
+    if (aboard == 2 && by >= 0) { show_notice("Player %d has the helm.", online_player_number(by)); return; }
     if (map != STATION_MAP_SHIP + session_current()) {
         if (aboard == 2) helm_requested = 2;   // main.c: flying their ship for them
         else show_notice("Their ship: they take it out. You go along if you're aboard when they do.");
@@ -2619,7 +2838,7 @@ static void finish_fight(void) {
                 if (won > 0) show_notice("%s is down. Bounty's yours at any port. +%d cr", boss, won);
                 else         show_notice("%s is down. Bounty's yours at any port.", boss);
             } else if (job_take_ready_notice())
-                show_notice("Job done. Go back and tell them.");
+                show_notice("%s", job_ready_line());
             else if (won > 0) show_notice("The fight is over. +%d cr", won);
             else              show_notice("The fight is over.");
             if (won > 0) {
@@ -2804,7 +3023,26 @@ static int act_on_foot(const InputState* input, float dt) {
         cast_on_foot_now(a);
         if (screen == SCREEN_FIGHT) return 1;
     }
-    int act = (input->attack || input->clicked) ? ACT_ATTACK : input->special ? ACT_SPECIAL
+    // A charged blow let go: at a foe in reach, it opens the fight with it; else a swing at the air.
+    int blow = charge_step(input, dt);
+    if (blow == BLOW_HEAVY) {
+        Weapon w = gear_weapon();
+        float ang = aim_now(), px, py;
+        player_spot(&px, &py);
+        if (aim_on) player.facing = combat_facing_of_angle(ang);
+        int foe = combat_foe_in_reach(w, px, py, ang);
+        if (foe >= 0) {
+            open_with(COMBAT_ASK_ATTACK, 1);
+            fight_with(foe);
+            if (screen == SCREEN_FIGHT) combat_player_heavy();
+            return 1;
+        }
+        if (combat_spend_fatigue(2 * ATTACK_FATIGUE)) fight_draw_free_swing(w, px, py, ang);
+        else show_notice("Too tired.");
+        foot_ready_in = 0.5f;
+        return 0;
+    }
+    int act = blow == BLOW_LIGHT ? ACT_ATTACK : input->special ? ACT_SPECIAL
             : (input->spell || input->right_clicked) ? ACT_SPELL : ACT_NONE;
     // Pressed a moment early, it goes when it can; much earlier, it's dropped.
     if (act != ACT_NONE && foot_ready_in < 0.15f) foot_queued = act;
@@ -2920,7 +3158,10 @@ static void update_fight(const InputState* input, float dt) {
     walk_direction(input, &mx, &my);
     fp_turn_move(&mx, &my);
     combat_player_steer(mx, my, input->sprint);
-    if (input->attack || input->clicked) combat_player_attack();
+    // Let go: a tap's blow, or the heavy one held for.
+    int blow = charge_step(input, dt);
+    if (blow == BLOW_LIGHT) combat_player_attack();
+    else if (blow == BLOW_HEAVY && !combat_player_heavy()) show_notice("Not yet: still recovering.");
     if (input->special) {
         Technique t = technique_ready();
         TechCheck c = t == TECH_COUNT ? TECH_UNKNOWN : combat_can_use(t);
@@ -3070,6 +3311,10 @@ static void draw_character(SDL_Renderer* r, TTF_Font* font) {
     icons[n] = ICON_HEART;
     snprintf(lines[n++], 80, "Health %d/%d    Psi %d    Fatigue %d",
              world.player.health, stat_health_max(), stat_psi_max(), stat_fatigue_max());
+    if (rest_exhausted()) {   // fell asleep on your feet (rest.h)
+        icons[n] = ICON_HEART;
+        snprintf(lines[n++], 80, "Worn out: fatigue and psi come back slowly till you sleep");
+    }
     icons[n] = icon_for_weapon(gear_weapon());
     snprintf(lines[n++], 80, "%s, %s", weapon_def(gear_weapon())->name, armor_def(gear_armor())->name);
     for (int s = 0; s < JEWEL_SLOTS; s++)
@@ -3460,18 +3705,25 @@ void update_station_mode(const InputState* input) {
     // Back out of the pause menu: the world goes on for both again.
     if (pause_both_by == session_current() && screen != SCREEN_PAUSE) pause_both_by = -1;
     if (update_fade()) return;
-    nap_input = input;
-    if (update_nap()) return;
-    // A wait asked of the other player, answered.
+    /* Staying up (rest.h): told when you're tired, and at two asleep where
+       you stand -- once any fight is over. In bed waiting on the others,
+       asleep in it now. */
     {
-        int answer = skip_answered();
-        if (answer > 0) {
-            arrival_kind = ARRIVE_WAIT;
-            start_fade("Time passes...");
-        } else if (answer < 0) {
-            show_notice("Player %d would rather not wait.", skip_no_by + 1);
+        const char* w = rest_warning();
+        if (w) show_notice("%s", w);
+        if (rest_stage() != REST_ASLEEP) dropped_tonight = 0;
+        else if (nap == NAP_ASKING) { skip_withdraw(); nap_forced = 1; nap_phase(NAP_DARK); }
+        else if (!nap_active() && !dropped_tonight && screen != SCREEN_FIGHT && !combat_active()) {
+            dropped_tonight = 1;
+            close_screens();
+            arrival_kind = ARRIVE_COLLAPSE;
+            start_fade(station_map_is_ship() ? "You stumble to your bunk..." : "You can't keep your eyes open...");
+            return;
         }
     }
+    nap_input = input;
+    if (update_nap()) return;
+    skip_answered();   // an old question settled (a sleep's is the nap's, while it runs)
     versus_declined();
 
     // F2: decorate mode, which stops everything and takes the mouse.
@@ -3615,6 +3867,11 @@ void update_station_mode(const InputState* input) {
             int changed = 0, look = 0;
             { float fx_, fy_; player_spot(&fx_, &fy_); inventory_set_feet(fx_, fy_); }
             if (!inventory_update(input, &changed, &look)) screen = SCREEN_PAUSE;
+            if (inventory_take_camp()) {
+                if (pause_from == SCREEN_FIGHT || combat_active()) show_notice("Not in the middle of a fight.");
+                else if (!station_map_walkable(player.x, player.y)) show_notice("No room to bed down here.");
+                else { screen = SCREEN_NONE; camp_here(); return; }
+            }
             if (look) { screen = SCREEN_OUTFIT; outfit_open(); }
             if (changed) save_write();
             const char* said = inventory_message();
@@ -3696,11 +3953,6 @@ void update_station_mode(const InputState* input) {
             if (!journal_update(input)) screen = SCREEN_PAUSE;
             return;
 
-        case SCREEN_WAIT:
-            if (input->menu_cancel) { screen = SCREEN_PAUSE; return; }
-            update_wait(input);
-            return;
-
         case SCREEN_JOIN:
             update_join(input);
             return;
@@ -3713,6 +3965,10 @@ void update_station_mode(const InputState* input) {
         case SCREEN_HOSTEL:
             if (input->menu_cancel) { screen = SCREEN_NONE; return; }
             update_hostel(input);
+            return;
+
+        case SCREEN_VERSUS:
+            update_versus_pick(input);
             return;
 
         case SCREEN_HOME: {
@@ -3909,7 +4165,7 @@ static void describe_location(char* out, size_t size) {
     if (station_map_is_ship()) {
         int whose = station_map_current() - STATION_MAP_SHIP;
         if (whose == session_current()) snprintf(out, size, "Aboard your %s", ship_class_name());
-        else                            snprintf(out, size, "Aboard player %d's ship", whose + 1);
+        else                            snprintf(out, size, "Aboard player %d's ship", online_player_number(whose));
         return;
     }
     if (station_map_is_cave()) {
@@ -4265,10 +4521,10 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
         snprintf(flight, sizeof(flight), "Flight computer: %s", flight_model_name());
         const char* coop = session_current() == 0 && !session_present(1) ? "Player 2: join"
                          : pause_both_by >= 0 ? "Pause both: on" : "Pause both: off";
-        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Wait", "Inventory", "Abilities", "Journal", "Character", flight,
+        const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Inventory", "Abilities", "Journal", "Character", flight,
                                                     "Settings", coop,
                                                     session_current() > 0 ? "Leave" : "Exit Game" };
-        static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_RELOAD, ICON_BAG, ICON_MAGIC, ICON_NOTEPAD, ICON_HELMET,
+        static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_BAG, ICON_MAGIC, ICON_NOTEPAD, ICON_HELMET,
                                                         ICON_ROCKET, ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
         draw_pause_menu(renderer, font, options, icons, PAUSE_OPTION_COUNT, pause_selected);
         settings_menu_draw(renderer, font);
@@ -4313,10 +4569,10 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_BOARD:  draw_board(renderer, font);  break;
             case SCREEN_ACROSS: draw_across(renderer, font); break;
             case SCREEN_JOBS:   journal_draw(renderer, font); break;
-            case SCREEN_WAIT:   draw_wait(renderer, font);   break;
             case SCREEN_JOIN:   draw_join(renderer, font);   break;
             case SCREEN_REFINER: draw_refiner(renderer, font); break;
             case SCREEN_HOSTEL:  draw_hostel(renderer, font); break;
+            case SCREEN_VERSUS:  draw_versus_pick(renderer, font); break;
             case SCREEN_HOME:    home_view_draw(renderer, font); break;
             case SCREEN_FITTING: fitting_draw(renderer, font); break;
             default: break;
@@ -4368,7 +4624,7 @@ SESSION_STATE(station_mode,
     SESSION_VAR(fight_view)
     SESSION_VAR(fight_food)
     SESSION_VAR(foot_queued)
-    SESSION_VAR(foot_ready_in)
+    SESSION_VAR(foot_ready_in) SESSION_VAR(charge_held) SESSION_VAR(charge_seen) SESSION_VAR(charge_pressed)
     SESSION_VAR(foot_cast)
     SESSION_VAR(eat_open) SESSION_VAR(dial_open) SESSION_VAR(dial_pick)
     SESSION_VAR(foot_cast_left)
@@ -4418,8 +4674,6 @@ SESSION_STATE(station_mode,
     SESSION_VAR(travel_count)
     SESSION_VAR(travel_selected)
     SESSION_VAR(travel_via)
-    SESSION_VAR(wait_minutes)
-    SESSION_VAR(wait_selected)
     SESSION_VAR(fade)
     SESSION_VAR(fade_started)
     SESSION_VAR(arrival_kind)
@@ -4444,10 +4698,12 @@ SESSION_STATE(station_mode,
     SESSION_VAR(refiner_count)
     SESSION_VAR(refiner_label)
     SESSION_VAR(hostel_selected)
+    SESSION_VAR(vs_pick) SESSION_VAR(vs_answering) SESSION_VAR(vs_cursor) SESSION_VAR(vs_slot)
+    SESSION_VAR(vs_slots) SESSION_VAR(vs_slot_count)
     SESSION_VAR(nap)
     SESSION_VAR(nap_started)
     SESSION_VAR(nap_bed_x)
-    SESSION_VAR(nap_bed_y)
+    SESSION_VAR(nap_bed_y) SESSION_VAR(nap_camp) SESSION_VAR(nap_forced) SESSION_VAR(dropped_tonight)
     SESSION_VAR(sprint_steps)
     SESSION_VAR(lift)
     SESSION_VAR(talk_frames)
@@ -4476,7 +4732,6 @@ int station_mode_dev_tour(int i, char* label, int label_size) {
     TOUR("inventory", open_inventory())
     TOUR("character", screen = SCREEN_CHARACTER)
     TOUR("journal", screen = SCREEN_JOBS; journal_open())
-    TOUR("wait", wait_selected = 0; screen = SCREEN_WAIT)
     TOUR("journal_tasks", screen = SCREEN_JOBS; journal_open();
          InputState right; memset(&right, 0, sizeof right); right.menu_right = 1; journal_update(&right))
     TOUR("settings", pause_selected = 0; pause_from = SCREEN_NONE; screen = SCREEN_PAUSE; settings_menu_open())

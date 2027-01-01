@@ -57,9 +57,9 @@ void online_host_send(void);
 // Whether an online guest is flying (1), on foot (0), or not heard from yet (-1).
 int  online_host_seat_flying(int seat);
 /* Their flight, for a frame of their ship here: what they hold and pressed
-   (into `in`), and their ship moved to where their game has it. 0 if
-   nothing has come. After the frame, online_host_ship_pose puts it back
-   where they say (the host's frame only decides what hits it). */
+   (into `in`), and, as each of their words comes, their ship put where their
+   game has it; between words it flies on here as they steer it. 0 if
+   nothing has come. */
 int  online_host_flight(int seat, InputState* in, PlayerShip* ship);
 /* Where a guest is in a ship, as their game says: whose (`pilot`, a seat
    here; -1 none, or their own), walking about inside, at its helm (and
@@ -128,6 +128,8 @@ typedef struct {
     int turret_fire;
 } OnlineCrewSelf;
 void online_guest_set_crew(const OnlineCrewSelf* c);
+// A player's number as everyone sees it (the host 1, then the rest in seat order, no gaps).
+int  online_player_number(int who);
 int  online_local_of_seat(int seat);         // the host's seat as a session here (as it is, hosting or alone)
 int  online_guest_chair(void);                 // your passenger chair out there, as the host counts (-1)
 int  online_guest_driven(InputState* hands);   // someone else at your ship's helm: their hands
@@ -142,6 +144,9 @@ void online_guest_space(PlayerShip* mine, int riding);   // riding: the session 
 // A question of sleeping or waiting put to you (NULL if none); your answer; and yours to put.
 const char* online_guest_vote_question(void);
 void online_guest_vote_answer(int yes);
+// A yes to a challenge, with the ship (fleet slot) you take in; whether the question is a challenge.
+void online_guest_vote_answer_ship(int slot);
+int  online_guest_vote_is_versus(void);
 void online_guest_vote_start(int kind, int minutes, const char* what);
 void online_guest_leave(void);   // a goodbye, then the line closed
 

@@ -30,7 +30,8 @@ typedef enum {
     HANGAR_ACTION_HULL,    // a new hull was bought
     HANGAR_ACTION_FIT,     // open the fitting view
     HANGAR_ACTION_BOARD,   // go aboard, to walk about inside (and fly from its helm)
-    HANGAR_ACTION_CUSTOMIZE   // go aboard to arrange her furniture (home_view.h's decorator)
+    HANGAR_ACTION_CUSTOMIZE,  // go aboard to arrange her furniture (home_view.h's decorator)
+    HANGAR_ACTION_CLAIMED     // an insurance claim paid: a wreck yours again (hangar_last_claim_paid)
 } HangarAction;
 
 typedef struct {
@@ -49,6 +50,7 @@ typedef struct {
 void hangar_build_loadout(void);
 void hangar_build_store(void);
 void hangar_build_shipyard(void);
+int  hangar_last_claim_paid(void);   // what the last insurance claim cost
 
 
 // The store row a purchase came from, valid after HANGAR_ACTION_BOUGHT.

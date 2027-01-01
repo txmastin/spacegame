@@ -57,6 +57,10 @@ typedef struct {
 const PirateRank* pirate_rank(int rank);   // 0 or out of range: clamped
 // The rank a pirate flying at this threat level is likely to have.
 int pirate_rank_roll(int threat_level);
+/* Out past the port, pirates are tougher and hit harder than their rank says:
+   a tenth more hull a threat level, and a twentieth more to every shot. */
+float pirate_threat_hull(int threat_level);
+float pirate_threat_damage(int threat_level);
 
 // A patrol dispatched from the spaceport, closing on the player from that side.
 void spawn_police(Enemy* enemy, float px, float py, float pz);

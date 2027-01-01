@@ -57,6 +57,8 @@
 #include "display.h"
 #include "fp_view.h"
 #include "online.h"
+#include "rest.h"
+#include "intro.h"
 #include "net.h"
 #include "rewind.h"
 #include "lock.h"
@@ -551,11 +553,6 @@ static int versus_after_update(void) {
     return 0;
 }
 
-static int armed(void) {
-    for (int t = MODULE_CANNON; t < MODULE_COUNT; t++) if (t != MODULE_MINING_LASER && ship_has_module((ModuleType)t)) return 1;
-    return 0;
-}
-
 /* Online versus, on the host: a guest's shot is judged against its target
    where the guest saw it -- the target's place a round trip ago, no more
    than REWIND_MAX_MS back (beyond that the guest just has to lead more). */
@@ -589,11 +586,10 @@ static void start_world_versus(int a, int b) {
     for (int k = 0; k < 2 && !why[0]; k++) {
         session_use(pair[k]);
         if (seat[pair[k]].mode != MODE_STATION || station_map_is_away())
-            snprintf(why, sizeof(why), "Player %d has to be aboard the station for that.", pair[k] + 1);
-        else if (!ship_is_owned())
-            snprintf(why, sizeof(why), "Player %d has no ship to fly.", pair[k] + 1);
-        else if (!armed())
-            snprintf(why, sizeof(why), "Player %d's ship has no guns fitted.", pair[k] + 1);
+            snprintf(why, sizeof(why), "Player %d has to be aboard the station for that.", online_player_number(pair[k]));
+        else if (station_versus_ship(pair[k]) >= 0 ? world.ships.fleet[station_versus_ship(pair[k])].owned != SHIP_FLYABLE : !ship_is_owned())
+            snprintf(why, sizeof(why), "Player %d has no ship to fly.", online_player_number(pair[k]));
+        // No guns is theirs to choose (they were asked as they picked it).
     }
     session_use(0);
     if (why[0]) { say_to(a, why); say_to(b, why); return; }
@@ -609,6 +605,7 @@ static void start_world_versus(int a, int b) {
         session_use(i);
         versus_keep[k].ships = world.ships;
         versus_keep[k].decor = world.ship_decor;
+        if (station_versus_ship(i) >= 0) world.ships.active = station_versus_ship(i);   // the ship they picked (back as it was after)
         if (seat[i].remote) continue;   // their own game takes them out (online_host_versus); the host follows
         combat_end();
         station_mode_board_other();
@@ -619,6 +616,7 @@ static void start_world_versus(int a, int b) {
         seat[i].bounty_at_launch = bounty_get();
     }
     session_use(0);
+    for (int k = 0; k < 2; k++) station_versus_set_ship(pair[k], -1);   // used: the next match is picked afresh
     space_mode_drop_field();
     space_mode_set_versus(2);
     pick_arena();
@@ -642,6 +640,11 @@ static void guest_versus_events(void) {
             station_skip_drop();   // your challenge (or the answer to theirs) is done with
             guest_keep.ships = world.ships;
             guest_keep.decor = world.ship_decor;
+            {   // the ship you picked, as the host has it too (back as it was after)
+                int s = station_versus_ship(0);
+                if (s >= 0 && world.ships.fleet[s].owned == SHIP_FLYABLE) world.ships.active = s;
+                station_versus_set_ship(0, -1);   // used: the next match is picked afresh
+            }
             save_set_writing(0);
             combat_end();
             station_mode_board_other();
@@ -651,8 +654,18 @@ static void guest_versus_events(void) {
             st->aboard = st->driving = 0;
             st->riding = -1;
             space_mode_set_versus(2);
+
         } else if (ev == VERSUS_EVENT_PLACE && guest_in_versus) {
             space_mode_versus_place(&st->ship, x, y, angle);
+            /* Whole again, as the host has made it (versus_round); its word saying
+               so comes a moment later, and till then a panel still down from
+               before (the sensors) would lose the lock the round starts with. */
+            {
+                Ship* sh = ship_get();
+                sh->hull = ship_max_hull();
+                sh->shield = ship_shield_capacity();
+                for (int p = 0; p < SHIP_WEAR_SPOTS; p++) ship_wear_repair(0, p);
+            }
             { OnlineVersus o; if (online_guest_versus(&o) && o.foe >= 0) lock_set_player(o.foe); }
             st->wrecked_at = 0;
             st->wreck_showing = st->wreck_towed = 0;
@@ -980,9 +993,19 @@ static int seat_after_update(int i, int* running) {
         world.player.station = station_nearest(wx, wy);
         // Online, as a guest, the contracts and the board are the host's (everyone's).
         if (seats == 1 && !online_guest()) mission_abandon_all();
+        int lost_slot = world.ships.active;
         ship_destroy();
         if (!online_guest()) mission_board_generate();
         station_mode_reset();
+        // Insured: what it takes to have it back, at any shipyard.
+        {
+            char line[120];
+            int w = lost_slot >= 0 && lost_slot < FLEET_MAX && world.ships.fleet[lost_slot].owned == SHIP_WRECKED ? lost_slot : -1;
+            if (w >= 0) snprintf(line, sizeof(line), "Towed in. Your ship is a wreck: claim the insurance at any shipyard, %d cr.",
+                                 ship_insurance_cost(w));
+            else        snprintf(line, sizeof(line), "Towed in.");
+            station_mode_notice(line);
+        }
         st->mode = MODE_STATION;
         riders_off(i, OFF_TOW, wx, wy);
         save_write();
@@ -1012,9 +1035,10 @@ static int seat_after_update(int i, int* running) {
         /* Up from the helm (or your own passenger seat): it flies on, as it
            was going, while you walk about inside (its flight goes on in the
            update, unpiloted). */
+        int to_bed = space_mode_take_bedtime();   // off to the bunk: she waits, the throttle off
         if (!st->own_seat) {
             memset(&st->held, 0, sizeof(st->held));
-            st->held.throttle = input_get_for(i)->throttle;
+            st->held.throttle = to_bed ? 0.0f : input_get_for(i)->throttle;
         }
         station_mode_make_ship();
         station_mode_board_ship(STATION_MAP_SHIP + i, st->own_seat ? 2 : 1);
@@ -1047,7 +1071,7 @@ static void draw_waiting_on(SDL_Renderer* renderer, TTF_Font* font, int v, int i
         says = line;
     }
     else if (!in_menu && pause_both >= 0 && pause_both != v) {
-        snprintf(line, sizeof(line), "Paused by player %d", pause_both + 1);
+        snprintf(line, sizeof(line), "Paused by player %d", online_player_number(pause_both));
         says = line;
     }
     // A match of yours: here (or hosted here), or the host's, online.
@@ -1359,7 +1383,32 @@ int main(int argc, char** argv) {
                                   : seat_paused(0);
         // A guest's clock is the host's (online.c); the world's goings-on are the host's to run.
         if (!paused && !online_guest()) clock_tick(frame_seconds > 0.25f ? 0.25f : frame_seconds);
+        /* Past two in the morning with others playing (rest.h): each falls
+           asleep where they are (their own game's doing), and once nobody is
+           still in a fight the clock goes on to morning for everyone, a few
+           seconds on so all are down first. Alone, the one asleep moves it. */
+        if (!in_menu && !online_guest() && session_players() > 1) {
+            static Uint32 lights_out = 0;
+            int busy = 0;
+            if (rest_stage() == REST_ASLEEP) {
+                FOR_SEATS(i) {
+                    session_use(i);
+                    if (combat_active() || (seat[i].mode == MODE_SPACE && space_mode_in_combat())) busy = 1;
+                }
+                session_use(0);
+            }
+            if (rest_stage() != REST_ASLEEP || busy) lights_out = 0;
+            else if (!lights_out) lights_out = SDL_GetTicks() | 1;
+            else if (SDL_GetTicks() - lights_out > 3500) {
+                clock_advance(rest_minutes_to_morning());
+                people_motion_reset();
+                lights_out = 0;
+            }
+        }
         if (!in_menu && !online_guest()) refine_update();   // the refiners work on the clock
+        // ...and each player's ship's own, in their session (a guest's notes only: the host's works it).
+        FOR_SEATS(i) { session_use(i); refine_update_ship(!in_menu && !online_guest()); }
+        session_use(0);
         if (!in_menu && !online_guest()) daily_catch_up();   // nothing happens until midnight
 
         // DEBUG: instant cash for trying out equipment. Delete this block, the
@@ -1377,7 +1426,7 @@ int main(int argc, char** argv) {
         StartChoice choice = START_NOTHING;
         int view_w = local_seats() > 1 ? SCREEN_WIDTH / 2 : SCREEN_WIDTH;   // at the screen; online, the whole
         if (in_menu) {
-            choice = start_menu_update(input_get());
+            if (!intro_active()) choice = start_menu_update(input_get());
         } else {
             int world_turn = 1;   // the first player on foot moves the world's own things
             online_host_apply();    // online guests where their games say
@@ -1448,17 +1497,27 @@ int main(int argc, char** argv) {
                 if (pause_both >= 0 && pause_both != i) continue;
                 // The other wants to sleep or wait: this player's yes or no, and
                 // that press is spent on it.
-                if (seats > 1 && station_skip_waiting_on(i)) {
+                // A yes to a challenge picks your ship first (station_mode), and that says the yes.
+                if (seats > 1 && station_skip_waiting_on(i) && !station_mode_versus_picking(i)) {
                     const InputState* in = input_get_for(i);
-                    if (in->menu_confirm || in->menu_cancel) {
+                    if (in->menu_confirm && station_skip_is_versus() && st->mode == MODE_STATION) {
+                        session_use(i);
+                        station_mode_versus_accept();
+                        session_use(0);
+                        input_consume_edges_for(i);
+                    } else if (in->menu_confirm || in->menu_cancel) {
                         station_skip_answer_by(i, in->menu_confirm);
                         input_consume_edges_for(i);
                     }
                 }
                 // Online, as a guest: someone's question from the host's game.
-                if (i == 0 && online_guest_vote_question()) {
+                if (i == 0 && online_guest_vote_question() && !station_mode_versus_picking(0)) {
                     const InputState* in = input_get_for(0);
-                    if (in->menu_confirm || in->menu_cancel) {
+                    if (in->menu_confirm && online_guest_vote_is_versus() && st->mode == MODE_STATION) {
+                        session_use(0);
+                        station_mode_versus_accept();
+                        input_consume_edges_for(0);
+                    } else if (in->menu_confirm || in->menu_cancel) {
                         online_guest_vote_answer(in->menu_confirm);
                         input_consume_edges_for(0);
                     }
@@ -1551,6 +1610,8 @@ int main(int argc, char** argv) {
                         st->wreck_showing = 1;
                     else if (ship->destroyed && station_any_alive())
                         st->wreck_towed = 1;
+                    else if (space_mode_rest(ship))   // past two: up from the helm, to the bunk
+                        st->action = SPACE_ACTION_ABOARD;
                     else
                         st->action = update_space_mode(ship, in);
                 }
@@ -1648,7 +1709,8 @@ int main(int argc, char** argv) {
             session_use(v);
             Seat* st = &seat[v];
             if (in_menu) {
-                start_menu_draw(renderer, font);
+                if (intro_active()) intro_draw(renderer, font);
+                else start_menu_draw(renderer, font);
             } else if (st->mode == MODE_STATION) {
                 draw_station_mode(renderer, font);
             } else if (st->mode == MODE_SPACE) {
@@ -1731,7 +1793,12 @@ int main(int argc, char** argv) {
                 save_use_slot(start_menu_slot());
                 new_world(start_menu_name(), start_menu_look());
                 station_mode_reset();
+                station_mode_start_at_home();   // waking in your room
                 save_write();
+                intro_start();   // the welcome first, over the menu's song; the game after (below)
+            }
+            // The welcome run its course (or skipped): into your room.
+            if (intro_active() && !intro_update(input_get())) {
                 in_menu = 0;
                 seat[0].mode = MODE_STATION;
                 seat[0].riding = -1;

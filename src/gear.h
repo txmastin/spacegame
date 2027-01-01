@@ -143,7 +143,13 @@ Salvage salvage_roll(int tier);
 /* The bag: everything ordinary you carry, each kind and grade of thing one
    entry with a count. Fists are always yours and never in it; artifacts go
    by who holds them (artifact.h) and never in it either. */
-typedef enum { BAG_EMPTY, BAG_WEAPON, BAG_ARMOR, BAG_SALVAGE } BagKind;
+typedef enum { BAG_EMPTY, BAG_WEAPON, BAG_ARMOR, BAG_SALVAGE, BAG_KIT } BagKind;
+/* Kits (BAG_KIT, type KIT_CAMP): one use each. A camp kit beds you down
+   wherever you stand, for a proper night's sleep away from a bed (rest.h).
+   Sold at the armories. */
+enum { KIT_CAMP, KIT_COUNT };
+#define CAMP_KIT_PRICE  60
+#define CAMP_KIT_WEIGHT 2.5f
 #define BAG_MAX 64
 typedef struct {
     unsigned char kind;    // BagKind
@@ -220,6 +226,13 @@ int   gear_protection(void);
 void  gear_check(void);
 
 const WeaponDef* weapon_def(Weapon w);
+/* How long a blow with it takes, against a plain one (1.0): knives and the
+   SMG are quick, the mauls and long guns slow; and the word for it. */
+float       weapon_pace(Weapon w);
+const char* weapon_pace_name(Weapon w);
+/* Armor cuts a share of every blow: this much for `protection` points,
+   8% a point, never more than 60%. */
+float       armor_cut(int protection);
 const ArmorDef*  armor_def(Armor a);
 
 void gear_init(void);        // fists and a knife, no armor

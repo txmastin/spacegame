@@ -111,5 +111,7 @@ SDL_Surface* deck_art_character_still(const Appearance* look);
 void deck_art_character_fallen(SDL_Renderer* r, int sx, int sy, const Appearance* look, Facing facing,
                                SDL_Color tint);
 void deck_art_sleeper(SDL_Renderer* r, int sx, int sy, const Appearance* look);
+// ...on a camp kit's bedroll on the floor instead (no bed there).
+void deck_art_sleeper_rough(SDL_Renderer* r, int sx, int sy, const Appearance* look);
 
 #endif // DECK_ART_H

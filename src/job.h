@@ -11,6 +11,14 @@
      Cull     clear a group of rats, thugs or pirates out of a tunnel; report
               back.
 
+     Recover  something lost in the underways, on floor 3 to 6 under one of
+              the giver's passages: one of the foes on that floor has it.
+              Put them down till it turns up, and bring it back.
+
+     Wanted   someone is looking for a piece of the better salvage (a sensor
+              core, a nav processor...): find one, as foes drop them, and
+              bring it. They pay well over what a trader would.
+
      Passenger someone wants passage to another station: they follow you
               on foot and come along however you travel, and get off when
               you arrive. They stay in that station's hostel, and after a
@@ -28,7 +36,7 @@
 #define JOB_POSTED_DAYS   6    // unaccepted work goes stale after this
 #define JOB_POSTED_MAX    9    // waiting to be taken, every station together
 
-typedef enum { JOB_DELIVER, JOB_FETCH, JOB_CULL, JOB_PASSENGER } JobKind;
+typedef enum { JOB_DELIVER, JOB_FETCH, JOB_CULL, JOB_PASSENGER, JOB_RECOVER, JOB_WANTED } JobKind;
 
 // What else there is to a delivery or a fetch.
 typedef enum {
@@ -54,9 +62,9 @@ typedef struct {
     short         other;      // recipient or holder; -1 for a cull
     signed char   station;    // the giver's
     signed char   district;   // the giver's: where it is posted
-    signed char   group;      // cull: the foes' group
-    signed char   foe_kind;   // cull: what they are, for the text
-    short         killed, needed;
+    signed char   group;      // cull: the foes' group; recover: the passage's (deep_group_of_passage)
+    signed char   foe_kind;   // cull: what they are, for the text; wanted: the Salvage
+    short         killed, needed;   // recover: `needed` is the floor it is on
     int           reward;
     int           posted_day;
     char          item[32];   // "a sealed case"
@@ -111,6 +119,8 @@ void job_foe_down(int foe);
 
 // Once, after something you did finished a job's hard part: "Job done".
 int job_take_ready_notice(void);
+// What to say about it: "Job done. Go back and tell them.", or what turned up.
+const char* job_ready_line(void);
 
 /* Something gone wrong to tell the player about (a rush job missed), once;
    NULL when nothing has. */
@@ -144,6 +154,10 @@ void job_next_step(int j, char* out, int size);
 void job_board_line(int j, int here, char* out, int size);   // here: the board's district
 // How the giver puts it, when you ask for work.
 void job_pitch(int j, char* out, int size);
+/* Whether someone talks about work curtly: the shady (the Black Market,
+   pirates) and anyone who doesn't like you. Everyone else is friendly. */
+#define JOB_LIKING_FOR_WARMTH 25
+int  job_person_gruff(int person);
 
 // After a load (deep.c): old culls' tunnel groups, as the floors' groups.
 void job_tunnels_closed(void);

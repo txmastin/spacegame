@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "online.h"
 #include "session.h"
 #include "space_mode.h"
 #include "ship_wear.h"
@@ -37,6 +38,8 @@
 #include "lock.h"
 #include "heat.h"
 #include "field.h"
+#include "rest.h"
+#include "clock.h"
 #include "save.h"
 #include "station_mode.h"
 #include "anim.h"
@@ -373,6 +376,25 @@ static void update_combat(const PlayerShip* player) {
 }
 
 int space_mode_in_combat(void) { return in_combat; }
+
+/* Staying up too late at the helm (rest.h): the warnings, and at two --
+   once nobody is shooting at you -- up from the seat to the bunk (the
+   station side puts you to bed, asleep: a ship has a bed, so no penalty).
+   The ship is stopped first, so she waits for you. An online guest's own
+   game does it (the host's copy of their flight leaves it be). */
+static int bedtime = 0;   // the ABOARD that follows is for bed: the helm let go with the throttle off
+int space_mode_rest(PlayerShip* player) {
+    if (versus || player->destroyed || afar) return 0;
+    const char* w = rest_warning();
+    if (w) say(w);
+    if (rest_stage() != REST_ASLEEP || in_combat || docking_active() || !can_leave_seat()) return 0;
+    player->vx = player->vy = player->vz = 0.0f;
+    player->rot.x = player->rot.y = player->rot.z = 0.0f;
+    lock_clear();
+    bedtime = 1;
+    return 1;
+}
+int space_mode_take_bedtime(void) { int b = bedtime; bedtime = 0; return b; }
 
 static void open_join(void) {
     SaveInfo info[SAVE_SLOTS];
@@ -926,7 +948,7 @@ void draw_space_passenger(SDL_Renderer* renderer, TTF_Font* font, int pilot) {
     if (passenger_gunner) return;   // the turret's view says what it is
     const char* name = (const char*)session_var_for(pilot, world.player.name);   // by name: online, the numbers differ game to game
     if (name[0]) snprintf(line, sizeof(line), passenger_at_helm ? "Flying %.40s's ship" : "Aboard %.40s's ship", name);
-    else snprintf(line, sizeof(line), passenger_at_helm ? "Flying player %d's ship" : "Aboard player %d's ship", pilot + 1);
+    else snprintf(line, sizeof(line), passenger_at_helm ? "Flying player %d's ship" : "Aboard player %d's ship", online_player_number(pilot));
     int tw = 0, th = 0;
     TTF_SizeText(font, line, &tw, &th);
     draw_text(renderer, font, line, (VIEW_WIDTH - tw) / 2, 150, (SDL_Color){ 200, 220, 255, 255 }, 0);
@@ -1113,6 +1135,7 @@ SESSION_STATE(space_mode,
     SESSION_VAR(pause_started_at) SESSION_VAR(pause_selected) SESSION_VAR(reading_journal)
     SESSION_VAR(pause_flight_label) SESSION_VAR(cave_found_until) SESSION_VAR(recovered)
     SESSION_VAR(recovered_until) SESSION_VAR(said_line) SESSION_VAR(said_until) SESSION_VAR(in_combat) SESSION_VAR(combat_seen_at)
+    SESSION_VAR(bedtime)
     SESSION_VAR(burst_end) SESSION_VAR(ready_at)
     SESSION_VAR(joining) SESSION_VAR(join_count) SESSION_VAR(join_selected) SESSION_VAR(join_slots)
     SESSION_VAR(join_requested)

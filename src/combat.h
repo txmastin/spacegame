@@ -184,6 +184,7 @@ int          combat_credits_won(void);    // after COMBAT_WON
 void combat_set_pay_percent(int percent);
 // Foes in fights from here on have this much of their health (100 normal).
 void combat_set_foe_health_percent(int percent);
+void combat_set_foe_damage_percent(int percent);   // deeper floors hit harder (deep.c)
 // Split screen: anyone at all in a fight (foe indices must hold still).
 int  combat_anyone_fighting(void);
 void         combat_end(void);            // after the result has been handled
@@ -209,6 +210,9 @@ float combat_facing_angle(Facing f);
 Facing combat_facing_of_angle(float angle);
 // A blow the way you aim.
 void combat_player_attack(void);
+/* Held till charged and let go: the weapon's most damage, for twice the
+   breath. 0 if it has to wait a moment (still recovering from the last). */
+int  combat_player_heavy(void);
 /* Positions are in tiles, exact (a tile's own is its whole number). */
 // Whether a blow from (fx, fy) aimed at `angle` with weapon w reaches (x, y):
 // the same reach a fight uses.

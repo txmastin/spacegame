@@ -198,11 +198,13 @@ static void set_pace(void) {
     if (floor_now <= 0) {
         combat_set_pay_percent(100);
         combat_set_foe_health_percent(100);
+        combat_set_foe_damage_percent(100);
         return;
     }
     // Deeper, every foe takes more putting down, and pays more for it.
     combat_set_pay_percent(100 + 30 * (floor_now - 1) + 15 * RESIDENTS[stack.style].base);
     combat_set_foe_health_percent(100 + 20 * (floor_now - 1));
+    combat_set_foe_damage_percent(100 + 15 * (floor_now - 1) + 10 * RESIDENTS[stack.style].base);
 }
 
 /* Room on the list: the forgotten, and anyone down there already put down

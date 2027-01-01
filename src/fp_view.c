@@ -884,7 +884,7 @@ void fp_view_draw(SDL_Renderer* r, float x, float y, float yaw, float pitch,
     Bake* b = bake_for(r);
     if (!ensure_picture(r)) return;
     fog_now = b->fog > 0.0f ? b->fog : FOG_FAR;
-    light_top = !b->cave && clock_is_night() ? 0.55f : 1.0f;
+    light_top = !b->cave && clock_is_night() ? 0.70f : 1.0f;
     if (pitch > FP_PITCH_MAX) pitch = FP_PITCH_MAX;
     if (pitch < -FP_PITCH_MAX) pitch = -FP_PITCH_MAX;
     eye_x = x + 0.5f; eye_y = y + 0.5f;

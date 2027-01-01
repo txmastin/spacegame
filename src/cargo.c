@@ -1,6 +1,7 @@
 #include "cargo.h"
 #include "world.h"
 #include "credits.h"
+#include "ship.h"
 
 #include <string.h>
 
@@ -11,6 +12,11 @@ void cargo_init(void) {
 void cargo_add_raw(OreType ore, int amount) {
     if (ore < 0 || ore >= ORE_COUNT || amount <= 0) return;
     world.player.raw[ore] += amount;
+}
+
+int cargo_room(void) {
+    int room = ship_hold_capacity() - cargo_units();
+    return room > 0 ? room : 0;
 }
 
 int cargo_raw(OreType ore) {

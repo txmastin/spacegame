@@ -46,7 +46,7 @@ typedef struct {
    slower, and a bomb is dropped to wait; the energy weapons keep their own. */
 #define BALLISTIC_SPEED 8.0f
 static const Weapon WEAPONS[MODULE_COUNT] = {
-    [MODULE_CANNON]     = { SHOT_ROUND,   AMMO_ROUNDS, 1, {0,34,50,75},   {0,150,175,210},  BALLISTIC_SPEED,   0, 0.0f },
+    [MODULE_CANNON]     = { SHOT_ROUND,   AMMO_ROUNDS, 1, {0,30,55,90},   {0,150,165,180},  BALLISTIC_SPEED,   0, 0.0f },
     [MODULE_AUTOCANNON] = { SHOT_TRACER,  AMMO_ROUNDS, 1, {0,12,17,24},   {0,75,75,80},     BALLISTIC_SPEED, 116, 0.06f },
     [MODULE_FLAK]       = { SHOT_FLAK,    AMMO_ROUNDS, 1, {0,9,12,16},    {0,600,620,650},  BALLISTIC_SPEED,  62, 0.32f },
     [MODULE_RAILGUN]    = { -1,           AMMO_ROUNDS, 2, {0,90,130,180}, {0,1300,1350,1400}, 0, 0, 0 },
@@ -1001,7 +1001,7 @@ void arms_draw_sensors(SDL_Renderer* r, TTF_Font* font, const PlayerShip* player
         camera_world_to_screen(e->x, e->y, e->z, &sx, &sy);
         if (sx > edge && sx < VIEW_WIDTH - edge && sy > edge && sy < floor_y) {
             // In sight: just what it is, in red over it. The lock has its own box.
-            const char* name = e->faction == FACTION_POLICE   ? "Police"
+            const char* name = e->faction == FACTION_POLICE   ? "Port Authority"
                              : e->faction == FACTION_CIVILIAN ? "Prospector" : "Pirate";
             if (font) {
                 int tw = 0, th = 0;
@@ -1081,9 +1081,9 @@ int arms_lead_gun(float* speed, float* range) {
     return 0;
 }
 
-/* Split screen: one player's guns and modules: when each last fired, what is running (cloak, decoy, chaff...), their strikes on the way (session.h). */
+/* Split screen: one player's guns and modules: the hull they are on (each player's own: shared, two hulls would wipe each other's timers every frame and the guns would never wait), when each last fired, what is running (cloak, decoy, chaff...), their strikes on the way (session.h). */
 SESSION_STATE(arms,
-    SESSION_VAR(last_shot) SESSION_VAR(ready_at) SESSION_VAR(last_fire) SESSION_VAR(cloak_until)
+    SESSION_VAR(last_shot) SESSION_VAR(ready_at) SESSION_VAR(armed_ship) SESSION_VAR(last_fire) SESSION_VAR(cloak_until)
     SESSION_VAR(decoy_until) SESSION_VAR(chaff_until) SESSION_VAR(overdrive_until)
     SESSION_VAR(barrier_until) SESSION_VAR(decoy_x) SESSION_VAR(decoy_y) SESSION_VAR(decoy_z)
     SESSION_VAR(decoy_angle) SESSION_VAR(pd_next) SESSION_VAR(smoke_next) SESSION_VAR(turret_last) SESSION_VAR(strikes)

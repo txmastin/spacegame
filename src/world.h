@@ -130,7 +130,10 @@ typedef struct {
 #define QUICK_SLOTS 10
 typedef struct {
     unsigned char slot[QUICK_SLOTS];   // 0 empty; 1 + an Ability; QUICK_TECH + a Technique
-    unsigned char pad[2];
+    /* Kept here, in what were two spare bytes, so no save changes shape:
+       fallen asleep on your feet (rest.h), and not yet slept it off. */
+    unsigned char exhausted;
+    unsigned char pad;
     unsigned      seen_abilities;      // what has been offered a slot already, as learned
     unsigned      seen_techs;
 } QuickRecord;

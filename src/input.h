@@ -53,6 +53,7 @@ typedef struct {
     int pause, interact, launch;
     int toggle_contracts, toggle_hold;   // collapse/expand the flight HUD boxes
     int attack;                // on foot: F, or RT or X (a left click on the world too: clicked)
+    int attack_held;           // ...and held down (the mouse too, if the press was on the world): a heavy blow charging
     int special;               // the special attack you have ready: Q, or LT or Y
     int spell;                 // the spell you have ready: R, or RB (a right click too)
     int items;                 // something to eat: Tab, or LB tapped

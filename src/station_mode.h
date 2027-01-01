@@ -29,6 +29,17 @@ void station_skip_drop(void);
    who said yes, once; and whether this player's challenge is out. */
 int  station_versus_take(int* a, int* b);
 int  station_versus_asked(void);
+/* Which of their ships each side takes in: picked as they challenge, and as
+   they say yes (station_mode_versus_accept, in their session). A fleet slot,
+   -1 if none was picked (the one they fly). Online the host hears the
+   guest's with the challenge or the yes (station_versus_set_ship). */
+int  station_versus_ship(int who);
+void station_versus_set_ship(int who, int slot);
+int  station_skip_is_versus(void);          // the question out is a challenge
+void station_mode_versus_accept(void);      // a yes to it: which ship first
+int  station_mode_versus_picking(int who);  // that player is choosing
+// Every challenge's question has this in it (the online guest knows it by it).
+#define VERSUS_QUESTION_MARK "challenges you: versus"
 // Split screen: whom this player rides with when they launch (-1: nobody).
 // Another player's ship boarded at its pad: theirs (a seat), once; -1 none.
 int  station_take_board_request(void);
@@ -94,6 +105,8 @@ int station_mode_is_paused(void);
 
 // Returns the station to how it looks on arrival: you stand in the hangar with
 // nothing open. Called at startup and whenever the player docks or loses a ship.
+// A new character: in their room, the starter quarters on this station.
+void station_mode_start_at_home(void);
 void station_mode_reset(void);
 
 // Like station_mode_reset, but puts the player where the loaded world record

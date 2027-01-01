@@ -1154,6 +1154,11 @@ static void piece_at(SDL_Renderer* r, int x, int row, int x0, int cam_x, int cam
         static int still = -1, spinning = -1;
         if (still < 0) { still = decor_find("refiner"); spinning = decor_find("centrifuge_spin"); }
         id = refine_waiting(station_map_current(), refiner) > 0 ? spinning : still;
+    } else if (station_map_current() >= STATION_MAP_SHIP && station_map_current() < STATION_MAP_SHIP + SESSION_PLAYERS) {
+        // A ship's own Ore Refiner: spinning while it works the hold.
+        static int still = -1, spinning = -1;
+        if (still < 0) { still = decor_find("refiner"); spinning = decor_find("centrifuge_spin"); }
+        if (id == still && refine_ship_working(station_map_current() - STATION_MAP_SHIP)) id = spinning;
     }
     if (!id && x < x0) return;
     int nudge = station_map_decor_nudge(x, row, DECOR_PROP);
@@ -1650,39 +1655,193 @@ static Uint32 recolor(Uint32 rgb, int skin_shift, int hue, int silvered) {
     return rgb;
 }
 
+/* ---- heads and bodies of different kinds ----
+
+   Any head on any body but the android's: the body's bare skin (neck,
+   hands) takes the head's, shade for shade, human or alien. The blue
+   alien's long hair is painted down over her body's shoulders and back:
+   under anyone else's head it comes off (the suit filled in where it
+   covered it), and her head on another body brings it along. */
+
+enum { KIND_HUMAN, KIND_BLUE, KIND_GREEN, KIND_ANDROID };
+static const Uint32 BLUE_SKIN[]  = { 0x4A64A0, 0x34487E, 0x22305A };
+static const Uint32 GREEN_SKIN[] = { 0x66A444, 0x447A40, 0x2C5C34, 0x1C4028 };
+static const Uint32 BLUE_HAIR[]  = { 0x4C348E, 0x6A4CB4, 0x9274D4, 0xC4ACF0 };
+#define OUTLINE_RGB 0x241C2A
+#define FRAME_W 16
+
+static int kind_of_look(int look) {
+    return look == LOOK_ALIEN_BLUE ? KIND_BLUE : look == LOOK_ALIEN_GREEN ? KIND_GREEN
+         : look == LOOK_ANDROID ? KIND_ANDROID : KIND_HUMAN;
+}
+
+static int is_blue_hair(Uint32 rgb) {
+    for (int i = 0; i < 4; i++) if (BLUE_HAIR[i] == rgb) return 1;
+    return 0;
+}
+
+// A body's bare skin: how many shades down from its lightest (or its base), or -99 for none.
+static int skin_shade(int look, Uint32 rgb) {
+    switch (kind_of_look(look)) {
+        case KIND_BLUE:  for (int i = 0; i < 3; i++) if (BLUE_SKIN[i] == rgb) return i; return -99;
+        case KIND_GREEN: for (int i = 0; i < 4; i++) if (GREEN_SKIN[i] == rgb) return i;
+                         return rgb == 0x44803A ? 1 : -99;
+        case KIND_HUMAN: { int i = skin_index(rgb); return i < 0 ? -99 : i - SKIN_BASE[look]; }
+        default: return -99;
+    }
+}
+
+// That shade in the skin of the head's kind; `base` the human ramp's place for shade 0.
+static Uint32 skin_in(int look, int base, int shade) {
+    const Uint32* ramp = SKIN_RAMP;
+    int n = SKIN_RAMP_LEN, at = base + shade;
+    if (kind_of_look(look) == KIND_BLUE)  { ramp = BLUE_SKIN;  n = 3; at = shade; }
+    if (kind_of_look(look) == KIND_GREEN) { ramp = GREEN_SKIN; n = 4; at = shade; }
+    return ramp[at < 0 ? 0 : at >= n ? n - 1 : at];
+}
+
+static Uint32 px_at(SDL_Surface* s, int x, int y) { return ((Uint32*)((Uint8*)s->pixels + y * s->pitch))[x]; }
+static void   px_set(SDL_Surface* s, int x, int y, Uint32 p) { ((Uint32*)((Uint8*)s->pixels + y * s->pitch))[x] = p; }
+static int    solid_at(SDL_Surface* s, int x, int y, int f0) {   // inside this frame, opaque, not outline
+    if (x < f0 || x >= f0 + FRAME_W || x >= s->w || y < 0 || y >= s->h) return 0;
+    Uint32 p = px_at(s, x, y);
+    return (p & 0xFF000000u) && (p & 0xFFFFFF) != OUTLINE_RGB;
+}
+
 // One strip for one appearance: dir 0 down, 1 up, 2 right, 3 left (mirrored).
 static SDL_Surface* build_strip_pixels(const Appearance* a, int walking, int dir) {
     int src_dir = dir == 3 ? 2 : dir;
     SDL_Surface* body = crew_pixels(a->body, walking, src_dir);
     SDL_Surface* head = crew_pixels(a->head, walking, src_dir);
     if (!body || !head) return NULL;
+    int hk = kind_of_look(a->head), bk = kind_of_look(a->body);
+    SDL_Surface* blue = hk == KIND_BLUE && bk != KIND_BLUE ? crew_pixels(LOOK_ALIEN_BLUE, walking, src_dir) : NULL;
 
     SDL_Surface* out = SDL_CreateRGBSurfaceWithFormat(0, body->w, body->h, 32, SDL_PIXELFORMAT_ARGB8888);
     if (!out) return NULL;
 
-    int human = look_is_human((Look)a->head) && look_is_human((Look)a->body);
+    int human = hk == KIND_HUMAN && bk == KIND_HUMAN;
     int head_shift = (human && a->skin) ? a->skin - SKIN_BASE[a->head] : 0;
-    int body_shift = (human && a->skin) ? a->skin - SKIN_BASE[a->body] : 0;
+    int skin_base = hk == KIND_HUMAN ? (a->skin ? a->skin : SKIN_BASE[a->head]) : 0;   // where the head's skin sits
+    int strip_hair = bk == KIND_BLUE && hk != KIND_BLUE;
+    static unsigned char cleared[64][256];   // [y][x]: the blue hair taken off there
+    int cw = out->w < 256 ? out->w : 256, any_cleared = 0;
 
     SDL_LockSurface(body);
     SDL_LockSurface(head);
+    if (blue) SDL_LockSurface(blue);
     SDL_LockSurface(out);
     for (int y = 0; y < out->h; y++) {
-        Uint32* row = (Uint32*)((Uint8*)out->pixels + y * out->pitch);
         int in_head = y < HEAD_ROWS;
-        const SDL_Surface* from = in_head ? head : body;
+        SDL_Surface* from = in_head ? head : body;
         for (int x = 0; x < out->w; x++) {
+            if (y < 64 && x < 256) cleared[y][x] = 0;
             int fx = x < from->w ? x : x % from->w;
             Uint32 p = y < from->h ? pixel(from, fx, y) : 0;
-            Uint32 alpha = p & 0xFF000000u;
-            if (alpha) p = alpha | recolor(p & 0xFFFFFF, in_head ? head_shift : body_shift,
-                                           in_head ? a->hair_hue : a->outfit_hue,
-                                           in_head && (a->flags & APPEAR_SILVER_HAIR));
-            int ox = dir == 3 ? out->w - 1 - x : x;
-            row[ox] = p;
+            Uint32 alpha = p & 0xFF000000u, rgb = p & 0xFFFFFF;
+            if (alpha && in_head) {
+                p = alpha | recolor(rgb, head_shift, a->hair_hue, a->flags & APPEAR_SILVER_HAIR);
+            } else if (alpha) {
+                int shade = skin_shade(a->body, rgb);
+                if (strip_hair && is_blue_hair(rgb)) {
+                    p = 0;
+                    if (y < 64 && x < 256) { cleared[y][x] = 1; any_cleared = 1; }
+                } else if (shade != -99)
+                    p = alpha | skin_in(a->head, skin_base, shade);   // the head's skin, never dyed with the clothes
+                else
+                    p = alpha | recolor(rgb, 0, a->outfit_hue, 0);
+            }
+            px_set(out, x, y, p);
         }
     }
+
+    // Her long hair brought down over another body, with its outline.
+    if (blue) {
+        for (int y = HEAD_ROWS; y < out->h && y < blue->h; y++)
+            for (int x = 0; x < out->w; x++) {
+                Uint32 p = pixel(blue, x % blue->w, y);
+                if ((p & 0xFF000000u) && is_blue_hair(p & 0xFFFFFF))
+                    px_set(out, x, y, p);
+            }
+        for (int y = HEAD_ROWS; y < out->h && y < blue->h; y++)
+            for (int x = 0; x < out->w; x++) {
+                Uint32 p = pixel(blue, x % blue->w, y);
+                if (!(p & 0xFF000000u) || (p & 0xFFFFFF) != OUTLINE_RGB || (px_at(out, x, y) & 0xFF000000u)) continue;
+                int f0 = x / FRAME_W * FRAME_W, by_hair = 0;
+                static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                for (int k = 0; k < 4; k++) {
+                    int nx = x + D[k][0], ny = y + D[k][1];
+                    if (nx < f0 || nx >= f0 + FRAME_W || nx >= blue->w || ny < HEAD_ROWS || ny >= blue->h) continue;
+                    Uint32 q = pixel(blue, nx, ny);
+                    if ((q & 0xFF000000u) && is_blue_hair(q & 0xFFFFFF)) by_hair = 1;
+                }
+                if (by_hair) px_set(out, x, y, p);
+            }
+    }
+
+    // Where her hair came off: its outline with nothing of the body beside it
+    // goes too; inside the figure the suit's own colour fills in; at the edge, outline.
+    if (any_cleared) {
+        static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        int h = out->h < 64 ? out->h : 64;
+        for (int y = HEAD_ROWS; y < h; y++)
+            for (int x = 0; x < cw; x++) {
+                Uint32 p = px_at(out, x, y);
+                if (!(p & 0xFF000000u) || (p & 0xFFFFFF) != OUTLINE_RGB) continue;
+                int f0 = x / FRAME_W * FRAME_W, body_near = 0, hair_near = 0;
+                for (int k = 0; k < 4; k++) {
+                    int nx = x + D[k][0], ny = y + D[k][1];
+                    if (solid_at(out, nx, ny, f0)) body_near = 1;
+                    if (nx >= f0 && nx < f0 + FRAME_W && nx < cw && ny >= 0 && ny < h && cleared[ny][nx]) hair_near = 1;
+                }
+                if (!body_near && hair_near) { px_set(out, x, y, 0); cleared[y][x] = 2; }
+            }
+        for (int f0 = 0; f0 < cw; f0 += FRAME_W) {
+            // The suit's colour: the commonest in this frame's body.
+            Uint32 seen[64]; int count[64], kinds = 0, best = -1;
+            for (int y = HEAD_ROWS; y < h && y < 30; y++)
+                for (int x = f0; x < f0 + FRAME_W && x < cw; x++) {
+                    Uint32 p = px_at(out, x, y);
+                    if (!(p & 0xFF000000u) || (p & 0xFFFFFF) == OUTLINE_RGB || cleared[y][x]) continue;
+                    int i = 0;
+                    while (i < kinds && seen[i] != p) i++;
+                    if (i == kinds && kinds < 64) { seen[kinds] = p; count[kinds++] = 0; }
+                    if (i < kinds) count[i]++;
+                }
+            for (int i = 0; i < kinds; i++) if (best < 0 || count[i] > count[best]) best = i;
+            for (int y = HEAD_ROWS; y < h; y++)
+                for (int x = f0; x < f0 + FRAME_W && x < cw; x++) {
+                    if (!cleared[y][x]) continue;
+                    int left = 0, right = 0, below = 0;
+                    for (int i = f0; i < x; i++) if (px_at(out, i, y) & 0xFF000000u) left = 1;
+                    for (int i = x + 1; i < f0 + FRAME_W && i < cw; i++) if (px_at(out, i, y) & 0xFF000000u) right = 1;
+                    for (int yy = y + 1; yy < out->h; yy++) {
+                        Uint32 q = px_at(out, x, yy);
+                        if (!(q & 0xFF000000u)) continue;
+                        if ((q & 0xFFFFFF) == OUTLINE_RGB) break;
+                        below = 1; break;
+                    }
+                    if (left && right && below && best >= 0) px_set(out, x, y, seen[best]);
+                }
+            for (int y = HEAD_ROWS; y < h; y++)
+                for (int x = f0; x < f0 + FRAME_W && x < cw; x++) {
+                    if (!cleared[y][x] || (px_at(out, x, y) & 0xFF000000u)) continue;
+                    for (int k = 0; k < 4; k++)
+                        if (solid_at(out, x + D[k][0], y + D[k][1], f0)) { px_set(out, x, y, 0xFF000000u | OUTLINE_RGB); break; }
+                }
+        }
+    }
+
+    // Facing left: the side view mirrored.
+    if (dir == 3)
+        for (int y = 0; y < out->h; y++)
+            for (int x = 0; x < out->w / 2; x++) {
+                Uint32 l = px_at(out, x, y), r = px_at(out, out->w - 1 - x, y);
+                px_set(out, x, y, r);
+                px_set(out, out->w - 1 - x, y, l);
+            }
     SDL_UnlockSurface(out);
+    if (blue) SDL_UnlockSurface(blue);
     SDL_UnlockSurface(head);
     SDL_UnlockSurface(body);
     return out;
@@ -1828,6 +1987,35 @@ void deck_art_sleeper(SDL_Renderer* r, int sx, int sy, const Appearance* look) {
     SDL_Rect src = { 0, 2, 16, 12 };
     SDL_Rect dst = { sx, sy + TILE_SCREEN - 36 * TILE_SCALE, 16 * TILE_SCALE, 12 * TILE_SCALE };
     SDL_RenderCopy(r, t, &src, &dst);
+}
+
+/* On a camp kit's bedroll on the floor, no bed under you: a pillow, the
+   face on it, and the blanket pulled up to the chin. */
+void deck_art_sleeper_rough(SDL_Renderer* r, int sx, int sy, const Appearance* look) {
+    renderer_seen = r;
+    const int u = TILE_SCALE, top = sy + TILE_SCREEN - 36 * u;
+    SDL_Rect pillow = { sx + 2 * u, top + 1 * u, 12 * u, 7 * u };
+    SDL_SetRenderDrawColor(r, 150, 150, 140, 255);
+    SDL_RenderFillRect(r, &pillow);
+    int w = 0;
+    SDL_Texture* t = strip_for(look, 0, 0, &w);
+    if (t) {
+        SDL_Rect src = { 0, 2, 16, 12 };
+        SDL_Rect dst = { sx, top, 16 * u, 12 * u };
+        SDL_RenderCopy(r, t, &src, &dst);
+    }
+    SDL_Rect edge = { sx + 1 * u, top + 9 * u, 14 * u, sy + TILE_SCREEN - 1 * u - (top + 9 * u) };
+    SDL_SetRenderDrawColor(r, 40, 52, 34, 255);
+    SDL_RenderFillRect(r, &edge);
+    SDL_Rect roll = { edge.x + u, edge.y + u, edge.w - 2 * u, edge.h - 2 * u };
+    SDL_SetRenderDrawColor(r, 86, 104, 64, 255);
+    SDL_RenderFillRect(r, &roll);
+    SDL_Rect fold = { roll.x, roll.y, roll.w, 2 * u };   // the turned-down top
+    SDL_SetRenderDrawColor(r, 120, 140, 92, 255);
+    SDL_RenderFillRect(r, &fold);
+    SDL_Rect stripe = { roll.x, roll.y + roll.h * 2 / 3, roll.w, u };
+    SDL_SetRenderDrawColor(r, 150, 90, 60, 255);
+    SDL_RenderFillRect(r, &stripe);
 }
 
 /* Split screen: the doors round one player, opening and shutting, at their

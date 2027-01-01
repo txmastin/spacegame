@@ -358,12 +358,12 @@ Ship* ship_get(void) {
 }
 
 int ship_is_owned(void) {
-    return world.ships.active >= 0 && world.ships.fleet[world.ships.active].owned;
+    return world.ships.active >= 0 && world.ships.fleet[world.ships.active].owned == SHIP_FLYABLE;
 }
 
 int ship_fleet_count(void) {
     int n = 0;
-    for (int i = 0; i < FLEET_MAX; i++) if (world.ships.fleet[i].owned) n++;
+    for (int i = 0; i < FLEET_MAX; i++) if (world.ships.fleet[i].owned == SHIP_FLYABLE) n++;
     return n;
 }
 
@@ -371,7 +371,7 @@ int ship_fleet_count(void) {
 static int slot_of(int index) {
     int seen = 0;
     for (int i = 0; i < FLEET_MAX; i++) {
-        if (!world.ships.fleet[i].owned) continue;
+        if (world.ships.fleet[i].owned != SHIP_FLYABLE) continue;
         if (seen == index) return i;
         seen++;
     }
@@ -388,7 +388,7 @@ int ship_fleet_active(void) {
 
     int seen = 0;
     for (int i = 0; i < FLEET_MAX; i++) {
-        if (!world.ships.fleet[i].owned) continue;
+        if (world.ships.fleet[i].owned != SHIP_FLYABLE) continue;
         if (i == world.ships.active) return seen;
         seen++;
     }
@@ -413,6 +413,17 @@ static const char* styled_name(ShipClass cls, int style) {
 const char* ship_fleet_name(int index) {
     Ship* s = ship_fleet_get(index);
     return s ? styled_name(s->ship_class, s->style) : "";
+}
+
+static const int HOLD_BY_CLASS[SHIP_CLASS_COUNT] = {
+    [SHIP_CLASS_SCOUT] = 40,  [SHIP_CLASS_FIGHTER] = 30,  [SHIP_CLASS_BOMBER] = 70,
+    [SHIP_CLASS_TORPEDO] = 90, [SHIP_CLASS_FRIGATE] = 140, [SHIP_CLASS_SUPPORT] = 240,
+    [SHIP_CLASS_BATTLECRUISER] = 200, [SHIP_CLASS_DREADNOUGHT] = 280,
+};
+int ship_hold_capacity(void) {
+    if (!ship_is_owned()) return HOLD_BY_CLASS[SHIP_CLASS_SCOUT];
+    int c = ship_get()->ship_class;
+    return c >= 0 && c < SHIP_CLASS_COUNT ? HOLD_BY_CLASS[c] : 40;
 }
 
 const char* ship_class_name(void) {
@@ -564,7 +575,7 @@ const Fitted* ship_turret_gun(int k) {
 }
 
 int ship_slot_count(const Ship* ship) {
-    if (!ship || !ship->owned) return 0;
+    if (!ship || ship->owned != SHIP_FLYABLE) return 0;
     return SLOT_CORE_COUNT + ship->hardpoint_count + ship->aux_slot_count + turrets_of(ship);
 }
 
@@ -621,12 +632,12 @@ PartSpec ship_slot_part(const Ship* ship, int slot) {
 /* ---------- power ---------- */
 
 int ship_power_supply_of(const Ship* ship) {
-    if (!ship || !ship->owned) return 0;
+    if (!ship || ship->owned != SHIP_FLYABLE) return 0;
     return part_power_supply(ship_slot_part(ship, 0));
 }
 
 int ship_power_draw_of(const Ship* ship) {
-    if (!ship || !ship->owned) return 0;
+    if (!ship || ship->owned != SHIP_FLYABLE) return 0;
     int draw = 0;
     for (int s = 1; s < ship_slot_count(ship); s++) {
         const Fitted* f = ship_slot((Ship*)ship, s);
@@ -801,15 +812,71 @@ void ship_claim_base(void) {
 void ship_destroy(void) {
     if (!ship_is_owned()) return;
 
-    // Everything fitted goes down with it; the rest of the fleet and the
-    // spares in storage are untouched.
-    memset(&world.ships.fleet[world.ships.active], 0, sizeof(Ship));
-    memset(&world.ships.turret_gun[world.ships.active], 0, sizeof(world.ships.turret_gun[0]));   // and what was in its turrets
+    /* A wreck, not gone: insured, it is yours again for a tenth of what it
+       and everything on it cost (ship_insurance_claim, at any shipyard),
+       just as it was fitted. Till then it is nobody's to fly. */
+    Ship* s = &world.ships.fleet[world.ships.active];
+    s->owned = SHIP_WRECKED;
+    s->hull = 0;
+    s->shield = 0;
     world.ships.active = -1;
 
-    // Fall back to another hull if you have one; otherwise start over.
-    for (int i = 0; i < FLEET_MAX; i++) if (world.ships.fleet[i].owned) { world.ships.active = i; break; }
-    if (world.ships.active < 0) ship_claim_base();
+    // Another hull of yours, if you have one; else none till a claim is paid.
+    for (int i = 0; i < FLEET_MAX; i++) if (world.ships.fleet[i].owned == SHIP_FLYABLE) { world.ships.active = i; break; }
+}
+
+/* ---------- insurance ---------- */
+
+int ship_wreck_count(void) {
+    int n = 0;
+    for (int i = 0; i < FLEET_MAX; i++) n += world.ships.fleet[i].owned == SHIP_WRECKED;
+    return n;
+}
+
+int ship_wreck_slot(int k) {
+    for (int i = 0; i < FLEET_MAX; i++)
+        if (world.ships.fleet[i].owned == SHIP_WRECKED && k-- == 0) return i;
+    return -1;
+}
+
+// A part's price at the outfitter, 0 if nobody deals in it.
+static int part_price(PartSpec p) {
+    if (!p.type) return 0;
+    for (int i = 0; i < ship_store_count(); i++) {
+        const StoreItem* it = ship_store_get(i);
+        if (it->kind == STORE_PART && it->part.cls == p.cls && it->part.type == p.type && it->part.size == p.size)
+            return it->price;
+    }
+    return 0;
+}
+
+int ship_insurance_cost(int slot) {
+    if (slot < 0 || slot >= FLEET_MAX || world.ships.fleet[slot].owned != SHIP_WRECKED) return 0;
+    Ship* s = &world.ships.fleet[slot];
+    int total = ship_class_def(s->ship_class)->price;
+    s->owned = SHIP_FLYABLE;   // counted as it would be afloat (the slot readers want a live one)
+    for (int k = 0; k < ship_slot_count(s); k++) total += part_price(ship_slot_part(s, k));
+    s->owned = SHIP_WRECKED;
+    int cost = (total + 5) / 10;
+    return cost < 1 ? 1 : cost;
+}
+
+int ship_insurance_claim(int slot) {
+    int cost = ship_insurance_cost(slot);
+    if (cost <= 0) return -1;
+    // With nothing else to fly, the yard lends you what you're short rather than strand you.
+    int paid = cost;
+    if (credits_get() < cost) {
+        if (ship_fleet_count() > 0) return -1;
+        credits_borrow(cost);
+    } else if (!credits_spend(cost)) return -1;
+    Ship* s = &world.ships.fleet[slot];
+    s->owned = SHIP_FLYABLE;
+    s->hull = s->max_hull;
+    s->shield = 0;
+    if (!ship_is_owned()) world.ships.active = slot;
+    last_damage_time = 0;
+    return paid;
 }
 
 /* ---------- derived stats for the active hull ---------- */

@@ -42,7 +42,8 @@ const char* lock_civilian(void) {
 }
 
 void lock_clear(void) { kind = LOCK_NONE; locked = -1; }
-void lock_set_player(int who) { kind = LOCK_PLAYER; locked = who; }
+static int player_seen = 0;   // the player locked has been out there since: gone again, it lets go
+void lock_set_player(int who) { kind = LOCK_PLAYER; locked = who; player_seen = 0; }
 
 /* The other players' ships (session.h's numbering in `who`): shared, set
    by space mode for whoever is about to pick or draw. */
@@ -159,7 +160,11 @@ int lock_where(const Asteroid rocks[], int rock_count, const Enemy enemies[], in
         r = 30.0f;
     } else if (kind == LOCK_PLAYER) {
         const PlayerShip* o = other_ship(locked);
-        if (!o) { lock_clear(); return 0; }   // docked, wrecked or gone
+        /* Docked or gone, it lets go. Just picked for you (a match's round
+           starting) and not out there yet, or in a match and between rounds:
+           kept for when they are. */
+        if (!o) { if (player_seen && !others_hostile) lock_clear(); return 0; }
+        player_seen = 1;
         now = ship_at(o);
         r = 30.0f;
         last = now;   // a player's ship is theirs alone: no slot to be taken
@@ -207,4 +212,4 @@ Vec3 lock_velocity(const Asteroid rocks[], const Enemy enemies[]) {
 
 /* Split screen: one player's target lock (session.h). */
 SESSION_STATE(lock,
-    SESSION_VAR(kind) SESSION_VAR(locked) SESSION_VAR(last))
+    SESSION_VAR(kind) SESSION_VAR(locked) SESSION_VAR(last) SESSION_VAR(player_seen))

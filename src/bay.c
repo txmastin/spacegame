@@ -73,7 +73,7 @@ static void lay_out(BerthShip ships[BERTH_MAX]) {
         const FleetRecord* fr = session_var_for(w, &world.ships);
         for (int slot = 0, f = 0; slot < FLEET_MAX; slot++) {
             const Ship* s = &fr->fleet[slot];
-            if (!s->owned) continue;
+            if (s->owned != SHIP_FLYABLE) continue;
             BerthShip ship;
             memset(&ship, 0, sizeof(ship));
             ship.kind = w == me ? BERTH_YOURS : BERTH_CREW;
@@ -86,7 +86,7 @@ static void lay_out(BerthShip ships[BERTH_MAX]) {
             char name[40];
             snprintf(name, sizeof(name), "%s %s", ship_style_name(s->style), ship_class_def(s->ship_class)->name);
             if (w == me) snprintf(ship.label, sizeof(ship.label), "Your %.40s", name);
-            else         snprintf(ship.label, sizeof(ship.label), "Player %d's %.26s", w + 1, name);
+            else         snprintf(ship.label, sizeof(ship.label), "Player %d's %.26s", online_player_number(w), name);
             int is_big = big(&ship.art);
             int b = find_room(taken, is_big, 1);
             if (b < 0 && is_big) b = find_room(taken, 0, 0);   // both large pads taken: squeezed in

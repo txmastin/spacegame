@@ -1,3 +1,4 @@
+#include "online.h"
 #include "cockpit.h"
 #include "ship_wear.h"
 #include "bounty.h"
@@ -13,6 +14,7 @@
 #include "sprite.h"
 #include "ship.h"
 #include "cargo.h"
+#include "rest.h"
 #include "arms.h"
 #include "station.h"
 #include "cave.h"
@@ -472,7 +474,7 @@ static void readouts(SDL_Renderer* r, TTF_Font* f, const PlayerShip* pl) {
     holo_line(r, f, x + pad, line, inner, a[0] ? a : "NO LAUNCHERS", NULL,
               a[0] ? PALE : (SDL_Color){ 120, 150, 150, 255 });
     line += 46;
-    snprintf(a, sizeof(a), "HOLD %d", cargo_units());
+    snprintf(a, sizeof(a), "HOLD %d/%d", cargo_units(), ship_hold_capacity());
     snprintf(b, sizeof(b), "%d cr", cargo_value());
     holo_line(r, f, x + pad, line, inner, a, b, TEAL);
     // Which pair of hardpoints a pad's triggers fire (D-pad up and down).
@@ -595,7 +597,7 @@ static void hold_screen(SDL_Renderer* r, int x) {
     if (!f) return;
     int tx = x + SCREEN_PAD, w = SCREEN_W - 2 * SCREEN_PAD, y = SCREEN_Y + 10;
     char a[48], b[48];
-    snprintf(b, sizeof(b), "%du  %d cr", cargo_units(), cargo_value());
+    snprintf(b, sizeof(b), "%d/%du  %d cr", cargo_units(), ship_hold_capacity(), cargo_value());
     screen_line(r, f, tx, y, w, "HOLD", b, TEAL, PALE);
     screen_rule(r, tx, y + SCREEN_PITCH, w, TEAL);
     y += SCREEN_PITCH + 6;
@@ -625,7 +627,7 @@ static void hold_screen(SDL_Renderer* r, int x) {
     screen_rule(r, tx, fy - 4, w, TEAL);
     snprintf(a, sizeof(a), "%d cr", credits_get());
     clock_format(b, sizeof(b));
-    screen_line(r, f, tx, fy, w, a, b, SCREEN_GOLD, SCREEN_DIM);
+    screen_line(r, f, tx, fy, w, a, b, SCREEN_GOLD, rest_clock_red() ? (SDL_Color){ 235, 70, 60, 255 } : SCREEN_DIM);
 }
 
 /* The radar, on the middle console: the ship-interior scope, your heading
@@ -773,7 +775,7 @@ static void lock_bracket(SDL_Renderer* r, TTF_Font* font, const View3dScene* s) 
     else if (civilian)
         snprintf(label, sizeof(label), "%s %s", civilian, ui_distance((float)range));
     else if (kind == LOCK_PLAYER)
-        snprintf(label, sizeof(label), "Player %d %s", lock_player() + 1, ui_distance((float)range));
+        snprintf(label, sizeof(label), "Player %d %s", online_player_number(lock_player()), ui_distance((float)range));
     else
         snprintf(label, sizeof(label), "%s", ui_distance((float)range));
     int w = ui_text_width(font, label);
@@ -889,6 +891,11 @@ static void pickups(SDL_Renderer* r, TTF_Font* font, Uint32 now) {
     float sx, sy;
     camera_gunsight(&sx, &sy);
     int x = snap_near(sx) + 48, y = snap_near(sy) + 24, lh = TTF_FontHeight(font);
+    if (fragments_hold_full_recently(now)) {   // turned away at the scoop: said where the pickups are
+        draw_text(r, font, "HOLD FULL", x + 2, y + 2, (SDL_Color){ 0, 0, 0, 200 }, 0);
+        draw_text(r, font, "HOLD FULL", x, y, (SDL_Color){ 255, 120, 90, 240 }, 0);
+        y += lh;
+    }
     for (int i = 0; i < n; i++) {
         Uint32 age = now - p[i].at;
         float fade = age < PICKUP_SHOW_MS - 700 ? 1.0f : (PICKUP_SHOW_MS - age) / 700.0f;

@@ -21,6 +21,12 @@ void draw_space_mode(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font*
 int space_mode_is_paused(void);
 // A hostile ship is close, or was a moment ago: there's a fight on (for the music).
 int space_mode_in_combat(void);
+/* Past two in the morning at the helm (rest.h): 1 when it's time for bed,
+   the ship stopped -- up from the helm (SPACE_ACTION_ABOARD), and the
+   station side puts you in the bunk. Only for whoever flies their own ship. */
+int space_mode_rest(PlayerShip* player);
+// 1 once if that ABOARD is bedtime's: the helm let go with the throttle off.
+int space_mode_take_bedtime(void);
 // The scene with your ship gone, while it finishes blowing up.
 void space_mode_draw_wreck(const PlayerShip* player, SDL_Renderer* renderer, TTF_Font* font);
 

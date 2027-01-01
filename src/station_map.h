@@ -341,6 +341,12 @@ int  station_map_ship_write(int map, const HomePiece* in, int n);
 void station_map_ship_layout_path(const char* class_name, char* out, size_t size);
 int  station_map_ship_layout_save(int map, const char* class_name);
 int  station_map_ship_layout_load(int map, const char* class_name);
+/* A fitted module that shows inside (the Ore Refiner's machine): piece `name`
+   put down on ship map `map`, against a wall, aft first, out of everyone's
+   way. 1 if it is there now (or was already). */
+int  station_map_ship_add_piece(int map, const char* name);
+// ...and taken away again, the module gone (kept in a customized interior, it would stay).
+void station_map_ship_remove_piece(int map, const char* name);
 // On the current ship's map: a piece standing at (x, y), `tw` wide, would block the helm or the airlock.
 // Where the ship on map `map` can break: up to `max` wall panels (x, y), bow first. How many.
 int  station_map_ship_spots(int map, int* xs, int* ys, int max);

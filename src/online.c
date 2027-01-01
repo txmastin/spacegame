@@ -394,6 +394,7 @@ typedef struct {
     AvatarMsg latest;            // what they last sent, as it came
     int      have_latest;
     FlightMsg flight;            // flying: their ship and controls, as last sent
+    int flight_new;              // and not yet taken up: where their ship is, put here once
     int      have_flight;
     unsigned char* shadow[REGIONS];   // what they have been sent of each
     uint32_t ack;                // the last of their changes taken
@@ -506,7 +507,7 @@ static void serve_ask(Line* l, const CombatRequest* q) {
         combat_player_aim(q->aiming, q->aim);
         combat_serving(1);
         switch (q->kind) {
-            case COMBAT_ASK_ATTACK:   combat_player_attack(); break;
+            case COMBAT_ASK_ATTACK:   if (q->arg == 1) combat_player_heavy(); else combat_player_attack(); break;
             case COMBAT_ASK_TECH:     if (q->arg >= 0 && q->arg < TECH_COUNT && combat_can_use((Technique)q->arg) == TECH_OK)
                                           combat_player_technique((Technique)q->arg);
                                       break;
@@ -616,6 +617,7 @@ void online_host_frame(void) {
                 }
                 l->flight = f;
                 l->have_flight = 1;
+                l->flight_new = 1;
             } else if (type == MSG_ASK && seated && len == sizeof(CombatRequest)) {
                 CombatRequest q;
                 memcpy(&q, data, sizeof(q));
@@ -674,6 +676,8 @@ void online_host_frame(void) {
                 for (int k = 0; k < LINES; k++) if (lines[k].state == LINE_SEATED && lines[k].seat == whose) lines[k].last_char = 0;
                 for (int k = 0; k < LINES; k++) lines[k].crew_sig[whose] = 0;   // the panel mended, to everyone
             } else if (type == MSG_VOTE_ANSWER && seated && len == 1) {
+                // 0 no, 1 yes; a yes to a challenge says which ship: 2 + its slot.
+                if (data[0] >= 2) station_versus_set_ship(l->seat, data[0] - 2);
                 station_skip_answer_by(l->seat, data[0] != 0);
             } else if (type == MSG_BYE) {
                 SDL_Log("online: %s left", net_peer(l->conn));
@@ -796,7 +800,9 @@ int online_host_flight(int seat, InputState* in, PlayerShip* ship) {
     l->flight.target = 0;
     for (int k = 0; k < 4; k++) l->flight.ability[k] = 0;
     // Put somewhere new for a round, it is where the host put it till their game has it there too.
-    if (f->round == l->round) put_pose(ship, &f->ship);
+    // Only as it comes: between words it flies on here, not back to the last word each frame.
+    if (l->flight_new && f->round == l->round) put_pose(ship, &f->ship);
+    l->flight_new = 0;
     return 1;
 }
 
@@ -833,8 +839,9 @@ void online_host_crew(int seat, const PlayerShip* view, int chair, const InputSt
 }
 
 void online_host_ship_pose(int seat, PlayerShip* ship) {
-    Line* l = line_of_seat(seat);
-    if (l && l->have_flight && l->flight.round == l->round) put_pose(ship, &l->flight.ship);
+    /* Between their words it flies on here as they last steered it, smooth;
+       online_host_flight puts it where they say as each word comes. */
+    (void)seat; (void)ship;
 }
 
 int online_host_take_forfeit(int seat) {
@@ -1226,6 +1233,12 @@ static const InputState* my_controls = NULL;   // walking about inside her: what
 static int  pressed_target = 0, pressed_ability[4];
 static PlayerShip other_ship[SESSION_PLAYERS];
 static int  other_ship_look[SESSION_PLAYERS], other_ship_on[SESSION_PLAYERS];
+/* Drawn smooth between the host's words: the way it was turning, a frame's
+   worth, for a few frames on; and how far a word put it from where it was
+   drawn, taken up over the next frames instead of a jump. */
+static Vec3 other_turn_fwd[SESSION_PLAYERS], other_turn_up[SESSION_PLAYERS], other_was_fwd[SESSION_PLAYERS], other_was_up[SESSION_PLAYERS];
+static Vec3 other_err[SESSION_PLAYERS];
+static int  other_turn_frames[SESSION_PLAYERS];
 static char vote_question[96];
 
 static void mirrors(int on);
@@ -1384,7 +1397,28 @@ static void apply_space(const uint8_t* data, size_t len) {
         ShipEntry e;
         memcpy(&e, data + at, sizeof(e));
         if (e.seat >= SESSION_PLAYERS || e.seat == my_seat) continue;
+        {
+            int s = e.seat;
+            Uint32 gap = SDL_GetTicks() - other_ship_seen[s];
+            PlayerShip* o = &other_ship[s];
+            Vec3 drawn = v3(o->x, o->y, o->z), now = v3(e.ship.x, e.ship.y, e.ship.z);
+            int carry = other_ship_on[s] && !o->destroyed && !e.ship.destroyed && gap < 250 && v3len(v3sub(drawn, now)) < 400.0f;
+            other_err[s] = carry ? v3sub(drawn, now) : v3(0.0f, 0.0f, 0.0f);
+            if (carry && gap >= 8) {
+                float per = (1000.0f / 60.0f) / (float)gap;   // a frame's share of the turn since the last word
+                other_turn_fwd[s] = v3scale(v3sub(e.ship.fwd, other_was_fwd[s]), per);
+                other_turn_up[s] = v3scale(v3sub(e.ship.up, other_was_up[s]), per);
+                other_turn_frames[s] = 6;   // no word for 100 ms: it stops turning, not spins on
+            } else {
+                other_turn_frames[s] = 0;
+            }
+            other_was_fwd[s] = e.ship.fwd;
+            other_was_up[s] = e.ship.up;
+        }
         other_ship[e.seat] = e.ship;
+        other_ship[e.seat].x += other_err[e.seat].x;
+        other_ship[e.seat].y += other_err[e.seat].y;
+        other_ship[e.seat].z += other_err[e.seat].z;
         other_ship_look[e.seat] = e.look;
         other_ship_on[e.seat] = 1;
         other_ship_dead[e.seat] = e.ship.destroyed;
@@ -1665,6 +1699,18 @@ int online_local_of_seat(int seat) {
     return seat == my_seat ? 0 : local_of(seat);
 }
 
+/* The number a player goes by, the same in every game: the host's seats
+   in order, counting only those filled (the host is player 1, whoever
+   else is in 2, and so on: no gaps for empty seats). */
+int online_player_number(int who) {
+    int guest = join_state == ONLINE_PLAYING && my_seat > 0;
+    int seat = guest && who >= 0 && who < SESSION_PLAYERS ? seat_of_local(who) : who;
+    int n = 1;
+    for (int s = 0; s < seat && s < SESSION_PLAYERS; s++)
+        if (session_present(guest ? (s == my_seat ? 0 : local_of(s)) : s)) n++;
+    return n;
+}
+
 int online_guest_chair(void) { return join_state == ONLINE_PLAYING ? host_chair : -1; }
 
 int online_guest_driven(InputState* hands) {
@@ -1774,7 +1820,17 @@ void online_guest_space(PlayerShip* mine, int riding) {
     for (int s = 0; s < SESSION_PLAYERS; s++) {
         if (!other_ship_on[s] || s == my_seat) continue;
         PlayerShip* o = &other_ship[s];
-        o->x += o->vx; o->y += o->vy; o->z += o->vz;
+        // On as it was going, the last word's miss taken up a little a frame.
+        Vec3 take = v3scale(other_err[s], 0.2f);
+        other_err[s] = v3sub(other_err[s], take);
+        o->x += o->vx - take.x; o->y += o->vy - take.y; o->z += o->vz - take.z;
+        if (other_turn_frames[s] > 0 && !o->destroyed) {
+            other_turn_frames[s]--;
+            Vec3 f = v3norm(v3add(o->fwd, other_turn_fwd[s]));
+            Vec3 u = v3add(o->up, other_turn_up[s]);
+            u = v3norm(v3sub(u, v3scale(f, v3dot(u, f))));
+            if (v3len(f) > 0.5f && v3len(u) > 0.5f) { o->fwd = f; o->up = u; o->angle = atan2f(f.y, f.x); }
+        }
         if (local_of(s) == riding) continue;   // the one you're aboard is `mine`
         ships[n] = o; looks[n] = other_ship_look[s]; who[n] = local_of(s); n++;
     }
@@ -1790,6 +1846,16 @@ void online_guest_vote_answer(int yes) {
     uint8_t a = (uint8_t)(yes != 0);
     net_send(line, MSG_VOTE_ANSWER, &a, 1);
     vote_question[0] = 0;
+}
+
+void online_guest_vote_answer_ship(int slot) {
+    if (!line || !vote_question[0]) return;
+    uint8_t a = (uint8_t)(slot >= 0 && slot < FLEET_MAX ? 2 + slot : 1);
+    net_send(line, MSG_VOTE_ANSWER, &a, 1);
+    vote_question[0] = 0;
+}
+int online_guest_vote_is_versus(void) {
+    return online_guest_vote_question() && strstr(vote_question, VERSUS_QUESTION_MARK) != NULL;
 }
 
 void online_guest_vote_start(int kind, int minutes, const char* what) {

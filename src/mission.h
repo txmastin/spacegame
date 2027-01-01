@@ -13,8 +13,8 @@
 // Bounties: a share of the Port Authority's postings, each one named pirate.
 #define BOUNTY_SHARE          40       // percent of their board
 #define BOUNTY_SPAWN_RANGE  2200.0f    // the pirate shows up when you come this close
-#define BOUNTY_HEALTH_BASE   220       // tougher than the rank and file,
-#define BOUNTY_HEALTH_PER_THREAT 30    // and tougher the deeper they work
+#define BOUNTY_HEALTH_BASE   260       // tougher than the rank and file,
+#define BOUNTY_HEALTH_PER_THREAT 60    // and tougher the deeper they work
 #define BOUNTY_HIDEOUT_SHARE  45       // percent of bounties holed up in a hollow rock (cave.h)
 #define BOUNTY_HIDEOUT_BONUS 250       // going in on foot pays better
 

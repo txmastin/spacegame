@@ -95,6 +95,10 @@ void fragments_burst(Fragment fragments[], int count,
 
 static Pickup feed[PICKUP_FEED_MAX];
 
+static Uint32 hold_full_at = 0;
+void fragments_note_hold_full(void) { hold_full_at = SDL_GetTicks() | 1; }
+int  fragments_hold_full_recently(Uint32 now) { return hold_full_at && now - hold_full_at < 1500; }
+
 void fragments_note_pickup(int ore, int amount, int by_drone) {
     Uint32 now = SDL_GetTicks();
     if (amount <= 0) return;
@@ -164,9 +168,13 @@ void fragments_update(Fragment fragments[], int count, PlayerShip* player,
         }
 
         if (dist < FRAGMENT_PICKUP_RADIUS) {
-            cargo_add_raw(f->ore, f->amount);   // straight from the rock
-            fragments_note_pickup(f->ore, f->amount, 0);
-            f->alive = 0;
+            // Straight from the rock, as much as the hold has room for; the rest stays out here.
+            int take = f->amount < cargo_room() ? f->amount : cargo_room();
+            if (take <= 0) { fragments_note_hold_full(); continue; }
+            cargo_add_raw(f->ore, take);
+            fragments_note_pickup(f->ore, take, 0);
+            f->amount -= take;
+            if (f->amount <= 0) f->alive = 0;
         }
     }
 }

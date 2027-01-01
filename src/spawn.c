@@ -203,6 +203,10 @@ int pirate_rank_roll(int threat_level) {
     return rank;
 }
 
+static int clamp_level(int L) { return L < 1 ? 1 : L > DIFFICULTY_MAX_LEVEL ? DIFFICULTY_MAX_LEVEL : L; }
+float pirate_threat_hull(int threat_level)   { return 1.0f + 0.10f * (clamp_level(threat_level) - 1); }
+float pirate_threat_damage(int threat_level) { return 1.0f + 0.05f * (clamp_level(threat_level) - 1); }
+
 void spawn_enemy(Enemy* e, float px, float py, float pz) {
     // In from past the fog, any way round, drifting in toward you.
     float dx, dy, dz, d = spawn_ship_ring();
@@ -229,7 +233,9 @@ void spawn_enemy(Enemy* e, float px, float py, float pz) {
     e->rank = pirate_rank_roll(difficulty_level());
     const PirateRank* rk = pirate_rank(e->rank);
     e->speed += rk->handling;
-    e->max_health = (int)((heavy ? ENEMY_HEAVY_HEALTH : ENEMY_BASIC_HEALTH) * rk->hull);
+    // The crew's rank, and on top the further out the tougher (a tenth more a level).
+    e->max_health = (int)((heavy ? ENEMY_HEAVY_HEALTH : ENEMY_BASIC_HEALTH) * rk->hull *
+                          pirate_threat_hull(difficulty_level()));
     e->health = e->max_health;
     e->max_shield = e->shield = (int)(e->max_health * rk->shield_share);
     e->shield_seen = 0;

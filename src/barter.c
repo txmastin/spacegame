@@ -24,7 +24,7 @@
    across a piece at a time into the deal (`moved`), and back. The lists are
    built from the goods each frame, so the two sides never disagree. */
 
-typedef enum { G_PART, G_AMMO, G_BAG, G_ARTIFACT, G_JEWEL, G_WEAPON, G_ARMOR, G_STORY, G_FOOD } GoodKind;
+typedef enum { G_PART, G_AMMO, G_BAG, G_ARTIFACT, G_JEWEL, G_WEAPON, G_ARMOR, G_STORY, G_FOOD, G_KIT } GoodKind;
 
 #define GOODS_MAX 160
 
@@ -212,6 +212,7 @@ static int bag_in_use(const BagItem* it) {
 static Icon bag_icon(const BagItem* it) {
     if (it->kind == BAG_WEAPON) return icon_for_weapon(it->type);
     if (it->kind == BAG_ARMOR)  return icon_for_armor(it->type);
+    if (it->kind == BAG_KIT)    return ICON_CHEST;
     return salvage_def((Salvage)it->type)->tier >= 4 ? ICON_GEAR_BOX : ICON_GEARS;
 }
 
@@ -302,6 +303,17 @@ static void build(void) {
             g->have = -1;
             g->icon = icon_for_armor(a);
             snprintf(g->about, sizeof(g->about), "%s armor, +%d protection.", d->heavy ? "Heavy" : "Light", d->protection);
+        }
+        if (dest == DEST_ARMORY) {   // a camp kit: a night's sleep away from a bed
+            Good* g = add(G_KIT, 0);
+            if (g) {
+                g->a = KIT_CAMP;
+                snprintf(g->name, sizeof(g->name), "Camp kit");
+                g->price = CAMP_KIT_PRICE;
+                g->have = -1;
+                g->icon = ICON_CHEST;
+                snprintf(g->about, sizeof(g->about), "Bedroll and a little stove: sleep the night wherever you are. One use.");
+            }
         }
         for (int j = 0; j < JEWEL_COUNT; j++) {
             const JewelDef* d = jewel_def((Jewel)j);
@@ -453,6 +465,7 @@ static int bag_room(void) {
         if ((g->kind == G_WEAPON || g->kind == G_ARMOR) && g->moved > 0 &&
             bag_find(g->kind == G_WEAPON ? BAG_WEAPON : BAG_ARMOR, g->a, GRADE_STANDARD) < 0)
             room--;
+        if (g->kind == G_KIT && g->moved > 0 && bag_find(BAG_KIT, g->a, GRADE_STANDARD) < 0) room--;
     }
     return room;
 }
@@ -487,6 +500,12 @@ static int move_over(Good* g, int whole) {
             break;
         case G_FOOD:
             if (food_carried((Food)g->a) + g->moved >= FOOD_CARRY_MAX) { say("You can't carry any more of that."); return 0; }
+            break;
+        case G_KIT:
+            if (g->moved == 0 && bag_find(BAG_KIT, g->a, GRADE_STANDARD) < 0 && bag_room() <= 0) {
+                say("Your pack can't take another kind of thing.");
+                return 0;
+            }
             break;
         case G_WEAPON:
         case G_ARMOR:
@@ -561,6 +580,10 @@ static void deal(void) {
             }
             case G_JEWEL:
                 gear_buy_jewel((Jewel)g->a);
+                break;
+            case G_KIT:
+                if (credits_spend(g->price * g->moved) && !bag_add(BAG_KIT, g->a, GRADE_STANDARD, g->moved))
+                    credits_add(g->price * g->moved);
                 break;
             case G_FOOD:
                 for (int n = 0; n < g->moved; n++) food_buy((Food)g->a);

@@ -1,6 +1,7 @@
 #include "decorate_mode.h"
 #include "display.h"
 #include "station_map.h"
+#include "home.h"
 #include "station_draw.h"
 #include "deck_art.h"
 #include "decor.h"
@@ -519,6 +520,12 @@ static void save(void) {
     if (station_map_layout_save(st)) {
         dirty[st] = 0;
         snprintf(line, sizeof(line), "Saved %s: every new game starts with it", path);
+        // Your own starter quarters as you just arranged them, so loading
+        // this game doesn't put back the furniture it had kept.
+        for (int i = 0; i < home_count(); i++) {
+            const Home* h = home_get(i);
+            if (h->owned && h->station == st && home_is_starter(i)) home_capture(i);
+        }
     } else {
         snprintf(line, sizeof(line), "Could not write %s", path);
     }

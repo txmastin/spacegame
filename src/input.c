@@ -264,15 +264,22 @@ static void update_pointing(void) {
     // A right click backs out of menus; on foot it casts (station_mode.c).
     state.right_clicked = 0;
     if (cancel_pending) { state.menu_cancel = 1; state.right_clicked = 1; cancel_pending = 0; }
+    // A press on the world held down: a blow charging, as the attack key held.
+    static int world_press = 0;
+    if (!(display_mouse_state(NULL, NULL) & SDL_BUTTON(SDL_BUTTON_LEFT))) world_press = 0;
+    state.attack_held |= world_press;
     if (press_pending) {
         press_pending = 0;
         int item = tap_find(press_x, press_y);
         if (item < 0) {
+            world_press = 1;
+            state.attack_held = 1;
             state.clicked = 1;
             state.click_x = press_x;
             state.click_y = press_y;
         } else {
             state.pointed = 1;
+            world_press = 0;
             int selected = tap_selected();
             steer_target = item;
             steer_confirm = !tap_first_selects() || item == selected;
@@ -509,6 +516,7 @@ static void update_player(int who) {
     state.debug_view    = held[EDGE_DEBUG_VIEW]    && !prev_held[EDGE_DEBUG_VIEW];
     state.debug_give    = held[EDGE_DEBUG_GIVE]    && !prev_held[EDGE_DEBUG_GIVE];
     state.attack  = held[EDGE_ATTACK]  && !prev_held[EDGE_ATTACK];
+    state.attack_held = held[EDGE_ATTACK];
     state.special = held[EDGE_SPECIAL] && !prev_held[EDGE_SPECIAL];
     state.spell   = held[EDGE_SPELL]   && !prev_held[EDGE_SPELL];
     state.items   = held[EDGE_ITEMS]   && !prev_held[EDGE_ITEMS];

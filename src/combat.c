@@ -1,5 +1,6 @@
 #include "session.h"
 #include "combat.h"
+#include "rest.h"
 #include "loot.h"
 #include "foe.h"
 #include "skills.h"
@@ -30,7 +31,8 @@
 #define WINDUP_SECONDS  0.40f   // a foe's warning before a blow or a shot
 #define CAST_SECONDS    COMBAT_CAST_SECONDS   // while a spell comes together (you can walk)
 #define EAT_SECONDS     0.50f
-#define LINE_WIDTH      0.45f   // how far off the line a shot or a bolt still finds someone, tiles
+#define LINE_WIDTH      0.70f   // how far off the line a shot or a bolt still finds someone, tiles...
+#define LINE_WIDEN      0.04f   // ...and a little more each tile out (a body is a body, not a point)
 #define JAB_SPREAD      0.75f   // radians either side of your aim a blade still finds them
 #define SWEEP_SPREAD    1.20f   // and a sweep
 #define STAGGER_SECONDS 1.0f
@@ -72,6 +74,7 @@ static Fight fights[FIGHTS];
 static Fight no_fight;          // what F is with none: nothing active in it
 static int   my_fight = -1;     // the current player's, or -1
 static int   foe_health_percent = 100;   // deeper underway floors: tougher (deep.c)
+static int   foe_damage_percent = 100;   // ...and harder hitting
 static CombatResult my_result = COMBAT_NONE;   // theirs alone: got away from a fight the other is still in
 static int   credits_won = 0;   // theirs: what their kills paid, this fight
 static int   pay_percent = 100;   // what a kill pays here, against a foe's own range
@@ -246,7 +249,7 @@ static void along(float fx, float fy, float angle, float x, float y, float* ahea
 static int in_line(int range, float fx, float fy, float angle, float x, float y) {
     float ahead, off;
     along(fx, fy, angle, x, y, &ahead, &off);
-    return ahead > 0.0f && off <= LINE_WIDTH && dist_f(fx, fy, x, y) <= (float)range && los_f(fx, fy, x, y);
+    return ahead > 0.0f && off <= LINE_WIDTH + LINE_WIDEN * ahead && dist_f(fx, fy, x, y) <= (float)range && los_f(fx, fy, x, y);
 }
 
 /* Aimed at `angle` from (fx, fy), would weapon w reach (x, y)? A blade
@@ -421,8 +424,9 @@ static int best_psionic_skill(void) {
 }
 
 // A second's worth coming back: more fatigue the more you have, psi with skill.
-static float fatigue_rate(void) { return 1.0f + stat_fatigue_max() / 15.0f; }
-static float psi_rate(void)     { return 1.0f + best_psionic_skill() / 15.0f; }
+// Worn out from falling asleep on your feet, much slower (rest.h).
+static float fatigue_rate(void) { return (1.0f + stat_fatigue_max() / 15.0f) * rest_regen_factor(); }
+static float psi_rate(void)     { return (1.0f + best_psionic_skill() / 15.0f) * rest_regen_factor(); }
 
 static void pools_settle(void) {
     float fm = (float)stat_fatigue_max(), pm = (float)stat_psi_max();
@@ -715,6 +719,7 @@ static void player_got_away(int p, float delay) {
 int combat_credits_won(void) { return credits_won; }
 void combat_set_pay_percent(int percent) { pay_percent = percent > 0 ? percent : 100; }
 void combat_set_foe_health_percent(int percent) { foe_health_percent = percent > 0 ? percent : 100; }
+void combat_set_foe_damage_percent(int percent) { foe_damage_percent = percent > 0 ? percent : 100; }
 
 int combat_anyone_fighting(void) {
     for (int who = 0; who < SESSION_PLAYERS; who++) {
@@ -858,6 +863,7 @@ typedef struct {
 static const Blow PLAIN = { 0.0f, 1.0f, 0, 0 };
 
 static int strike_with_in(Fighter* a, Fighter* t, Blow b);
+static int heavy_blow = 0;   // the blow being struck is a charged one: the weapon's most, every time
 /* Returns 1 if it landed. Split screen: worked out as the player it
    involves (the one striking, or else the one struck), so their skills,
    their gear, what they learn and what a kill pays are theirs. */
@@ -872,17 +878,21 @@ static int strike_with(Fighter* a, Fighter* t, Blow b) {
 static int strike_with_in(Fighter* a, Fighter* t, Blow b) {
     const WeaponDef* w = weapon_def(a->weapon);
     /* A blow that reaches lands: getting out of the way is the dodge. You
-       fight to finish it: a point more than the weapon's own, and a point for
-       every ten levels of practice. A foe's skill is in how hard it lands
-       (about what it used to land on average, when it could miss). */
+       fight to finish it: a share more than the weapon's own, and more with
+       practice (a better weapon stays better however good you get). A foe's
+       skill is in how hard it lands (about what it used to land on average,
+       when it could miss), and deeper down they hit harder. Armor then cuts a
+       share of it (armor_cut). */
     event(FX_HIT, t, a, a->weapon);
     F->effects[F->effect_count - 1].special = (unsigned char)tech_blow;
     int lo, hi;
     gear_damage(a->weapon, (Grade)a->grade, &lo, &hi);   // its grade scales it
-    float damage = (float)irand(lo, hi);
-    if (a->foe < 0) damage += 1 + a->skill / 10;
-    else            damage *= FOE_HIT_BASE + a->skill * FOE_HIT_PER_SKILL;
-    damage = damage * b.times + 0.5f + b.plus - (b.pierce ? 0 : t->protection);
+    float damage = heavy_blow && a->foe < 0 ? (float)hi : (float)irand(lo, hi);
+    if (a->foe < 0) damage *= 1.15f + a->skill / 100.0f;
+    else            damage *= (FOE_HIT_BASE + a->skill * FOE_HIT_PER_SKILL) * foe_damage_percent / 100.0f;
+    damage = damage * b.times + b.plus;
+    if (!b.pierce) damage *= 1.0f - armor_cut(t->protection);
+    damage += 0.5f;
     harm(a, t, (int)damage, w->knocks_out);
 
     // What you learn: hitting something dangerous, and wearing armor while
@@ -977,7 +987,7 @@ static void player_strike(Fighter* a) {
     if (a->fatigue < ATTACK_FATIGUE) { too_tired(a); return; }
     // Walking or not: a player's blow never stops their feet.
     a->fatigue -= ATTACK_FATIGUE;
-    a->cooldown = a->attack_seconds;
+    a->cooldown = a->attack_seconds * weapon_pace(a->weapon);   // quick knives, slow mauls
     const WeaponDef* w = weapon_def(a->weapon);
     if (w->shape == ATTACK_SWEEP) {
         effect(FX_SLASH, a->px, a->py, (float)w->range, aim_of(a), NULL, 230, 230, 255);
@@ -1055,6 +1065,19 @@ static void stagger(Fighter* t, const char* word) {
 #define CHAIN_JUMP 3.0f   // Chain lightning: as far as it jumps from one to the next
 #define NOVA_REACH 2.2f   // Fire nova: as far round you as it burns
 
+/* What a spell's roll does to `t`: made to count as a weapon's blow does,
+   so magic keeps up with the blades -- three times over (a spell costs psi
+   and time to come together), more with practice in its school, and armor
+   cuts half what it would cut a blow (fire and current go round it), or
+   nothing for one it won't help against. */
+#define SPELL_DAMAGE_TIMES 3.0f
+static int spell_hurt(const Fighter* t, int power, Skill school, int pierce) {
+    float d = power * SPELL_DAMAGE_TIMES * (1.0f + skill_level(school) / 100.0f);
+    if (!pierce) d *= 1.0f - armor_cut(t->protection) / 2.0f;
+    int n = (int)(d + 0.5f);
+    return n < 1 ? 1 : n;
+}
+
 static void cast_lands(int ai, int ti, Ability ab) {
     Fighter* a = &F->fighters[ai];
     Fighter* t = &F->fighters[ti];
@@ -1080,7 +1103,7 @@ static void cast_lands(int ai, int ti, Ability ab) {
         case ABILITY_FIREBOLT: {
             cast_event(ab, t, a, 1);   // it found them down the line: it lands
             // Fire and current go round armor more than through it.
-            harm(a, t, power - t->protection / 2, 0);
+            harm(a, t, spell_hurt(t, power, d->skill, 0), 0);
             break;
         }
         case ABILITY_MEND: {
@@ -1108,20 +1131,20 @@ static void cast_lands(int ai, int ti, Ability ab) {
             cast_event(ab, t, a, 1);
             if (shove(a, t, 2)) {
                 event(FX_SLAM, t, a, -1);
-                harm(a, t, power - t->protection / 2, 0);
+                harm(a, t, spell_hurt(t, power, d->skill, 0), 0);
             }
             break;
         }
         case ABILITY_FROST_LANCE:
             cast_event(ab, t, a, 1);
-            harm(a, t, power - t->protection / 2, 0);
+            harm(a, t, spell_hurt(t, power, d->skill, 0), 0);
             if (up(t)) { t->slowed = 4.0f + skill_level(d->skill) / 25.0f; say(t, "slowed", 170, 210, 255); }
             break;
         case ABILITY_CHAIN_LIGHTNING: {
             // The first takes it whole; it jumps on to the nearest not yet hit, twice, weaker each time.
             int hit[3] = { ti, -1, -1 };
             cast_event(ab, t, a, 1);
-            harm(a, t, power - t->protection / 2, 0);
+            harm(a, t, spell_hurt(t, power, d->skill, 0), 0);
             Fighter* from = t;
             for (int jump = 1; jump < 3; jump++) {
                 int next = -1;
@@ -1136,7 +1159,7 @@ static void cast_lands(int ai, int ti, Ability ab) {
                 hit[jump] = next;
                 Fighter* o = &F->fighters[next];
                 cast_event(ab, o, from, 1);
-                harm(a, o, power * (4 - jump) / 4 - o->protection / 2, 0);
+                harm(a, o, spell_hurt(o, power * (4 - jump) / 4, d->skill, 0), 0);
                 from = o;
             }
             break;
@@ -1146,7 +1169,7 @@ static void cast_lands(int ai, int ti, Ability ab) {
             for (int k = 0; k < F->fighter_count; k++) {
                 Fighter* o = &F->fighters[k];
                 if (!up(o) || !opposed(a, o) || apart(a, o) > NOVA_REACH || !los_f(a->px, a->py, o->px, o->py)) continue;
-                harm(a, o, power - o->protection / 2, 0);
+                harm(a, o, spell_hurt(o, power, d->skill, 0), 0);
                 if (up(o)) { o->burning = 3.0f; o->hurt_by = ai; }
             }
             break;
@@ -1219,7 +1242,7 @@ static void cast_lands(int ai, int ti, Ability ab) {
                 if (ahead <= 0.0f || ahead > reach) continue;
                 if (ab == ABILITY_TIDAL_WAVE ? off > 1.1f : angle_off(atan2f(o->py - a->py, o->px - a->px), ang) > 0.65f) continue;
                 int stopped = shove_along(o, sx, sy, ab == ABILITY_GALE ? power : 2);
-                if (ab == ABILITY_TIDAL_WAVE) harm(a, o, power - o->protection / 2, 0);
+                if (ab == ABILITY_TIDAL_WAVE) harm(a, o, spell_hurt(o, power, d->skill, 0), 0);
                 else if (stopped) harm(a, o, power, 0);
                 if (stopped) event(FX_SLAM, o, a, -1);
             }
@@ -1249,12 +1272,12 @@ static void cast_lands(int ai, int ti, Ability ab) {
         case ABILITY_SMITE:
             // Straight through armor.
             cast_event(ab, t, a, 1);
-            harm(a, t, power, 0);
+            harm(a, t, spell_hurt(t, power, d->skill, 1), 0);   // armor won't help
             break;
         case ABILITY_SOUL_DRAIN: {
             cast_event(ab, t, a, 1);
             int was = t->health;
-            harm(a, t, power - t->protection / 2, 0);
+            harm(a, t, spell_hurt(t, power, d->skill, 0), 0);
             int took = was - t->health;
             if (took > a->health_max - a->health) took = a->health_max - a->health;
             if (took > 0) {
@@ -1339,7 +1362,8 @@ static void cast_lands(int ai, int ti, Ability ab) {
         }
         default: break;
     }
-    if (landed && teaches) skill_use(d->skill);
+    // Practice in it: more than a blow's, the dearer it is (a cast is slower to come by).
+    if (landed && teaches) for (int k = 1 + d->cost / 4; k > 0; k--) skill_use(d->skill);
 }
 
 // Nobody down the line: it goes all the same, to the wall or its range.
@@ -1972,7 +1996,22 @@ int combat_cloud(float* x, float* y) {
     return 1;
 }
 
-void combat_frame(void) { combat_frame_count++; }
+/* Once a frame: a fight nobody playing is in any more (its player left, or
+   dropped, or their part in it was never ended) is let go. Left, it holds
+   its foes: drawn where the fight last had them, never noticing you (they
+   are "in a fight"), and a blow at them starts nothing. A guest's fights are
+   the host's to end (combat_mirror_drop). */
+void combat_frame(void) {
+    combat_frame_count++;
+    if (mirror) return;
+    for (int k = 0; k < FIGHTS; k++) {
+        if (!fights[k].active) continue;
+        int owned = 0;
+        for (int who = 0; who < SESSION_PLAYERS && !owned; who++)
+            owned = session_present(who) && *(int*)session_var_for(who, &my_fight) == k;
+        if (!owned) { fights[k].active = 0; fights[k].fighter_count = 0; }
+    }
+}
 
 static void mirror_update(float dt);
 void combat_update(float dt) {
@@ -2080,6 +2119,23 @@ void combat_player_steer(float mx, float my, int run) {
     f->run = run;
 }
 
+/* A charged blow, let go: the weapon's most, for twice the breath. 1 if it
+   went (or went to the host); 0 if it couldn't yet (still recovering). */
+int combat_player_heavy(void) {
+    if (!F->active || F->pending != COMBAT_NONE) return 1;
+    Fighter* f = &F->fighters[ME];
+    if (!up(f)) return 1;
+    if (busy(f) || f->cooldown > 0.0f) return 0;
+    if (f->fatigue < 2 * ATTACK_FATIGUE) { too_tired(f); return 1; }
+    if (mirror) { ask(COMBAT_ASK_ATTACK, 1, -1); f->cooldown = f->attack_seconds * weapon_pace(f->weapon); return 1; }
+    f->fatigue -= ATTACK_FATIGUE;   // the other half, player_strike's
+    say(f, "heavy blow", 255, 200, 120);
+    heavy_blow = 1;
+    player_strike(f);
+    heavy_blow = 0;
+    return 1;
+}
+
 void combat_player_attack(void) {
     if (!F->active || F->pending != COMBAT_NONE) return;
     Fighter* f = &F->fighters[ME];
@@ -2087,7 +2143,7 @@ void combat_player_attack(void) {
     // Just about ready: it goes as soon as it can. Walking doesn't matter.
     if (busy(f)) return;
     if (f->cooldown > 0.0f) { if (f->cooldown < 0.15f) f->queued = 1; return; }
-    if (mirror) { ask(COMBAT_ASK_ATTACK, 0, -1); f->cooldown = f->attack_seconds; return; }
+    if (mirror) { ask(COMBAT_ASK_ATTACK, 0, -1); f->cooldown = f->attack_seconds * weapon_pace(f->weapon); return; }
     player_strike(f);
 }
 
@@ -2164,7 +2220,7 @@ int combat_fighter_of_foe(int foe) { int i = fighter_of_foe_in(foe); return i < 
    are everyone's. */
 SESSION_STATE(combat,
     SESSION_VAR(my_fight) SESSION_VAR(my_result) SESSION_VAR(credits_won) SESSION_VAR(pay_percent)
-    SESSION_VAR(foe_health_percent)
+    SESSION_VAR(foe_health_percent) SESSION_VAR(foe_damage_percent)
     SESSION_VAR(pool_fatigue) SESSION_VAR(pool_psi) SESSION_VAR(pool_run_part) SESSION_VAR(pool_ran) SESSION_VAR(pool_tick_at))
 
 /* ---- online (online.c) ---- */

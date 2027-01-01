@@ -2744,7 +2744,8 @@ static int inside_building(const Building* b, int x, int y) {
 
 /* What a layout file holds of (x, y): a property's inside as it was made,
    whatever a save has put there since; nothing of the starter quarters,
-   which are furnished here, after the file is read. NULL to leave out. */
+   which are built after the file is read: they have "home" lines of their
+   own (write_home_lines, load_home_lines). NULL to leave out. */
 static const Tile* layout_tile(const StationMap* m, int x, int y) {
     const Tile* t = &m->tiles[y][x];
     int b = t->building;
@@ -2754,6 +2755,60 @@ static const Tile* layout_tile(const StationMap* m, int x, int y) {
     if (bd->kind == BUILDING_HOME) return NULL;
     const Property* p = property_of(m, b);
     return p ? &p->base[y - bd->y0][x - bd->x0] : t;
+}
+
+/* The starter quarters' furniture, as "home <layer> <x> <y> ..." with x, y
+   from the room's corner: the room is made after the rest of the file is
+   read, wherever it fits, so it's furnished from these then (load_home_lines). */
+static void write_home_lines(FILE* f, const StationMap* m) {
+    for (int b = 0; b < m->building_count; b++) {
+        const Building* bd = &m->buildings[b];
+        if (bd->kind != BUILDING_HOME) continue;
+        for (int layer = 0; layer < DECOR_LAYERS; layer++)
+            for (int y = bd->y0 + 1; y < bd->y1; y++)
+                for (int x = bd->x0 + 1; x < bd->x1; x++) {
+                    const Tile* t = &m->tiles[y][x];
+                    int flip = get_orient(t, layer), nudge = t->nudge[layer];
+                    if (layer == DECOR_PROP) {
+                        if (!standing_kind(t->kind) || t->prop == PROP_COVERED) continue;
+                        const PropDef* p = decor_prop(t->prop);
+                        fprintf(f, "home prop %d %d %s %d %d %s\n", x - bd->x0, y - bd->y0, p ? p->name : "-", flip, nudge, kind_word(t->kind));
+                    } else {
+                        int id = *layer_field((Tile*)t, layer);
+                        if (!decor_prop(id)) continue;
+                        fprintf(f, "home %s %d %d %s %d %d\n", LAYER_WORDS[layer], x - bd->x0, y - bd->y0, decor_prop(id)->name, flip, nudge);
+                    }
+                }
+        return;   // there is only the one
+    }
+}
+
+// The starter quarters furnished from the layout's "home" lines: how many pieces went in.
+static int load_home_lines(StationMap* m, int station, const Building* bd) {
+    char path[96];
+    station_map_layout_path(station, path, sizeof(path));
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    char line[160];
+    int placed = 0, any = 0;
+    for (int layer = 0; layer < DECOR_LAYERS; layer++) {
+        rewind(f);
+        while (fgets(line, sizeof(line), f)) {
+            char word[16], name[64], kind[16] = "crate";
+            int x, y, flip = 0, nudge = 0;
+            if (strncmp(line, "home ", 5)) continue;
+            if (sscanf(line + 5, "%15s %d %d %63s %d %d %15s", word, &x, &y, name, &flip, &nudge, kind) < 4) continue;
+            any = 1;
+            if (strcmp(word, LAYER_WORDS[layer])) continue;
+            int crate = !strcmp(name, "-");
+            int id = crate ? 0 : decor_find(name);
+            if (crate ? layer != DECOR_PROP : !id) continue;
+            if (!inside_building(bd, bd->x0 + x, bd->y0 + y)) continue;
+            if (editor_place(m, layer, id, flip, nudge, word_kind(kind), bd->x0 + x, bd->y0 + y, 0)) placed++;
+        }
+    }
+    fclose(f);
+    return any ? (placed ? placed : -1) : 0;   // -1: there were lines, none fit
 }
 
 int station_map_layout_save(int station) {
@@ -2786,6 +2841,7 @@ int station_map_layout_save(int station) {
                     fprintf(f, "%s %d %d %s %d %d\n", LAYER_WORDS[layer], x, y, decor_prop(id)->name, flip, nudge);
                 }
             }
+    write_home_lines(f, m);
     for (int i = 0; i < m->spot_count; i++)
         fprintf(f, "person %s %d %d %s\n", m->spots[i].phase ? "night" : "day", m->spots[i].x, m->spots[i].y,
                 m->spots[i].name);
@@ -3280,8 +3336,10 @@ static void build_starter_home(StationMap* m) {
     door->theme = THEME_HOME;
     b->door_x = b->x1; b->door_y = bdoor; b->door_dx = 1; b->door_dy = 0;
 
-    // Its furniture: a bed and a chest, a table with the catalog on it, a rug,
+    // Its furniture as decorate mode left it (the layout's "home" lines), if
+    // it did; else a bed and a chest, a table with the catalog on it, a rug,
     // a poster, and the window.
+    if (load_home_lines(m, 0, b) > 0) { rebuild_beds(m); return; }
     int ix = b->x0 + 1, wall = b->y0 + 1, deck = b->y0 + 1 + FACE_ROWS;
     editor_place(m, DECOR_WALL,  decor_find("viewport_stars"), 0, 0, 0, ix + 2, wall, 0);
     editor_place(m, DECOR_WALL,  decor_find("poster_planet"), 0, 0, 0, ix + 4, wall, 0);
@@ -4427,6 +4485,45 @@ int station_map_ship_spots(int map, int* xs, int* ys, int max) {
 }
 
 int station_map_is_ship(void) { return current >= STATION_MAP_SHIP; }
+int station_map_ship_add_piece(int map, const char* name) {
+    if (map < STATION_MAP_SHIP || map >= STATION_MAP_COUNT || !maps[map].w) return 0;
+    StationMap* m = &maps[map];
+    int id = decor_find(name);
+    if (id <= 0) return 0;
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) if (m->tiles[y][x].prop == id) return 1;   // a layout has one already
+    find_reserved(m);
+    for (int i = 0; i < m->portal_count; i++) {   // the helm, the airlock, and the way to them
+        const StationPortal* p = &m->portals[i];
+        reserve_around(m, p->x, p->y);
+        reserve_around(m, p->front_x, p->front_y);
+    }
+    int ax = m->layout[0].ax, ay = m->layout[0].ay;
+    int ok = 0;
+    for (int y = m->h - 1; y >= 0 && !ok; y--)
+        for (int x = 0; x < m->w && !ok; x++)
+            if (free_floor(m, x, y) && against_wall(m, x, y)) ok = place_prop(m, id, x, y, NULL, ax, ay, -2);
+    memset(reserved, 0, sizeof(reserved));
+    return ok;
+}
+
+void station_map_ship_remove_piece(int map, const char* name) {
+    if (map < STATION_MAP_SHIP || map >= STATION_MAP_COUNT || !maps[map].w) return;
+    StationMap* m = &maps[map];
+    int id = decor_find(name);
+    if (id <= 0) return;
+    int tw = decor_tiles_wide(id);
+    for (int y = 0; y < m->h; y++)
+        for (int x = 0; x < m->w; x++) {
+            if (m->tiles[y][x].prop != id) continue;
+            for (int k = 0; k < tw && x + k < m->w; k++) {
+                Tile* t = &m->tiles[y][x + k];
+                t->prop = 0;
+                if (t->kind == TILE_CRATE) t->kind = TILE_FLOOR;
+            }
+        }
+}
+
 int station_map_ship_made(int map) { return map >= STATION_MAP_SHIP && map < STATION_MAP_COUNT && maps[map].w > 0; }
 
 int station_map_room_count_in(int map) {

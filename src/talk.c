@@ -71,9 +71,11 @@ typedef char options_fit[ASK_COUNT + STORY_MAX_OPTIONS <= TALK_MAX_OPTIONS ? 1 :
 static int shown_count = 0;
 
 // Rumors already told this conversation, so asking again gives the next one.
-#define TOLD_MAX 8
+#define TOLD_MAX RUMOR_MAX   // everything they have heard, if you keep asking
 static int told[TOLD_MAX];
 static int told_count = 0;
+static unsigned tips_told = 0;   // which tips they have given you this time
+static int news_turn = 0;        // news and tips take turns
 
 static int work_pitched = 0;   // they have told you about their job
 
@@ -217,6 +219,8 @@ void talk_begin(int index) {
     if (!p) { person = -1; return; }
     person = index;
     told_count = 0;
+    tips_told = 0;
+    news_turn = 0;
     work_pitched = 0;
     asking_where = 0;
     training = 0;
@@ -272,12 +276,14 @@ const char* talk_option(int index) {
         if (!job) return "";
         if (job->kind == JOB_PASSENGER)
             snprintf(line, sizeof(line), "Ready to go? My ship's waiting.");
-        else if (job->state == JOB_READY && job->kind == JOB_FETCH)
+        else if (job->state == JOB_READY && (job->kind == JOB_FETCH || job->kind == JOB_RECOVER))
             snprintf(line, sizeof(line), "Here's %s.", job->item);
         else if (job->state == JOB_READY)
             snprintf(line, sizeof(line), "It's done. The way is clear.");
         else if (job->kind == JOB_DELIVER)
             snprintf(line, sizeof(line), "I've got %s for you.", job->item);
+        else if (job->kind == JOB_WANTED)
+            snprintf(line, sizeof(line), "I found %s for you.", job->item);
         else
             snprintf(line, sizeof(line), "I'm here to collect %s.", job->item);
         return line;
@@ -291,14 +297,127 @@ const char* talk_option(int index) {
     return ASK_TEXT[shown[index]];
 }
 
+/* ---- tips: how things work, as anyone around might put it ---- */
+
+// "Foundry Row, Old Spire and Lantern Deck": the districts that have `dest`.
+static void districts_with(StationDest dest, char* out, int size) {
+    int found[GEO_DISTRICT_COUNT], n = 0;
+    for (int d = 0; d < GEO_DISTRICT_COUNT; d++) if (geo_district_has(d, dest)) found[n++] = d;
+    out[0] = 0;
+    for (int k = 0; k < n; k++) {
+        size_t len = strlen(out);
+        snprintf(out + len, (size_t)size - len, "%s%s", k == 0 ? "" : k + 1 == n ? " and " : ", ", geo_district(found[k])->name);
+    }
+}
+// The first district with `dest`, and its station: "Halcyon's Gate Ward".
+static int district_with(StationDest dest) {
+    for (int d = 0; d < GEO_DISTRICT_COUNT; d++) if (geo_district_has(d, dest)) return d;
+    return -1;
+}
+
+#define TIP_COUNT 22
+// Tip `t`, in words; 0 if it has nothing to say here (a place that isn't in this world).
+static int tip_text(int t, char* out, int size) {
+    char list[160];
+    int d;
+    switch (t) {
+        case 0: snprintf(out, (size_t)size, "Fit a Sensor to your ship and it'll pick out hollow asteroids. Some of those you can land on and go inside."); return 1;
+        case 1:
+            d = -1;
+            for (int k = 0; k < GEO_DISTRICT_COUNT && d < 0; k++) if (geo_district(k)->home_faction == FACTION_MERCENARY_GUILD) d = k;
+            if (d < 0) return 0;
+            snprintf(out, (size_t)size, "The Mercenary Guild's people will teach you special combat techniques, for a fee. "
+                     "Most of them hang about %s, on %s. Just ask if they'll teach you to fight.",
+                     geo_district(d)->name, geo_station(geo_district(d)->station)->name);
+            return 1;
+        case 2:
+            districts_with(DEST_ORDER, list, sizeof(list));
+            if (!list[0]) return 0;
+            snprintf(out, (size_t)size, "The Order Halls teach psionic abilities, if you've the credits. %s %s.",
+                     strstr(list, " and ") ? "There are halls in" : "There's one in", list);
+            return 1;
+        case 3: snprintf(out, (size_t)size, "The rarer psionic arts aren't taught in any hall. Now and then someone finds a recording "
+                         "of one, in a crate out in the service passages or down a hollow rock."); return 1;
+        case 4: snprintf(out, (size_t)size, "Ore's no good raw. Leave it in the refiner at any ore trader and come back for it, "
+                         "or fit an Ore Refiner to your ship and it works the hold while you fly."); return 1;
+        case 5:
+            d = district_with(DEST_BROKER);
+            if (d < 0) return 0;
+            snprintf(out, (size_t)size, "The Commodity Broker in %s, on %s, deals in goods on paper. The prices wander a little "
+                     "every day. Buy low and hold your nerve.", geo_district(d)->name, geo_station(geo_district(d)->station)->name);
+            return 1;
+        case 6: snprintf(out, (size_t)size, "Those sealed doors between the districts lead down into the underways. Every hatch "
+                         "takes you a level deeper. It gets rougher down there, but the pickings get better too."); return 1;
+        case 7: snprintf(out, (size_t)size, "Deep in the underways, from the fourth level down, there's sometimes a hatch that "
+                         "brings you straight back up to the first. Saves a long climb."); return 1;
+        case 8: snprintf(out, (size_t)size, "Carry too much and you'll be slow in a fight. Keep up your Athletics and you can "
+                         "carry more."); return 1;
+        case 9: snprintf(out, (size_t)size, "Take something to eat or drink when you go out. A bite in the middle of a fight "
+                         "gets your strength back. Every bar has its own menu."); return 1;
+        case 10: snprintf(out, (size_t)size, "You can buy empty quarters on any station. Sleep there for free, keep your things "
+                          "in the chest, and furnish it from the catalog on the table."); return 1;
+        case 11: snprintf(out, (size_t)size, "No bed of your own nearby? The hostel will rent you one for the night."); return 1;
+        case 12: snprintf(out, (size_t)size, "Switch off your ship's Flight Computer and you're flying on pure momentum. Harder to "
+                          "handle, but you can drift one way and point another."); return 1;
+        case 13: snprintf(out, (size_t)size, "If a panel inside your ship gets knocked out, walk over and hold the button at it "
+                          "to mend it. Even in the middle of a fight, if you dare leave the helm."); return 1;
+        case 14: snprintf(out, (size_t)size, "A Shield takes the hits before your hull does, and fills back up on its own. "
+                          "Worth every credit."); return 1;
+        case 15: snprintf(out, (size_t)size, "A Rover Drone reels the ore in for you, so you don't have to fly through every "
+                          "last fragment."); return 1;
+        case 16: snprintf(out, (size_t)size, "An Ammo Fab turns iron in your hold into cannon rounds. You'll never run dry "
+                          "out in the belt."); return 1;
+        case 17: snprintf(out, (size_t)size, "The sim console in a hangar bay sets up a practice match against a friend, in your "
+                          "own ships. Nothing's lost, whoever wins."); return 1;
+        case 18: snprintf(out, (size_t)size, "The notable pieces, the artifacts, change hands all the time: sold, stolen, fenced. "
+                          "If you see someone with one, ask them about it."); return 1;
+        case 19: snprintf(out, (size_t)size, "Salvage off a broken machine sells. The better pieces fetch hundreds, and now and "
+                          "then somebody's looking for one and will pay more."); return 1;
+        case 20: snprintf(out, (size_t)size, "A Remote Turret can be worked by a friend in the passenger seat. With nobody at it, "
+                          "it picks its own targets."); return 1;
+        case 21: snprintf(out, (size_t)size, "Be good to people and they'll open up. Someone who likes you will tell you things "
+                          "they'd never tell a stranger."); return 1;
+    }
+    return 0;
+}
+
+// A tip they haven't given you yet this time; 0 if they're out of them.
+static int tell_tip(void) {
+    static const char* const LEADS[] = {
+        "Here's something worth knowing.", "A tip, since you asked.", "Something I learned the hard way.", "Good to know, this.",
+    };
+    int start = (int)(((unsigned)person * 2654435761u ^ (unsigned)clock_day() * 40503u) % TIP_COUNT);
+    for (int k = 0; k < TIP_COUNT; k++) {
+        int t = (start + k * 7) % TIP_COUNT;   // 7 and 22 share nothing: every tip in turn
+        if (tips_told & (1u << t)) continue;
+        char text[300];
+        if (!tip_text(t, text, sizeof(text))) { tips_told |= 1u << t; continue; }
+        tips_told |= 1u << t;
+        snprintf(reply, sizeof(reply), "%s %s", LEADS[(person + t) % 4], text);
+        return 1;
+    }
+    return 0;
+}
+
+static int tell_rumor(const Person* p);
+
+/* What they've heard: the news going round, and between the news a tip
+   about how things work, turn and turn about; either, once the other runs out. */
 static void tell_news(const Person* p) {
     if (p->liking < TRUST_FOR_NEWS) {
         snprintf(reply, sizeof(reply), "Not to you.");
         mood_them = MOOD_BAD;
         return;
     }
-    int known[16];
-    int n = rumor_known(sharing_nodes(p), clock_day(), known, 16);
+    int tip_first = news_turn++ & 1;
+    if (tip_first ? (tell_tip() || tell_rumor(p)) : (tell_rumor(p) || tell_tip())) return;
+    snprintf(reply, sizeof(reply), told_count || tips_told ? "That's all I've got." : "Quiet lately. Nothing worth repeating.");
+}
+
+// A piece of news going round that they haven't told you yet; 0 if none.
+static int tell_rumor(const Person* p) {
+    int known[RUMOR_MAX];
+    int n = rumor_known(sharing_nodes(p), clock_day(), known, RUMOR_MAX);
     // Different people lead with different things: each starts somewhere
     // among the three freshest.
     int fresh = n < 3 ? n : 3;
@@ -308,16 +427,17 @@ static void tell_news(const Person* p) {
         int already = 0;
         for (int t = 0; t < told_count; t++) if (told[t] == known[i]) already = 1;
         if (already) continue;
+        if (told_count >= TOLD_MAX) return 0;   // as much as they'll tell at one sitting: no repeating the last
 
-        if (told_count < TOLD_MAX) told[told_count++] = known[i];
+        told[told_count++] = known[i];
         const Rumor* r = rumor_get(known[i]);
         static const char* const LEADS[] = { "Word is", "I heard", "Funny thing", "They say" };
         int days = clock_day() - r->day;
         const char* when = days <= 1 ? "" : days < 7 ? " This was a few days back." : " Old news, mind.";
         snprintf(reply, sizeof(reply), "%s... %s%s", LEADS[(known[i] + told_count) % 4], r->text, when);
-        return;
+        return 1;
     }
-    snprintf(reply, sizeof(reply), told_count ? "That's all I've got." : "Quiet lately. Nothing worth repeating.");
+    return 0;
 }
 
 // Which way (x, y) lies from (fx, fy), in words: "east", "north-west".
@@ -479,25 +599,38 @@ static int choose(int index) {
             if (j < 0) { snprintf(reply, sizeof(reply), "Someone beat you to it."); return 1; }
             if (!job_accept(j)) {
                 const Job* want = job_get(j);
-                snprintf(reply, sizeof(reply), want && want->kind == JOB_PASSENGER && job_accept_problem(j) &&
-                         !strcmp(job_accept_problem(j), "You already have a passenger.")
-                         ? "You've got someone with you already. Another time."
-                         : "You look busy enough already. Come back when you're not.");
+                int gruff = job_person_gruff(person);
+                int passenger = want && want->kind == JOB_PASSENGER && job_accept_problem(j) &&
+                                !strcmp(job_accept_problem(j), "You already have a passenger.");
+                snprintf(reply, sizeof(reply), "%s", passenger
+                         ? (gruff ? "You've got someone with you already. Another time." : "Oh, you've someone with you already. Another time, maybe?")
+                         : (gruff ? "You look busy enough already. Come back when you're not."
+                                  : "You've got your hands full already! Come back when you've a bit more time."));
                 mood_them = MOOD_NEUTRAL;
                 return 1;
             }
             const Job* job = job_get(j);
+            int gruff = job_person_gruff(person);
             mood_them = MOOD_GOOD;   // that's settled, then
             if (job->kind == JOB_PASSENGER) {
                 job_do_step(j);   // they're right here: they come along now
-                snprintf(reply, sizeof(reply), "Good. Lead the way, I'll be right behind you.");
+                snprintf(reply, sizeof(reply), gruff ? "Good. Lead the way, I'll be right behind you."
+                                                     : "Wonderful! Lead the way, I'll be right behind you.");
             } else if (job->twist == TWIST_NIGHT_DROP) {
-                snprintf(reply, sizeof(reply), "Here. After dark, mind, and don't hang about.");
+                snprintf(reply, sizeof(reply), gruff ? "Here. After dark, mind, and don't hang about."
+                                                     : "Here it is. After dark, mind. Thank you for this.");
             } else if (job->twist == TWIST_RUSH) {
-                snprintf(reply, sizeof(reply), "Good. Three days. Not a day more.");
+                snprintf(reply, sizeof(reply), gruff ? "Good. Three days. Not a day more."
+                                                     : "Thank you! Three days, if you can manage it.");
+            } else if (job->kind == JOB_DELIVER) {
+                snprintf(reply, sizeof(reply), gruff ? "Good. Here, take it. Careful with that."
+                                                     : "Thank you, truly. Here it is. Careful with it, won't you?");
+            } else if (job->kind == JOB_RECOVER) {
+                snprintf(reply, sizeof(reply), gruff ? "Good. Don't keep me waiting."
+                                                     : "Oh, thank you! Do be careful down there.");
             } else {
-                snprintf(reply, sizeof(reply), job->kind == JOB_DELIVER
-                         ? "Good. Here, take it. Careful with that." : "Good. Don't keep me waiting.");
+                snprintf(reply, sizeof(reply), gruff ? "Good. Don't keep me waiting."
+                                                     : "Thank you! I'll be here when you're done.");
             }
             work_pitched = 0;
             build_options();
@@ -510,18 +643,26 @@ static int choose(int index) {
             if (!job) return 1;
             if (job->kind == JOB_PASSENGER) {
                 job_do_step(j);
-                snprintf(reply, sizeof(reply), "At last. Lead on, I'm right behind you.");
+                snprintf(reply, sizeof(reply), job_person_gruff(person) ? "At last. Lead on, I'm right behind you."
+                                                                        : "There you are! Lead on, I'm right behind you.");
                 build_options();
                 return 1;
             }
             int fetch_pickup = job->state == JOB_ACTIVE && job->kind == JOB_FETCH;
+            int recovered = job->state == JOB_READY && job->kind == JOB_RECOVER;
+            int wanted = job->kind == JOB_WANTED;
+            int gruff = job_person_gruff(person);
             char item[32];
             snprintf(item, sizeof(item), "%s", job->item);
             int paid = job_do_step(j);
             if (fetch_pickup)
-                snprintf(reply, sizeof(reply), "Ah, you're the one they sent. Here's %s. Mind it.", item);
+                snprintf(reply, sizeof(reply), gruff ? "Ah, you're the one they sent. Here's %s. Mind it."
+                                                     : "Oh, you're the one they sent! Here's %s. Take good care of it.", item);
             else {
-                snprintf(reply, sizeof(reply), "About time. Here, %d for your trouble.", paid);
+                if (gruff) snprintf(reply, sizeof(reply), "About time. Here, %d for your trouble.", paid);
+                else if (wanted) snprintf(reply, sizeof(reply), "Oh, that's just what I was after! Here, %d, with my thanks.", paid);
+                else if (recovered) snprintf(reply, sizeof(reply), "You found it! I never thought I'd see it again. Here, %d, with all my thanks.", paid);
+                else snprintf(reply, sizeof(reply), "You did it! Thank you so much. Here, %d, and well earned.", paid);
                 if (paid > 0) mood_you = MOOD_GOOD;   // paid
             }
             build_options();
@@ -660,7 +801,7 @@ int talk_choose(int index) {
 /* Split screen: one player's conversation: who, what was said and asked, what is on offer (session.h). */
 SESSION_STATE(talk,
     SESSION_VAR(person) SESSION_VAR(reply) SESSION_VAR(shown) SESSION_VAR(shown_count)
-    SESSION_VAR(told) SESSION_VAR(told_count) SESSION_VAR(work_pitched) SESSION_VAR(asking_where)
+    SESSION_VAR(told) SESSION_VAR(told_count) SESSION_VAR(tips_told) SESSION_VAR(news_turn) SESSION_VAR(work_pitched) SESSION_VAR(asking_where)
     SESSION_VAR(where) SESSION_VAR(where_count) SESSION_VAR(training) SESSION_VAR(contracts)
     SESSION_VAR(story_ids) SESSION_VAR(story_count) SESSION_VAR(speaker) SESSION_VAR(narration)
     SESSION_VAR(parting) SESSION_VAR(mood_them) SESSION_VAR(mood_you) SESSION_VAR(other_who)

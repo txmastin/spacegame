@@ -93,6 +93,7 @@ static HomeAct update_chest(const InputState* input) {
 static Icon item_icon(const BagItem* it) {
     return it->kind == BAG_WEAPON ? icon_for_weapon(it->type)
          : it->kind == BAG_ARMOR  ? icon_for_armor(it->type)
+         : it->kind == BAG_KIT    ? ICON_CHEST
          : salvage_def((Salvage)it->type)->tier >= 4 ? ICON_GEAR_BOX : ICON_GEARS;
 }
 
@@ -115,8 +116,8 @@ static void draw_chest(SDL_Renderer* r, TTF_Font* font) {
         if (tab == 1 && in_use(it)) {
             snprintf(tails[n], sizeof(tails[n]), "in use");
             colors[n] = (SDL_Color){ 120, 135, 145, 255 };
-        } else if (it->kind == BAG_SALVAGE) {
-            snprintf(tails[n], sizeof(tails[n]), "salvage");
+        } else if (it->kind == BAG_SALVAGE || it->kind == BAG_KIT) {
+            snprintf(tails[n], sizeof(tails[n]), it->kind == BAG_KIT ? "kit" : "salvage");
             colors[n] = (SDL_Color){ 120, 135, 145, 255 };
         } else {
             snprintf(tails[n], sizeof(tails[n]), "%s", grade_name((Grade)it->grade));

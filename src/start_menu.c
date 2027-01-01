@@ -27,7 +27,6 @@
 typedef enum { VIEW_TITLE, VIEW_LIST, VIEW_NAME, VIEW_LOOK, VIEW_DELETE,
                VIEW_ONLINE, VIEW_HOST, VIEW_JOIN, VIEW_EDIT, VIEW_PICK } View;
 
-#define LOOK_CHOICES 5
 
 static View     view = VIEW_TITLE;
 static SaveInfo saves[SAVE_SLOTS];
@@ -37,8 +36,8 @@ static int      cursor = 0;
 static int      chosen_slot = 0;
 static char     name[NAME_MAX_LEN + 1];
 static int      name_suggested = 0;     // still the suggestion: typing replaces it
-static Appearance looks[LOOK_CHOICES];  // the people on offer
-static int      look_cursor = 0;
+static Appearance made;                 // the character being made
+static int      look_cursor = 0;        // its row (CC_*)
 
 // What raw events asked for this frame.
 static int typed_enter = 0, typed_escape = 0, want_delete = 0, want_reroll = 0;
@@ -135,16 +134,125 @@ static void refresh(void) {
     if (cursor >= row_count) cursor = row_count - 1;
 }
 
-// Five people made up at random, each in a different uniform.
-static void roll_looks(void) {
-    for (int i = 0; i < LOOK_CHOICES; i++) {
-        for (int tries = 0; tries < 20; tries++) {
-            looks[i] = appearance_random((unsigned)rand());
-            int clash = 0;
-            for (int j = 0; j < i; j++) if (looks[j].body == looks[i].body) clash = 1;
-            if (!clash) break;
+/* ---- making a character ----
+
+   One person, built a part at a time: their species, then (for a human) the
+   head (its hair, or whatever is on it, comes with it), the skin, the hair's
+   colour, the clothes (a uniform) and the clothes' colour. Left / Right turns
+   through each; Randomize deals someone as the game makes up its crowds. */
+
+enum { CC_KIND, CC_HEAD, CC_SKIN, CC_HAIR, CC_BODY, CC_OUTFIT, CC_RANDOM, CC_BEGIN, CC_ROWS };
+
+static const Look HUMANS[] = {
+    LOOK_PILOT, LOOK_ADMIRAL, LOOK_BOTANIST, LOOK_CADET, LOOK_CAPTAIN, LOOK_COOK,
+    LOOK_ENGINEER, LOOK_MECHANIC, LOOK_MEDIC, LOOK_SCIENTIST, LOOK_SECURITY, LOOK_SPACEWALKER,
+};
+#define HUMAN_COUNT ((int)(sizeof(HUMANS) / sizeof(HUMANS[0])))
+// Clothes: any of the crew's, the aliens' too; only the android's is its own.
+static const Look BODIES[] = {
+    LOOK_PILOT, LOOK_ADMIRAL, LOOK_BOTANIST, LOOK_CADET, LOOK_CAPTAIN, LOOK_COOK,
+    LOOK_ENGINEER, LOOK_MECHANIC, LOOK_MEDIC, LOOK_SCIENTIST, LOOK_SECURITY, LOOK_SPACEWALKER,
+    LOOK_ALIEN_BLUE, LOOK_ALIEN_GREEN,
+};
+#define BODY_COUNT ((int)(sizeof(BODIES) / sizeof(BODIES[0])))
+static int body_index(int look) {
+    for (int i = 0; i < BODY_COUNT; i++) if ((int)BODIES[i] == look) return i;
+    return 0;
+}
+static const Look KINDS[] = { LOOK_PILOT, LOOK_ALIEN_BLUE, LOOK_ALIEN_GREEN, LOOK_ANDROID };
+#define KIND_COUNT 4
+
+// A colour: the art's own (0), or one of DYES turns round the wheel.
+#define DYES 10
+static unsigned char dye_hue(int k) { return (unsigned char)(k * 256 / (DYES + 1)); }
+static int hue_dye(unsigned char hue) {
+    if (!hue) return 0;
+    int k = (hue * (DYES + 1) + 128) / 256;
+    return k < 1 ? 1 : k > DYES ? DYES : k;
+}
+static Appearance last_human;   // what a human looked like, for turning back from an alien
+
+static int human_index(int look) {
+    for (int i = 0; i < HUMAN_COUNT; i++) if ((int)HUMANS[i] == look) return i;
+    return 0;
+}
+static int kind_of(const Appearance* a) {   // the head says
+    for (int k = 1; k < KIND_COUNT; k++) if ((int)KINDS[k] == a->head) return k;
+    return 0;
+}
+
+static void randomize_look(void) {
+    made = appearance_random((unsigned)rand());
+    if (look_is_human((Look)made.head)) last_human = made;
+}
+
+// Row `row` turned one step (`dir` -1 or 1).
+static void turn_row(int row, int dir) {
+    int human = look_is_human((Look)made.head);
+    switch (row) {
+        case CC_KIND: {   // the head changes; the clothes stay, but for the android's own
+            int k = (kind_of(&made) + dir + KIND_COUNT) % KIND_COUNT;
+            if (human) last_human = made;
+            int body = made.body == LOOK_ANDROID ? last_human.body : made.body;
+            unsigned char hue = made.outfit_hue;
+            if (k == 0) made = last_human;
+            else made = appearance_plain(KINDS[k]);
+            if (KINDS[k] != LOOK_ANDROID) made.body = (unsigned char)body;
+            made.outfit_hue = hue;
+            break;
         }
+        case CC_HEAD:
+            if (human) made.head = (unsigned char)HUMANS[(human_index(made.head) + dir + HUMAN_COUNT) % HUMAN_COUNT];
+            break;
+        case CC_SKIN:
+            if (human) made.skin = (unsigned char)((made.skin + dir + SKIN_TONES + 1) % (SKIN_TONES + 1));
+            break;
+        case CC_HAIR:
+            if (human) {   // as drawn, silver, then the dyes
+                int k = made.flags & APPEAR_SILVER_HAIR ? 1 : made.hair_hue ? 1 + hue_dye(made.hair_hue) : 0;
+                k = (k + dir + DYES + 2) % (DYES + 2);
+                made.flags = (unsigned char)(k == 1 ? made.flags | APPEAR_SILVER_HAIR : made.flags & ~APPEAR_SILVER_HAIR);
+                made.hair_hue = k >= 2 ? dye_hue(k - 1) : 0;
+            }
+            break;
+        case CC_BODY:
+            if (made.body != LOOK_ANDROID) made.body = (unsigned char)BODIES[(body_index(made.body) + dir + BODY_COUNT) % BODY_COUNT];
+            break;
+        case CC_OUTFIT: {
+            int k = (hue_dye(made.outfit_hue) + dir + DYES + 1) % (DYES + 1);
+            made.outfit_hue = k ? dye_hue(k) : 0;
+            break;
+        }
+        default: break;
     }
+    if (look_is_human((Look)made.head)) last_human = made;
+}
+
+// What row `row` shows (a number: which of how many), and whether it means anything for this character.
+static int row_text(int row, char* out, size_t n) {
+    int human = look_is_human((Look)made.head);
+    int at = 0, of = 0;
+    switch (row) {
+        case CC_KIND:   at = kind_of(&made); of = KIND_COUNT; break;
+        case CC_HEAD:   at = human_index(made.head); of = HUMAN_COUNT; break;
+        case CC_SKIN:   at = made.skin <= SKIN_TONES ? made.skin : 0; of = SKIN_TONES + 1; break;
+        case CC_HAIR:   // as drawn, silver, then the dyes
+            at = made.flags & APPEAR_SILVER_HAIR ? 1 : made.hair_hue ? 1 + hue_dye(made.hair_hue) : 0;
+            of = DYES + 2;
+            break;
+        case CC_BODY:   at = body_index(made.body); of = BODY_COUNT; break;
+        case CC_OUTFIT: at = hue_dye(made.outfit_hue); of = DYES + 1; break;
+        default: out[0] = 0; return 1;
+    }
+    int live = human || row == CC_KIND || row == CC_OUTFIT || (row == CC_BODY && made.body != LOOK_ANDROID);
+    if (live) snprintf(out, n, "%d / %d", at + 1, of);
+    else      snprintf(out, n, "-");
+    return live;
+}
+
+static void roll_looks(void) {   // a new character: someone at random to start from
+    last_human = appearance_random_in((unsigned)rand(), LOOK_PILOT);
+    randomize_look();
     look_cursor = 0;
 }
 
@@ -166,7 +274,7 @@ void start_menu_open(void) {
 
 int         start_menu_slot(void) { return chosen_slot; }
 const char* start_menu_name(void) { return name; }
-Appearance  start_menu_look(void) { return looks[look_cursor]; }
+Appearance  start_menu_look(void) { return made; }
 
 static void begin_naming(void) {
     int s = save_free_slot();
@@ -264,12 +372,16 @@ StartChoice start_menu_update(const InputState* input) {
 
         case VIEW_LOOK:
             if (escape) { view = VIEW_NAME; SDL_StartTextInput(); return START_NOTHING; }
-            if (reroll) roll_looks();
-            if (input->menu_left || input->step_x < 0)
-                look_cursor = (look_cursor - 1 + LOOK_CHOICES) % LOOK_CHOICES;
-            if (input->menu_right || input->step_x > 0)
-                look_cursor = (look_cursor + 1) % LOOK_CHOICES;
-            if (enter || input->menu_confirm) { view = VIEW_LIST; return START_NEW; }
+            if (reroll) randomize_look();
+            if (input->menu_up)   look_cursor = (look_cursor - 1 + CC_ROWS) % CC_ROWS;
+            if (input->menu_down) look_cursor = (look_cursor + 1) % CC_ROWS;
+            if (input->menu_left  || input->step_x < 0) turn_row(look_cursor, -1);
+            if (input->menu_right || input->step_x > 0) turn_row(look_cursor, 1);
+            if (enter || input->menu_confirm) {
+                if (look_cursor == CC_BEGIN) { view = VIEW_LIST; return START_NEW; }
+                if (look_cursor == CC_RANDOM) randomize_look();
+                else turn_row(look_cursor, 1);   // a click on a part: its next
+            }
             return START_NOTHING;
 
         case VIEW_ONLINE: {
@@ -565,10 +677,11 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
     if (view == VIEW_TITLE) { draw_title(r, font); return; }
 
     if (view == VIEW_LOOK) {
-        // A panel of five, each standing on a pad; the chosen one walks on the spot.
+        /* The character large on a pad at the left, walking on the spot, and
+           under it the four ways they face; the parts down the right. */
         const SDL_Color white = { 230, 230, 235, 255 }, accent = SKIN_ACCENT,
-                        dim = { 140, 140, 150, 255 };
-        const int slot_w = 260, panel_w = slot_w * LOOK_CHOICES + 80, panel_h = 560;
+                        dim = { 140, 140, 150, 255 }, off = { 95, 95, 105, 255 };
+        const int panel_w = 1240, panel_h = 720;
         int px = (VIEW_WIDTH - panel_w) / 2, py = (VIEW_HEIGHT - panel_h) / 2;
         SDL_Rect panel = { px, py, panel_w, panel_h };
         skin_panel(r, panel, SKIN_CARD, 255);
@@ -576,23 +689,48 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         static char heading[80];
         snprintf(heading, sizeof(heading), "NEW CHARACTER - %s", name);
         draw_text(r, font, heading, px + 40, py + 30, accent, 0);
-        draw_text(r, font, "How do you look?", px + 40, py + 80, white, 0);
 
-        tap_group(look_cursor, TAP_ROW, 1, 1);   // a click picks; a second begins
-        for (int i = 0; i < LOOK_CHOICES; i++) {
-            int cx = px + 40 + i * slot_w + slot_w / 2;
-            int feet = py + 380;
-            int chosen = i == look_cursor;
-            SDL_Rect pad = { cx - 90, feet - 210, 180, 240 };
-            tap_item(pad, i);
-            skin_button(r, pad, chosen ? SKIN_BUTTON_ON : SKIN_BUTTON_NORMAL);
-            // The sprite's tile is TILE_SCREEN wide with the feet on its bottom edge.
-            deck_art_character(r, cx - TILE_SCREEN / 2, feet - TILE_SCREEN, &looks[i],
-                               FACE_DOWN, chosen, (Uint32)i * 173u,
+        // Large: two and a half times a person on the deck, about the feet.
+        SDL_Rect pad = { px + 40, py + 90, 440, 400 };
+        skin_button(r, pad, SKIN_BUTTON_NORMAL);
+        int cx = pad.x + pad.w / 2, feet = pad.y + pad.h - 30;
+        int w1 = 16 * TILE_SCALE, h1 = 32 * TILE_SCALE;
+        deck_art_character_posed(r, cx - TILE_SCREEN / 2, feet - TILE_SCREEN, &made, FACE_DOWN, 1, 0,
+                                 (SDL_Color){ 255, 255, 255, 255 }, 0, w1 * 3 / 2, h1 * 3 / 2);
+        static const Facing ways[4] = { FACE_DOWN, FACE_LEFT, FACE_UP, FACE_RIGHT };
+        for (int i = 0; i < 4; i++) {
+            int wx = pad.x + 55 + i * 110;
+            deck_art_character(r, wx - TILE_SCREEN / 2, py + 640 - TILE_SCREEN, &made, ways[i], 0, 0,
                                (SDL_Color){ 255, 255, 255, 255 });
         }
-        draw_text(r, font, "Left / Right or click: choose   Enter or click again: begin   Tab / X: five others   Esc: back",
-                  px + 40, py + panel_h - 60, dim, 0);
+
+        static const char* const LABELS[CC_ROWS] = { "Species", "Head", "Skin", "Hair colour", "Clothes",
+                                                     "Clothes colour", "Randomize", "Begin" };
+        tap_group(look_cursor, TAP_LIST, 1, 0);
+        int rx = px + 540, rw = panel_w - 580, ry = py + 90, rh = 62;
+        for (int i = 0; i < CC_ROWS; i++) {
+            SDL_Rect row = { rx, ry + i * (rh + 8) + (i >= CC_RANDOM ? 24 : 0), rw, rh };
+            tap_item(row, i);
+            int chosen = i == look_cursor;
+            char value[48];
+            int live = row_text(i, value, sizeof(value));
+            skin_button(r, row, chosen ? SKIN_BUTTON_ON : SKIN_BUTTON_NORMAL);
+            int ty = row.y + (rh - TTF_FontHeight(font)) / 2;
+            if (i >= CC_RANDOM) {
+                int tw = 0, th = 0;
+                TTF_SizeText(font, LABELS[i], &tw, &th);
+                draw_text(r, font, LABELS[i], row.x + rw / 2 - tw / 2, ty, chosen ? accent : white, 0);
+                continue;
+            }
+            draw_text(r, font, LABELS[i], row.x + 24, ty, live ? white : off, 0);
+            char shown[64];
+            snprintf(shown, sizeof(shown), live ? "<  %s  >" : "%s", value);
+            int tw = 0, th = 0;
+            TTF_SizeText(font, shown, &tw, &th);
+            draw_text(r, font, shown, row.x + rw - 24 - tw, ty, live ? (chosen ? accent : white) : off, 0);
+        }
+        draw_text(r, font, "Up / Down: part   Left / Right: change   Tab / X: randomize   Esc: back",
+                  px + 40, py + panel_h - 50, dim, 0);
         return;
     }
 

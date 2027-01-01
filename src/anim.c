@@ -3,6 +3,7 @@
 #include "anim.h"
 #include "damage.h"
 #include "spawn.h"
+#include "difficulty.h"
 #include "arms.h"
 
 #ifndef M_PI
@@ -198,7 +199,8 @@ static int enemy_fleet(const Enemy* enemy) {
 static void enemy_fires(const Enemy* enemy, Projectile projectiles[], Vec3 dir) {
     Projectile* p = spawn_projectile(projectiles, enemy->x, enemy->y, enemy->z, dir,
                                      enemy->vx, enemy->vy, enemy->vz, 1, enemy_fleet(enemy));
-    if (p) p->damage = pirate_rank(enemy->rank)->shot_damage;   // the worse the crew, the harder
+    // The worse the crew, the harder; and the further out, harder again.
+    if (p) p->damage = (int)(pirate_rank(enemy->rank)->shot_damage * pirate_threat_damage(difficulty_level()) + 0.5f);
 }
 
 static float frand01(void) { return (float)(rand() % 10000) / 10000.0f; }

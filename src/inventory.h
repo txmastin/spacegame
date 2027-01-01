@@ -17,5 +17,7 @@ void inventory_set_feet(float x, float y);
 int  inventory_update(const InputState* input, int* changed, int* look);
 void inventory_draw(SDL_Renderer* r, TTF_Font* font);
 const char* inventory_message(void);   // once, then NULL
+// A camp kit used: 1 once, for the station to bed you down where you stand.
+int  inventory_take_camp(void);
 
 #endif

@@ -20,6 +20,7 @@ static int row_is_launch[HANGAR_MAX_ROWS];
 static int row_is_board[HANGAR_MAX_ROWS];
 static int row_is_custom[HANGAR_MAX_ROWS];
 static int row_hull_index[HANGAR_MAX_ROWS];
+static int row_wreck_slot[HANGAR_MAX_ROWS];   // an insurance claim's fleet slot, or -1
 static int last_purchase = -1;
 static int row_aux_index[HANGAR_MAX_ROWS];    // aux slot index, or -1
 static int row_store_index[HANGAR_MAX_ROWS];  // store index, or -1
@@ -109,6 +110,7 @@ static HangarRow* push_row(HangarRowKind kind, int selectable) {
     row_is_custom[row_count]   = 0;
     row_is_fit[row_count]      = 0;
     row_hull_index[row_count]  = -1;
+    row_wreck_slot[row_count]  = -1;
     row_count++;
     return row;
 }
@@ -120,6 +122,13 @@ void hangar_build_loadout(void) {
         HangarRow* header = push_row(HANGAR_ROW_HEADER, 0);
         snprintf(header->label, sizeof(header->label), "NO SHIP");
 
+        if (ship_wreck_count() > 0) {   // insured: the claim is the shipyard's
+            HangarRow* info = push_row(HANGAR_ROW_INFO, 0);
+            if (!info) return;
+            snprintf(info->label, sizeof(info->label), "Claim the insurance at a shipyard");
+            info->icon = ICON_ROCKET;
+            return;
+        }
         HangarRow* claim = push_row(HANGAR_ROW_CLAIM, 1);
         if (!claim) return;
         snprintf(claim->label, sizeof(claim->label), "Claim starter ship");
@@ -167,7 +176,7 @@ void hangar_build_loadout(void) {
     if (!hold) return;
     snprintf(hold->label, sizeof(hold->label), "Hold");
     hold->icon = ICON_BAG;
-    snprintf(hold->value, sizeof(hold->value), "%du (%d cr)", cargo_units(), cargo_value());
+    snprintf(hold->value, sizeof(hold->value), "%d/%du (%d cr)", cargo_units(), ship_hold_capacity(), cargo_value());
 
     // The parts go on in the fitting view, where the hull is laid out.
     HangarRow* fit = push_row(HANGAR_ROW_FIT, 1);
@@ -267,6 +276,24 @@ void hangar_build_shipyard(void) {
         row_hull_index[row_count - 1] = i;
     }
 
+    // Wrecks: yours again for a tenth of what the hull and its parts cost.
+    if (ship_wreck_count() > 0) {
+        HangarRow* ins = push_row(HANGAR_ROW_HEADER, 0);
+        snprintf(ins->label, sizeof(ins->label), "INSURANCE CLAIMS");
+        for (int k = 0; k < ship_wreck_count(); k++) {
+            int slot = ship_wreck_slot(k);
+            int cost = ship_insurance_cost(slot);
+            HangarRow* row = push_row(HANGAR_ROW_CLAIM, 1);
+            if (!row) return;
+            snprintf(row->label, sizeof(row->label), "%s", ship_class_def(world.ships.fleet[slot].ship_class)->name);
+            row->icon = ICON_ROCKET;
+            snprintf(row->value, sizeof(row->value), "%d cr", cost);
+            snprintf(row->status, sizeof(row->status), "wrecked");
+            row->affordable = credits_get() >= cost || ship_fleet_count() == 0;
+            row_wreck_slot[row_count - 1] = slot;
+        }
+    }
+
     HangarRow* owned = push_row(HANGAR_ROW_HEADER, 0);
     snprintf(owned->label, sizeof(owned->label), "FLEET  %d/%d",
              ship_fleet_count(), FLEET_MAX);
@@ -327,6 +354,9 @@ const HangarRow* hangar_get_row(int index) {
     return &rows[index];
 }
 
+static int last_claim_paid = -1;
+int hangar_last_claim_paid(void) { return last_claim_paid; }
+
 HangarAction hangar_activate(int index) {
     if (index < 0 || index >= row_count) return HANGAR_ACTION_NONE;
 
@@ -360,6 +390,12 @@ HangarAction hangar_activate(int index) {
     }
     else if (row_hull_index[index] >= 0) {
         if (shipyard_buy(row_hull_index[index])) action = HANGAR_ACTION_HULL;
+        hangar_build_shipyard();
+        return action;
+    }
+    else if (row_wreck_slot[index] >= 0) {
+        last_claim_paid = ship_insurance_claim(row_wreck_slot[index]);
+        action = last_claim_paid >= 0 ? HANGAR_ACTION_CLAIMED : HANGAR_ACTION_NONE;
         hangar_build_shipyard();
         return action;
     }

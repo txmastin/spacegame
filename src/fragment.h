@@ -30,6 +30,9 @@ int fragments_alive_count(const Fragment fragments[], int count);
 #define PICKUP_FEED_MAX 4
 #define PICKUP_SHOW_MS  2600
 typedef struct { int ore, amount; Uint32 at; int by_drone; } Pickup;
+// A piece turned away, the hold full: said on the HUD for a moment (cockpit.c).
+void fragments_note_hold_full(void);
+int  fragments_hold_full_recently(Uint32 now);
 void fragments_note_pickup(int ore, int amount, int by_drone);
 int  fragments_pickups(Pickup out[PICKUP_FEED_MAX], Uint32 now);   // still showing, newest first
 

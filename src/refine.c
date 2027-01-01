@@ -1,4 +1,5 @@
 #include "refine.h"
+#include "session.h"
 #include "world.h"
 #include "cargo.h"
 #include "ship.h"
@@ -56,10 +57,19 @@ static void work(Refinery* f) {
     if (waiting_in(f) == 0) f->announced = 0;   // just finished: to be told
 }
 
-static void work_ship(void) {
-    double* last = &world.refine.ship_last;
+static int ship_working[SESSION_PLAYERS];   // each player's ship's refiner has ore in hand
+/* Each player's ship refines on its own clock: player 1's is the saved one,
+   the others' start when they join. */
+static double ship_last_other[SESSION_PLAYERS];
+
+void refine_update_ship(int work) {
+    int me = session_current();
+    if (me < 0 || me >= SESSION_PLAYERS) return;
+    double* last = me == 0 ? &world.refine.ship_last : &ship_last_other[me];
+    if (*last <= 0.0) *last = now_minutes();
     int level = ship_is_owned() ? ship_aux_level(AUX_REFINER) : 0;
-    if (level <= 0 || cargo_raw_units() == 0) { *last = now_minutes(); return; }
+    ship_working[me] = level > 0 && cargo_raw_units() > 0;
+    if (!work || !ship_working[me]) { *last = now_minutes(); return; }
     int units = units_due(last) * level;
     for (int o = 0; o < ORE_COUNT && units > 0; o++) {
         int n = cargo_take_raw((OreType)o, units);
@@ -68,9 +78,10 @@ static void work_ship(void) {
     }
 }
 
+int refine_ship_working(int who) { return who >= 0 && who < SESSION_PLAYERS && ship_working[who]; }
+
 void refine_update(void) {
     for (int i = 0; i < world.refine.count; i++) work(&world.refine.at[i]);
-    work_ship();
 }
 
 int refine_waiting(int station, int building) {
@@ -125,9 +136,11 @@ int refine_collect(int station, int building) {
     work(f);
     int n = 0;
     for (int o = 0; o < ORE_COUNT; o++) {
-        cargo_add((OreType)o, f->done[o]);
-        n += f->done[o];
-        f->done[o] = 0;
+        // What the hold has room for; the rest waits here.
+        int take = f->done[o] < cargo_room() ? f->done[o] : cargo_room();
+        cargo_add((OreType)o, take);
+        n += take;
+        f->done[o] = (unsigned short)(f->done[o] - take);
     }
     return n;
 }

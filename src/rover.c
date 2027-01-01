@@ -115,9 +115,13 @@ void rovers_update(Rover rovers[], int count, int active,
             case ROVER_RETURNING: {
                 if (fly_toward(drone, px, py, pz) <= ROVER_DOCK_RADIUS) {
                     if (drone->cargo_amount > 0) {
-                        cargo_add_raw(drone->cargo_ore, drone->cargo_amount);
-                        fragments_note_pickup(drone->cargo_ore, drone->cargo_amount, 1);
-                        drone->cargo_amount = 0;
+                        // What fits; with the hold full it waits, loaded, by the ship.
+                        int take = drone->cargo_amount < cargo_room() ? drone->cargo_amount : cargo_room();
+                        if (take <= 0) { fragments_note_hold_full(); break; }
+                        cargo_add_raw(drone->cargo_ore, take);
+                        fragments_note_pickup(drone->cargo_ore, take, 1);
+                        drone->cargo_amount -= take;
+                        if (drone->cargo_amount > 0) break;
                     }
                     drone->state = ROVER_IDLE;
                 }

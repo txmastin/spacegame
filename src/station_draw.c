@@ -1,5 +1,6 @@
 #include "loot.h"
 #include "station_draw.h"
+#include "rest.h"
 #include "ship_wear.h"
 #include "station_mode.h"
 #include "home.h"
@@ -578,6 +579,8 @@ static void draw_popups(SDL_Renderer* r, TTF_Font* font, float px, float py) {
 }
 
 static int player_in_bed = 0;
+static int player_charged = 0;   // a heavy blow charged: the sprite shakes, just a little
+void station_draw_set_charged(int on) { player_charged = on; }
 void station_draw_player_in_bed(int in_bed) { player_in_bed = in_bed; }
 int  station_draw_player_in_bed_for(int who) { return *(int*)session_var_for(who, &player_in_bed); }
 
@@ -597,7 +600,9 @@ static void draw_others_on_row(SDL_Renderer* r, int y) {
         float ox, oy;
         walker_position(w, &ox, &oy);
         if ((int)(oy + 0.999f) != y) continue;
-        if (others_bed[k]) {
+        if (others_bed[k] == 2) {   // on a bedroll
+            deck_art_sleeper_rough(r, w->x * TILE_SCREEN - cam_x, w->y * TILE_SCREEN - cam_y, &others_look[k]);
+        } else if (others_bed[k]) {
             int n = station_map_decor_nudge(w->x, w->y, DECOR_PROP);
             deck_art_sleeper(r, w->x * TILE_SCREEN - cam_x + NUDGE_X(n) * TILE_SCREEN / 4,
                              w->y * TILE_SCREEN - cam_y + NUDGE_Y(n) * TILE_SCREEN / 4, &others_look[k]);
@@ -685,7 +690,9 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
         draw_foes_on_row(r, y);
         draw_others_on_row(r, y);
         if (player && !player_drawn && py <= (float)y) {
-            if (player_in_bed) {
+            if (player_in_bed == 2) {   // on a camp kit's bedroll
+                deck_art_sleeper_rough(r, player->x * TILE_SCREEN - cam_x, player->y * TILE_SCREEN - cam_y, &world.player.look);
+            } else if (player_in_bed) {
                 // In the bed, wherever it's nudged to, as anyone sleeps.
                 int n = station_map_decor_nudge(player->x, player->y, DECOR_PROP);
                 deck_art_sleeper(r, player->x * TILE_SCREEN - cam_x + NUDGE_X(n) * TILE_SCREEN / 4,
@@ -693,6 +700,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
             } else {
                 int ex, ey, ew, eh;
                 emote_pose(EMOTE_YOU, &ex, &ey, &ew, &eh);
+                if (player_charged) ex += (SDL_GetTicks() / 45) % 2 ? 2 : -2;   // quivering with it
                 deck_art_character_posed(r, (int)(px * TILE_SCREEN) - cam_x + ex, (int)(py * TILE_SCREEN) - cam_y,
                                          &world.player.look, player->facing, player->moving, 0, PLAIN, -ey, ew, eh);
             }
@@ -725,7 +733,7 @@ void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player) {
     } else if (clock_is_night()) {
         SDL_Rect all = { 0, 0, VIEW_WIDTH, VIEW_HEIGHT };
         // Night: down to a deep indigo, so the lights are what you see.
-        SDL_SetRenderDrawColor(r, 8, 4, 34, 175);
+        SDL_SetRenderDrawColor(r, 8, 4, 34, 130);   // dark enough to be night, light enough to see by
         SDL_RenderFillRect(r, &all);
         retro_veil(r);
         retro_scene(RETRO_DECK_NIGHT);
@@ -910,7 +918,7 @@ void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location)
     int health_max = you ? you->health_max : stat_health_max();
     snprintf(hp, sizeof(hp), "%d/%d", health_now, health_max);
     snprintf(cr, sizeof(cr), "%d cr", credits_get());
-    snprintf(hold, sizeof(hold), "%du (%d cr)", cargo_units(), cargo_value());
+    snprintf(hold, sizeof(hold), "%d/%du (%d cr)", cargo_units(), ship_hold_capacity(), cargo_value());
     int x = VIEW_WIDTH < UI_NARROW_BELOW ? STATION_PAD : STATION_COLUMN_X, icon = pitch, gap = 10;
     SDL_Color credit = { 255, 220, 120, 255 };
 
@@ -950,8 +958,14 @@ void station_draw_top_bar(SDL_Renderer* r, TTF_Font* font, const char* location)
     snprintf(right, sizeof(right), "%s    %s", location, when);
     TTF_SizeText(font, right, &tw, &th);
     // A narrow view (split screen) has no room beside the readings: a line under them.
-    if (VIEW_WIDTH < UI_NARROW_BELOW) draw_text(r, font, right, VIEW_WIDTH - STATION_PAD - tw, 40 + pitch + 6, DIM, 0);
-    else draw_text(r, font, right, VIEW_WIDTH - STATION_COLUMN_X - tw, 40, DIM, 0);
+    int rx = VIEW_WIDTH < UI_NARROW_BELOW ? VIEW_WIDTH - STATION_PAD - tw : VIEW_WIDTH - STATION_COLUMN_X - tw;
+    int ry = VIEW_WIDTH < UI_NARROW_BELOW ? 40 + pitch + 6 : 40;
+    draw_text(r, font, right, rx, ry, DIM, 0);
+    if (rest_clock_red()) {   // about to drop where you stand (rest.h): the time in red, over its dim self
+        int ww = 0, wh = 0;
+        TTF_SizeText(font, when, &ww, &wh);
+        draw_text(r, font, when, rx + tw - ww, ry, (SDL_Color){ 235, 70, 60, 255 }, 0);
+    }
 }
 
 void station_draw_prompt(SDL_Renderer* r, TTF_Font* font, const char* text, int y) {
@@ -978,7 +992,7 @@ void station_draw_dim(SDL_Renderer* r) {
    conversation, the signs made for their station, their popups, the sign
    they are reading, whether they are in bed (session.h). */
 SESSION_STATE(station_draw,
-    SESSION_VAR(cam_x) SESSION_VAR(cam_y) SESSION_VAR(cam_held)
+    SESSION_VAR(cam_x) SESSION_VAR(cam_y) SESSION_VAR(cam_held) SESSION_VAR(player_charged)
     SESSION_VAR(lift_target) SESSION_VAR(lift_now)
     SESSION_VAR(signs) SESSION_VAR(sign_count) SESSION_VAR(signs_station) SESSION_VAR(signs_owned)
     SESSION_VAR(popups) SESSION_VAR(popup_count)

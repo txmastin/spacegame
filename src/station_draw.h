@@ -20,6 +20,8 @@
 // hold the camera first.
 void station_draw_world(SDL_Renderer* r, TTF_Font* font, const Walker* player);
 // The player lying in the bed whose tile they're on, as people sleep (1), or up (0).
+// A heavy blow held charged: the player sprite shakes slightly (station_mode.c).
+void station_draw_set_charged(int on);
 void station_draw_player_in_bed(int in_bed);
 /* Split screen: the other players about on this map, drawn with everyone
    (as station_mode has them, before each station_draw_world). */

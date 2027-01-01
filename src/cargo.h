@@ -18,6 +18,8 @@ int  cargo_units(void);          // total units aboard, raw and refined
 int  cargo_refined_units(void);  // refined units across every ore
 
 void cargo_add_raw(OreType ore, int amount);
+// Units the hold has room for yet (ship_hold_capacity less what is in it), never below 0.
+int  cargo_room(void);
 int  cargo_raw(OreType ore);
 int  cargo_take_raw(OreType ore, int amount);
 int  cargo_raw_units(void);
