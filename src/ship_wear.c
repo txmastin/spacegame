@@ -30,6 +30,7 @@ static int count_bits(unsigned m) { int c = 0; while (m) { c += m & 1; m >>= 1; 
 
 // Seat `seat`'s flown ship and its broken panels.
 static Ship* ship_of(int seat, unsigned short** mask) {
+    if (seat < 0 || seat >= SESSION_PLAYERS) return NULL;   // nobody's: decorate mode's ship
     FleetRecord* f = session_var_for(seat, &world.ships);
     ShipDecorRecord* d = session_var_for(seat, &world.ship_decor);
     if (!f || !d || f->active < 0 || f->active >= FLEET_MAX) return NULL;

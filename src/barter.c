@@ -3,6 +3,7 @@
 #include "artifact.h"
 #include "camera.h"
 #include "credits.h"
+#include "food.h"
 #include "gear.h"
 #include "hangar.h"
 #include "icons.h"
@@ -13,6 +14,7 @@
 #include "story.h"
 #include "tap.h"
 #include "ui.h"
+#include "render.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -22,7 +24,7 @@
    across a piece at a time into the deal (`moved`), and back. The lists are
    built from the goods each frame, so the two sides never disagree. */
 
-typedef enum { G_PART, G_AMMO, G_BAG, G_ARTIFACT, G_JEWEL, G_WEAPON, G_ARMOR, G_STORY } GoodKind;
+typedef enum { G_PART, G_AMMO, G_BAG, G_ARTIFACT, G_JEWEL, G_WEAPON, G_ARMOR, G_STORY, G_FOOD } GoodKind;
 
 #define GOODS_MAX 160
 
@@ -51,6 +53,11 @@ static int side = 1, row_at[2] = { 0, 0 }, button = 0, last_side = 1;
 // After a deal: parts bought that could go on now, asked about one at a time.
 #define FIT_QUEUE 16
 static int fit_queue[FIT_QUEUE], fit_count = 0, fit_yes = 1;
+
+/* Leaving with things moved across: confirm the purchase first, yes or no
+   (`leaving`, and which is picked; Esc on it, back to the table). After a deal on the
+   way out, any fitting questions come first, then away. */
+static int leaving = 0, leave_pick = 0, leave_after = 0;
 
 static char message[200];
 static int  has_message = 0;
@@ -97,6 +104,106 @@ static void part_about(PartSpec part, int spare, char* out, int size) {
     }
 }
 
+/* What a part does, a sentence or two, for the outfitter's table. */
+static const char* part_does(PartSpec part) {
+    static const char* const HARD[MODULE_COUNT] = {
+        [MODULE_MINING_LASER] = "Cuts asteroids into ore. Fire it by hand, or let an Auto-Miner work it.",
+        [MODULE_CANNON]       = "Heavy slugs from the magazine. Bigger sizes hit harder.",
+        [MODULE_BEAM_LASER]   = "Short bursts of beam. Needs no ammunition.",
+        [MODULE_AUTOCANNON]   = "A hail of tracer rounds from the magazine.",
+        [MODULE_FLAK]         = "A spread of pellets: strong up close, short range.",
+        [MODULE_RAILGUN]      = "One slug, instantly, through everything in line.",
+        [MODULE_PLASMA]       = "A slow, hot bolt that splashes where it hits.",
+        [MODULE_SPINNER]      = "Spinning slugs that go through a target or two.",
+        [MODULE_WAVE]         = "A slow, wide wave that passes through everything it meets.",
+        [MODULE_ION]          = "A pulse that barely scratches, but stalls a ship.",
+        [MODULE_ARC]          = "Lightning that jumps from ship to ship.",
+        [MODULE_ROCKET_POD]   = "Unguided rockets, bought by the box.",
+        [MODULE_SEEKER]       = "Homing missiles. Fires rockets, bought by the box.",
+        [MODULE_TORPEDO]      = "Slow, heavy and a little guided. Torpedoes are bought by the box.",
+        [MODULE_BOMB_RACK]    = "Lays a mine ahead that goes off near a ship. Bombs are bought by the box.",
+    };
+    static const char* const AUX[AUX_COUNT] = {
+        [AUX_AUTO_MINER]    = "Fires the mining laser for you and extends its reach.",
+        [AUX_ROVER]         = "Drones that reel in ore fragments, so you needn't fly into them.",
+        [AUX_AMMO_FAB]      = "Smelts iron from the hold into cannon rounds.",
+        [AUX_SHIELD]        = "Takes damage before the hull, and recharges on its own.",
+        [AUX_REFINER]       = "Refines raw ore in the hold as you fly.",
+        [AUX_POINT_DEFENSE] = "Shoots down incoming rounds on its own.",
+        [AUX_EMP]           = "Ability: a pulse that stalls every ship near you.",
+        [AUX_CLOAK]         = "Ability: unseen until you fire or it runs out.",
+        [AUX_BLINK]         = "Ability: a short jump straight ahead.",
+        [AUX_SCANNER]       = "Shows hostiles on the HUD and finds hollow asteroids. Always on.",
+        [AUX_DECOY]         = "Ability: a hologram the hostiles shoot at instead of you.",
+        [AUX_CHAFF]         = "Ability: a cloud that throws their aim off.",
+        [AUX_OVERDRIVE]     = "Ability: every gun fires faster for a while.",
+        [AUX_BARRIER]       = "Ability: nothing gets through for a moment.",
+        [AUX_TURRET]        = "A mount for any hardpoint weapon. A passenger aims it; with nobody there, it fires at the nearest hostile.",
+    };
+    switch (part.cls) {
+        case SLOT_HARDPOINT: return part.type < MODULE_COUNT && HARD[part.type] ? HARD[part.type] : "";
+        case SLOT_AUX:       return part.type < AUX_COUNT && AUX[part.type] ? AUX[part.type] : "";
+        case SLOT_POWER:     return "Powers everything fitted. More kW, more parts running at once.";
+        case SLOT_THRUSTER:  return "Drives the ship. A bigger one pushes harder.";
+        case SLOT_COMPUTER:  return "Assisted flight: it holds the ship steady for you. Off, you fly by hand.";
+        default:             return "";
+    }
+}
+
+// The outfitter's picture of a good at work (0: nothing to show), as the shipyard draws its hulls.
+static int preview_of(const Good* g, int* what, int* size) {
+    *size = g->spec.size ? g->spec.size : 1;
+    if (g->kind == G_AMMO) {
+        const StoreItem* it = ship_store_get(g->a);
+        static const int LAUNCHER[ORDNANCE_COUNT] = { MODULE_ROCKET_POD, MODULE_TORPEDO, MODULE_BOMB_RACK };
+        if (it->ordnance >= 0 && it->ordnance < ORDNANCE_COUNT) { *what = PREVIEW_PART(SLOT_HARDPOINT, LAUNCHER[it->ordnance]); return 1; }
+        *what = PREVIEW_CANNON;
+        int big = ship_module_size(MODULE_CANNON);
+        *size = big > 0 ? big : 1;
+        return 1;
+    }
+    if (g->kind != G_PART) return 0;
+    PartSpec p = g->spec;
+    switch (p.cls) {
+        case SLOT_HARDPOINT:
+            *what = p.type == MODULE_CANNON ? PREVIEW_CANNON : p.type == MODULE_BEAM_LASER ? PREVIEW_BEAM_LASER
+                  : p.type == MODULE_MINING_LASER ? PREVIEW_MINING_LASER : PREVIEW_PART(SLOT_HARDPOINT, p.type);
+            return 1;
+        case SLOT_AUX:
+            *what = p.type == AUX_SHIELD ? PREVIEW_SHIELD : p.type == AUX_AUTO_MINER ? PREVIEW_AUTO_MINER
+                  : p.type == AUX_ROVER ? PREVIEW_ROVER : p.type == AUX_REFINER ? PREVIEW_REFINER
+                  : p.type == AUX_AMMO_FAB ? PREVIEW_AMMO_FAB : PREVIEW_PART(SLOT_AUX, p.type);
+            return 1;
+        case SLOT_POWER:    *what = PREVIEW_POWER; return 1;
+        case SLOT_THRUSTER: *what = PREVIEW_THRUSTER; return 1;
+        default:            return 0;
+    }
+}
+
+// Text wrapped to a width, line by line down from y; returns the y under it.
+static int draw_wrapped(SDL_Renderer* r, TTF_Font* font, const char* text, int x, int y, int w, SDL_Color c) {
+    int pitch = TTF_FontHeight(font) + 4;
+    char line[160] = "";
+    const char* p = text;
+    while (*p) {
+        const char* sp = strchr(p, ' ');
+        size_t n = sp ? (size_t)(sp - p) : strlen(p);
+        char tryline[160];
+        snprintf(tryline, sizeof(tryline), "%s%s%.*s", line, line[0] ? " " : "", (int)n, p);
+        if (line[0] && ui_text_width(font, tryline) > w) {
+            draw_text(r, font, line, x, y, c, 0);
+            y += pitch;
+            snprintf(line, sizeof(line), "%.*s", (int)n, p);
+        } else {
+            snprintf(line, sizeof(line), "%s", tryline);
+        }
+        p += n;
+        while (*p == ' ') p++;
+    }
+    if (line[0]) { draw_text(r, font, line, x, y, c, 0); y += pitch; }
+    return y;
+}
+
 static int bag_in_use(const BagItem* it) {
     return (it->kind == BAG_WEAPON && gear_weapon() == (Weapon)it->type && gear_weapon_grade() == (Grade)it->grade) ||
            (it->kind == BAG_ARMOR && gear_armor() == (Armor)it->type && gear_armor_grade() == (Grade)it->grade);
@@ -116,6 +223,38 @@ static void build(void) {
     int district = stock_district();
 
     // Theirs.
+    if (dest == DEST_LOUNGE) {   // the bar: what it pours, and what you carry, bought back at half
+        Food menu[FOOD_COUNT];
+        int n = food_menu(district, menu, FOOD_COUNT);
+        for (int i = 0; i < n; i++) {
+            const FoodDef* d = food_def(menu[i]);
+            Good* g = add(G_FOOD, 0);
+            if (!g) break;
+            g->a = menu[i];
+            snprintf(g->name, sizeof(g->name), "%s", d->name);
+            g->price = d->price;
+            g->have = -1;
+            g->icon = d->drink ? ICON_POTION : ICON_DISH;
+            char effect[48];
+            food_effect_text(menu[i], effect, sizeof(effect));
+            snprintf(g->about, sizeof(g->about), "%s  %s", effect, d->blurb);
+        }
+        for (int f = 0; f < FOOD_COUNT; f++) {
+            if (food_carried((Food)f) <= 0) continue;
+            const FoodDef* d = food_def((Food)f);
+            Good* g = add(G_FOOD, 1);
+            if (!g) break;
+            g->a = f;
+            snprintf(g->name, sizeof(g->name), "%s", d->name);
+            g->price = d->price / 2;
+            g->have = food_carried((Food)f);
+            g->icon = d->drink ? ICON_POTION : ICON_DISH;
+            char effect[48];
+            food_effect_text((Food)f, effect, sizeof(effect));
+            snprintf(g->about, sizeof(g->about), "%s  They pay half.", effect);
+        }
+        return;
+    }
     if (dest == DEST_OUTFITTER) {
         for (int i = 0; i < ship_store_count(); i++) {
             const StoreItem* it = ship_store_get(i);
@@ -269,6 +408,7 @@ void barter_open(StationDest d, int b) {
     row_at[0] = row_at[1] = 0;
     button = 0;
     fit_count = 0;
+    leaving = leave_after = 0;
     build();
 }
 
@@ -345,6 +485,9 @@ static int move_over(Good* g, int whole) {
         case G_AMMO:
             if (g->moved >= ammo_loads(g)) { say("The magazines are full."); return 0; }
             break;
+        case G_FOOD:
+            if (food_carried((Food)g->a) + g->moved >= FOOD_CARRY_MAX) { say("You can't carry any more of that."); return 0; }
+            break;
         case G_WEAPON:
         case G_ARMOR:
             if (g->moved == 0 && bag_find(g->kind == G_WEAPON ? BAG_WEAPON : BAG_ARMOR, g->a, GRADE_STANDARD) < 0 &&
@@ -385,6 +528,10 @@ static void deal(void) {
             case G_ARTIFACT:
                 artifact_sell(g->a, station, building);   // pays as it goes
                 break;
+            case G_FOOD:
+                for (int n = 0; n < g->moved; n++)
+                    if (food_take((Food)g->a)) credits_add(g->price);
+                break;
             default: break;
         }
     }
@@ -414,6 +561,9 @@ static void deal(void) {
             }
             case G_JEWEL:
                 gear_buy_jewel((Jewel)g->a);
+                break;
+            case G_FOOD:
+                for (int n = 0; n < g->moved; n++) food_buy((Food)g->a);
                 break;
             case G_ARTIFACT:
                 artifact_buy(g->a);
@@ -480,12 +630,27 @@ BarterAct barter_update(const InputState* input) {
             fit_count--;
             fit_yes = 1;
             barter_refresh();
+            if (fit_count == 0 && leave_after) { leave_after = 0; return BARTER_DEAL_CLOSE; }
             return BARTER_DEAL;
         }
         return BARTER_NONE;
     }
 
-    if (input->menu_cancel) return BARTER_CLOSE;
+    if (leaving) {
+        if (input->menu_jump >= 601 && input->menu_jump <= 602) leave_pick = input->menu_jump - 601;
+        if (input->menu_up || input->menu_down || input->menu_left || input->menu_right) leave_pick = !leave_pick;
+        if (input->menu_cancel) { leaving = 0; return BARTER_NONE; }
+        if (!input->menu_confirm) return BARTER_NONE;
+        leaving = 0;
+        if (leave_pick == 1) return BARTER_CLOSE;   // no: away without it
+        deal();
+        if (anything_moved()) return BARTER_NONE;   // it didn't go through: they said why
+        if (fit_count > 0) { leave_after = 1; return BARTER_DEAL; }
+        return BARTER_DEAL_CLOSE;
+    }
+    // Walking away with things on the table: asked first.
+    #define WALK_AWAY() do { if (anything_moved()) { leaving = 1; leave_pick = 0; return BARTER_NONE; } return BARTER_CLOSE; } while (0)
+    if (input->menu_cancel) WALK_AWAY();
 
     Row rows[2][ROWS_MAX];
     int count[2] = { rows_of(0, rows[0]), rows_of(1, rows[1]) };
@@ -523,7 +688,7 @@ BarterAct barter_update(const InputState* input) {
 
     if (!input->menu_confirm) return BARTER_NONE;
     if (side == 2) {
-        if (button == BUTTON_LEAVE) return BARTER_CLOSE;
+        if (button == BUTTON_LEAVE) WALK_AWAY();
         if (button == BUTTON_FIT)   return BARTER_FIT;
         int before = anything_moved();
         deal();
@@ -610,7 +775,11 @@ void barter_draw(SDL_Renderer* r, TTF_Font* font, const char* title) {
     snprintf(line, sizeof(line), "Your credits: %d cr", credits_get());
     text_right(r, font, line, panel.x + panel.w - 30, panel.y + 24, GOLD);
 
-    int col_w = narrow ? panel.w - 30 * 2 : (panel.w - 30 * 2 - 40) / 2;
+    /* The outfitter, on the whole width: a column on the right for the
+       chosen part at work, and what it does. */
+    int show_part = dest == DEST_OUTFITTER && !narrow;
+    int part_w = show_part ? 380 : 0;
+    int col_w = narrow ? panel.w - 30 * 2 : (panel.w - 30 * 2 - 40 - (show_part ? part_w + 40 : 0)) / 2;
     SDL_Rect left  = { panel.x + 30, panel.y + 24 + pitch * 2, col_w, 0 };
     SDL_Rect right = { narrow ? left.x : left.x + col_w + 40, left.y, col_w, 0 };
     if (narrow) {
@@ -649,8 +818,30 @@ void barter_draw(SDL_Renderer* r, TTF_Font* font, const char* title) {
 
     // What the chosen thing is.
     int y = about_y;
-    const Row* at = side == 0 && n > 0 ? &rows[row_at[0]] : side == 1 && m > 0 ? &theirs[row_at[1]] : NULL;
-    if (at) draw_text(r, font, goods[at->good].about, panel.x + 30, y, DIM, 0);
+    int chosen_side = side == 2 ? last_side : side;
+    const Row* at = chosen_side == 0 && n > 0 ? &rows[row_at[0]] : chosen_side == 1 && m > 0 ? &theirs[row_at[1]] : NULL;
+    if (at && side != 2 && !show_part) draw_text(r, font, goods[at->good].about, panel.x + 30, y, DIM, 0);
+    if (show_part && at) {
+        const Good* g = &goods[at->good];
+        int px = right.x + col_w + 40, py = left.y - pitch;
+        int what, size;
+        if (preview_of(g, &what, &size)) {
+            int side_px = part_w;
+            if (side_px > about_y - 140 - py) side_px = about_y - 140 - py;
+            if (side_px >= 160) {
+                SDL_Rect frame = { px, py, side_px, side_px };
+                skin_panel(r, frame, SKIN_FRAME, 255);
+                SDL_Rect box = { frame.x + 8, frame.y + 8, frame.w - 16, frame.h - 16 };
+                draw_ship_preview(r, box, ship_is_owned() ? ship_look_of(ship_get()) : SHIP_CLASS_SCOUT,
+                                  (ShipPreview)what, size, SDL_GetTicks());
+                py += side_px + 16;
+            }
+        }
+        draw_text(r, font, g->name, px, py, WHITE, 0);
+        py += pitch;
+        if (g->kind == G_PART) py = draw_wrapped(r, font, part_does(g->spec), px, py, part_w, DIM);
+        draw_wrapped(r, font, g->about, px, py + 6, part_w, DIM);
+    }
 
     // The deal as it stands.
     y = total_y;
@@ -682,10 +873,25 @@ void barter_draw(SDL_Renderer* r, TTF_Font* font, const char* title) {
         bx += w + 24;
     }
     draw_text(r, font, narrow ? "Enter: move   Shift: whole stack   Left/Right: sides"
-                              : "Enter: move one across (Shift: the whole stack)   Left/Right: sides   Down: the buttons   Esc: leave, no deal",
+                              : "Enter: move one across (Shift: the whole stack)   Left/Right: sides   Down: the buttons   Esc: leave",
               panel.x + 30, keys_y, DIM, 0);
 
     if (fit_count > 0) draw_install_prompt(r, font, ship_store_get(fit_queue[0])->name, fit_yes);
+    if (leaving) {
+        const char* q = "Confirm purchase?";
+        const char* opts[2] = { "Yes", "No" };
+        int w = ui_text_width(font, q) + 160, h = pitch * 3 + 50;
+        SDL_Rect box = { panel.x + (panel.w - w) / 2, panel.y + (panel.h - h) / 2, w, h };
+        skin_panel(r, box, SKIN_CARD, 255);
+        draw_text(r, font, q, box.x + 40, box.y + 20, SKIN_ACCENT, 0);
+        tap_group(600 + leave_pick, TAP_FREE, 1, 0);
+        for (int k = 0; k < 2; k++) {
+            SDL_Rect row = { box.x + 24, box.y + 20 + pitch * (k + 1) + 6, w - 48, pitch };
+            tap_item(row, 600 + k);
+            if (k == leave_pick) skin_row(r, row);
+            draw_text(r, font, opts[k], row.x + 16, row.y + 6, k == leave_pick ? WHITE : DIM, 0);
+        }
+    }
 }
 
 /* Split screen: one player's deal at a counter: the goods on the table, the cursor, the fitting queue (session.h). */
@@ -693,4 +899,4 @@ SESSION_STATE(barter,
     SESSION_VAR(goods) SESSION_VAR(good_count) SESSION_VAR(dest) SESSION_VAR(building)
     SESSION_VAR(side) SESSION_VAR(row_at) SESSION_VAR(button) SESSION_VAR(last_side)
     SESSION_VAR(fit_queue) SESSION_VAR(fit_count) SESSION_VAR(fit_yes) SESSION_VAR(message)
-    SESSION_VAR(has_message) SESSION_VAR(shown_side))
+    SESSION_VAR(has_message) SESSION_VAR(shown_side) SESSION_VAR(leaving) SESSION_VAR(leave_pick) SESSION_VAR(leave_after))

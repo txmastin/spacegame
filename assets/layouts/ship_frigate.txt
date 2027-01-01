@@ -1,0 +1,72 @@
+# A Frigate's furniture, from decorate mode (F2, Page Up/Down to the ship). Every new one starts with it.
+size 23 46
+prop 11 7 chair_pilot_up 0 0 crate
+prop 10 6 console_wide_on 0 12 crate
+prop 6 7 console_comms_on 0 1 crate
+prop 7 8 chair_crew_up 0 7 crate
+prop 15 7 console_weapons_on 0 3 crate
+prop 15 8 chair_crew_up 0 1 crate
+prop 18 7 console_small 0 0 crate
+wall 5 3 viewport 0 0
+wall 6 3 viewport 0 0
+wall 7 3 viewport 0 0
+wall 8 3 viewport 0 0
+wall 9 3 viewport 0 0
+wall 10 3 viewport 0 0
+wall 11 3 viewport 0 0
+wall 12 3 viewport 0 0
+wall 13 3 viewport 0 0
+wall 14 3 viewport 0 0
+wall 15 3 viewport 0 0
+wall 16 3 viewport 0 0
+wall 17 3 viewport 0 0
+wall 3 7 alarm_beacon 0 0
+wall 19 7 alarm_beacon 0 0
+prop 4 14 nightstand 0 0 crate
+prop 7 14 nightstand 0 0 crate
+prop 3 15 bed_blue 0 4 crate
+prop 8 15 bed_amber 0 4 crate
+decal 5 15 rug_round 0 4
+prop 3 18 locker_grey 0 0 crate
+wall 8 12 poster_planet 0 0
+prop 14 14 fridge 0 0 crate
+prop 15 14 stove_cooking 0 0 crate
+prop 16 14 kitchen_counter 0 0 crate
+prop 18 14 sink_clean 0 0 crate
+prop 19 14 coffee_brew 0 0 crate
+top 16 14 mug 0 0
+prop 16 17 table_mess 0 8 crate
+prop 19 18 trash_bin 0 0 crate
+wall 19 12 poster_safety 0 0
+prop 3 23 crate_long 0 8 crate
+prop 6 23 crate_large 0 8 crate
+decal 3 26 oil_stain 0 0
+wall 7 20 sign_deck_3 0 0
+wall 8 20 sign_hazard 0 0
+prop 18 22 med_cabinet 0 0 crate
+prop 14 23 med_bed 0 4 crate
+prop 15 23 iv_stand 0 8 crate
+prop 16 23 med_bed 0 4 crate
+prop 18 26 surgery_table 0 10 crate
+prop 3 30 weapon_rack 0 0 crate
+prop 5 30 weapon_rack 0 0 crate
+prop 7 30 eva_suit 0 0 crate
+prop 8 30 suit_locker 0 0 crate
+decal 4 33 warning_strip 0 12
+wall 8 28 sign_hazard 0 0
+prop 14 30 server_rack 0 0 crate
+prop 15 30 server_rack 0 0 crate
+prop 16 30 console_science 0 0 crate
+prop 18 30 server_rack 0 0 crate
+prop 19 30 server_rack 0 0 crate
+decal 16 33 cable_floor 0 0
+wall 14 28 sign_deck_3 0 0
+prop 4 39 reactor_core 0 15 crate
+prop 15 40 water_tank 0 9 crate
+prop 17 38 generator_on 0 0 crate
+prop 11 42 valve_wheel 0 12 crate
+prop 16 42 pipe_leak 0 13 crate
+decal 11 38 warning_strip 0 12
+decal 17 41 oil_stain 0 0
+decal 6 41 cable_floor 0 5
+wall 9 36 sign_hazard 0 0

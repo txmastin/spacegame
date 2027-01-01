@@ -1,0 +1,15 @@
+# A Scout's furniture, from decorate mode (F2, Page Up/Down to the ship). Every new one starts with it.
+size 11 18
+prop 5 5 console_nav_on 0 2 crate
+prop 3 6 console_small 0 0 crate
+prop 3 7 chair_crew_up 0 0 crate
+prop 7 9 suit_locker 0 11 crate
+prop 7 12 food_dispenser 0 11 crate
+prop 7 13 nightstand 0 12 crate
+prop 6 14 bed_blue 0 0 crate
+prop 7 14 coffee_machine 0 0 crate
+wall 3 3 viewport 0 0
+wall 4 3 viewport 0 0
+wall 5 3 viewport 0 0
+wall 6 3 viewport 0 0
+wall 7 3 viewport 0 0

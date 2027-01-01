@@ -1,0 +1,27 @@
+# A Support ship's furniture, from decorate mode (F2, Page Up/Down to the ship). Every new one starts with it.
+size 13 31
+prop 6 6 chair_pilot_up 0 0 crate
+prop 7 6 chair_crew_up 0 0 crate
+prop 6 5 console_nav_on 0 2 crate
+prop 4 7 console_alarm 0 4 crate
+prop 5 9 chair_crew_up 0 10 crate
+wall 5 3 viewport 0 0
+wall 6 3 viewport 0 0
+wall 7 3 viewport 0 0
+wall 8 5 alarm_beacon 0 0
+wall 4 11 intercom 0 1
+prop 5 14 nightstand 0 10 crate
+prop 8 14 nightstand 0 11 crate
+prop 3 15 bed_blue 0 9 crate
+prop 9 15 bed_amber 0 8 crate
+decal 5 15 rug_round 0 15
+decal 8 15 rug_round 0 14
+prop 7 18 coffee_machine 0 3 crate
+prop 8 18 wardrobe 0 8 crate
+decal 8 19 rug_round 0 13
+prop 9 20 guitar 0 12 crate
+prop 8 25 steam_vent 0 2 crate
+wall 4 22 fuse_box 0 0
+wall 8 22 fuse_box 0 2
+decal 6 24 warning_strip 0 12
+decal 5 26 cable_floor 0 0

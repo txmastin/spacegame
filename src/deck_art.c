@@ -110,6 +110,8 @@ static Art* art(const char* fmt, ...) {
     return art_in(palette, rel);
 }
 
+static int in_flight = 0;   // deck_art_set_in_flight
+
 /* The art turned to `orient`, frame by frame for an animation strip of
    `frames`, with its size in art pixels. */
 static SDL_Texture* oriented(Art* a, int frames, int orient, int* w, int* h) {
@@ -1047,6 +1049,12 @@ void deck_art_marks(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, 
             tram_lights(r, x, y, cam_x, cam_y);
 
             int w = station_map_wall_prop(x, y);
+            if (in_flight) {   // a ship's star windows: the stars go by only out flying
+                static int still = -1, moving = -1;
+                if (still < 0) { still = decor_find("viewport"); moving = decor_find("viewport_stars"); }
+                if (in_flight == 2 && w == still && moving > 0) w = moving;
+                else if (in_flight == 1 && w == moving && still > 0) w = still;
+            }
             p = decor_prop(w);
             if (p && w != PROP_COVERED) {
                 int n = station_map_decor_nudge(x, y, DECOR_WALL);
@@ -1060,6 +1068,8 @@ void deck_art_marks(SDL_Renderer* r, int x0, int y0, int x1, int y1, int cam_x, 
 }
 
 /* ---- furniture ---- */
+
+void deck_art_set_in_flight(int on) { in_flight = on; }
 
 #define PROP_NAMES_MAX 8
 typedef struct { const char* names[PROP_NAMES_MAX]; int count; } PropSet;

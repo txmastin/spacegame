@@ -437,7 +437,7 @@ int online_host_open(int port, const char* code) {
     snprintf(host_code, sizeof(host_code), "%s", code);
     memset(lines, 0, sizeof(lines));
     make_masks();
-    SDL_Log("online: open on port %d, code %s", port, host_code);
+    SDL_Log("online: open on port %d, %s", port, host_code[0] ? "with a password" : "no password");
     return 1;
 }
 
@@ -469,9 +469,9 @@ static Line* line_of_seat(int seat) {
     return NULL;
 }
 
-static int same_code(const char* a, const char* b) {
-    for (; *a && *b; a++, b++) if (toupper((unsigned char)*a) != toupper((unsigned char)*b)) return 0;
-    return *a == *b;
+// The password as the host set it, exactly; with none set, anyone's in.
+static int same_code(const char* given, const char* host) {
+    return !host[0] || !strcmp(given, host);
 }
 
 static void refuse(Line* l, const char* why) {
@@ -589,7 +589,7 @@ void online_host_frame(void) {
                 h.code[sizeof(h.code) - 1] = 0;
                 if (memcmp(h.magic, "KBONLINE", 8) != 0 || h.proto != PROTO) { refuse(l, "That isn't this version of the game."); break; }
                 if (h.build != build_print()) { refuse(l, "Your game's files differ from the host's: update to the same version."); break; }
-                if (!same_code(h.code, host_code)) { refuse(l, "Wrong code."); break; }
+                if (!same_code(h.code, host_code)) { refuse(l, h.code[0] ? "Wrong password." : "This game needs a password."); break; }
                 h.player.name[sizeof(h.player.name) - 1] = 0;
                 l->hello = h;
                 l->state = LINE_ASKING;
@@ -1438,6 +1438,17 @@ void online_guest_frame(void) {
     if (!line || join_state == ONLINE_OFF || join_state == ONLINE_FAILED) return;
     net_pump(line);
     if (net_failed(line)) {
+        // Turned away, and the line closed straight after: why, if it came.
+        uint8_t type;
+        const uint8_t* data;
+        size_t len;
+        while (net_next(line, &type, &data, &len)) {
+            if (type != MSG_REFUSE) continue;
+            char why[100];
+            snprintf(why, sizeof(why), "%.*s", (int)(len < 99 ? len : 99), (const char*)data);
+            join_fail(why);
+            return;
+        }
         join_fail(join_state == ONLINE_CONNECTING ? "Couldn't reach the host." : "Lost the host.");
         return;
     }

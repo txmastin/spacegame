@@ -1106,14 +1106,6 @@ static void find_game_folder(void) {
     SDL_free(base);
 }
 
-/* Online: a code for guests to give, easy to read out (no 0/O, 1/I). */
-static void make_code(char* out, size_t size) {
-    static const char LETTERS[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    size_t n = size - 1 < 6 ? size - 1 : 6;
-    for (size_t i = 0; i < n; i++) out[i] = LETTERS[(unsigned)rand() % (sizeof(LETTERS) - 1)];
-    out[n] = 0;
-}
-
 /* Joining someone's game: "Connecting..." until their world has come, or
    why not. Returns 1 when it is here to load; 0 (after showing why) if not. */
 static int wait_for_host(SDL_Renderer* renderer, TTF_Font* font, const char* where) {
@@ -1121,7 +1113,7 @@ static int wait_for_host(SDL_Renderer* renderer, TTF_Font* font, const char* whe
     for (;;) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) return 0;
+            if (e.type == SDL_QUIT) { SDL_PushEvent(&e); return 0; }   // and on to the main loop, which quits
             if (failed_at && (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN)) return 0;
             input_handle_event(&e);
         }
@@ -1215,8 +1207,8 @@ int main(int argc, char** argv) {
     input_init();
     collision_set_rewind(rewind_for);   // online versus: shots judged as the shooter saw them
     /* Online, from the command line for now:
-         --host [port] [code]          open this game to guests
-         --join host[:port] code [n]   join someone's, bringing save slot n (1 on)
+         --host [port] [password]      open this game to guests (no password: anyone)
+         --join host[:port] password [n] join someone's, bringing save slot n (1 on)
          --load n                      straight into save slot n, past the menu */
     int host_port = 0;
     char host_code[16] = "";
@@ -1237,7 +1229,6 @@ int main(int argc, char** argv) {
         }
     }
     if (host_port) {
-        if (!host_code[0]) make_code(host_code, sizeof(host_code));
         if (!online_host_open(host_port, host_code)) SDL_Log("Online: port %d won't open", host_port);
     }
 
@@ -1681,8 +1672,8 @@ int main(int argc, char** argv) {
         if (online_hosting()) {
             // Open to guests: what they need to join, small, bottom right.
             char line[96];
-            snprintf(line, sizeof(line), "Online: port %d  code %s  guests %d", online_host_port(), online_host_code(),
-                     online_host_guests());
+            snprintf(line, sizeof(line), "Online: port %d  %s  guests %d", online_host_port(),
+                     online_host_code()[0] ? "password set" : "no password", online_host_guests());
             int tw = 0, th = 0;
             TTF_SizeText(font, line, &tw, &th);
             draw_text(renderer, font, line, SCREEN_WIDTH - tw - 16, SCREEN_HEIGHT - th - 10, (SDL_Color){ 150, 150, 160, 255 }, 0);
@@ -1712,12 +1703,10 @@ int main(int argc, char** argv) {
                 save_use_slot(start_menu_slot());
                 if (load_world()) {
                     in_menu = 0; seat[0].mode = MODE_STATION; seat[0].riding = -1;
-                    char code[16];
-                    if (online_hosting()) snprintf(code, sizeof(code), "%s", online_host_code());
-                    else make_code(code, sizeof(code));
                     char said[120];
-                    if (online_hosting() || online_host_open(start_menu_host_port(), code))
-                        snprintf(said, sizeof(said), "Open to guests: port %d, join code %s.", online_host_port(), online_host_code());
+                    if (online_hosting() || online_host_open(start_menu_host_port(), start_menu_host_password()))
+                        snprintf(said, sizeof(said), "Open to guests on port %d, %s.", online_host_port(),
+                                 online_host_code()[0] ? "with your password" : "no password");
                     else
                         snprintf(said, sizeof(said), "Port %d won't open: it may be in use. Playing alone.", start_menu_host_port());
                     session_use(0);

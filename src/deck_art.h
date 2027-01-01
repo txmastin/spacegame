@@ -17,6 +17,9 @@
 
 // The floor, wall or wall front of one tile, at its screen corner.
 void deck_art_tile(SDL_Renderer* r, int x, int y, int sx, int sy);
+/* Inside a ship: 1 docked, its star windows still; 2 out flying, the stars
+   going by in them (the animated ones). 0 anywhere else. */
+void deck_art_set_in_flight(int on);
 
 // Furniture whose tile is on `row`, from x0 to x1. Tall pieces reach up
 // into the row above.

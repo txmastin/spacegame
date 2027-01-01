@@ -1,0 +1,97 @@
+# A Dreadnought's furniture, from decorate mode (F2, Page Up/Down to the ship). Every new one starts with it.
+size 25 61
+prop 12 7 chair_pilot_up 0 0 crate
+prop 11 6 console_wide_on 0 12 crate
+prop 5 7 console_science_on 0 0 crate
+prop 8 7 console_comms_on 0 1 crate
+prop 9 8 chair_crew_up 0 7 crate
+prop 15 7 console_weapons_on 0 3 crate
+prop 15 8 chair_crew_up 0 1 crate
+prop 18 7 console_science_on 0 0 crate
+prop 12 10 chair_captain_up 0 0 crate
+prop 5 10 star_map_table 0 0 crate
+prop 18 10 holo_ship 0 0 crate
+wall 6 3 viewport 0 0
+wall 7 3 viewport 0 0
+wall 8 3 viewport 0 0
+wall 9 3 viewport 0 0
+wall 10 3 viewport 0 0
+wall 11 3 viewport 0 0
+wall 12 3 viewport 0 0
+wall 13 3 viewport 0 0
+wall 14 3 viewport 0 0
+wall 15 3 viewport 0 0
+wall 16 3 viewport 0 0
+wall 17 3 viewport 0 0
+wall 18 3 viewport 0 0
+wall 3 9 alarm_beacon 0 0
+wall 21 9 alarm_beacon 0 0
+prop 3 17 bunk_stack 0 4 crate
+prop 5 17 bunk_stack 0 4 crate
+prop 7 17 bunk_stack 0 4 crate
+prop 9 17 bunk_stack 0 4 crate
+prop 3 21 locker_grey 0 0 crate
+prop 5 21 locker_grey 0 0 crate
+decal 5 19 rug_round 0 4
+wall 6 14 poster_ship 0 0
+prop 16 16 nightstand 0 10 crate
+prop 19 16 nightstand 0 11 crate
+prop 17 17 bed_double 0 4 crate
+decal 17 19 rug_round 0 4
+prop 21 16 plant_pot 0 0 crate
+prop 20 20 wardrobe 0 8 crate
+prop 21 18 desk_small 0 0 crate
+wall 19 14 poster_planet 0 0
+prop 3 25 fridge 0 0 crate
+prop 4 25 stove_cooking 0 0 crate
+prop 5 25 kitchen_counter 0 0 crate
+prop 7 25 sink_clean 0 0 crate
+prop 8 25 coffee_brew 0 0 crate
+top 5 25 mug 0 0
+prop 5 28 table_mess 0 8 crate
+prop 3 30 trash_bin 0 0 crate
+wall 3 23 poster_safety 0 0
+prop 20 25 med_cabinet 0 0 crate
+prop 17 26 med_bed 0 4 crate
+prop 18 26 iv_stand 0 8 crate
+prop 19 26 med_bed 0 4 crate
+prop 18 29 surgery_table 0 10 crate
+prop 15 25 sink_clean 0 0 crate
+prop 3 34 lab_bench 0 0 crate
+prop 6 34 centrifuge_spin 0 0 crate
+prop 8 34 console_science 0 0 crate
+prop 5 37 holo_table 0 8 crate
+decal 3 38 oil_stain 0 0
+wall 5 32 screen_graph 0 0
+prop 16 34 weapon_rack 0 0 crate
+prop 18 34 eva_suit 0 0 crate
+prop 19 34 weapon_rack 0 0 crate
+prop 21 34 suit_locker 0 0 crate
+prop 20 38 crate_blue 0 8 crate
+decal 17 37 warning_strip 0 12
+wall 21 32 sign_hazard 0 0
+prop 3 44 crate_long 0 8 crate
+prop 6 44 crate_large 0 8 crate
+prop 3 47 crate_stack 0 0 crate
+prop 8 44 crate_blue 0 8 crate
+decal 5 47 oil_stain 0 0
+wall 8 41 sign_deck_3 0 0
+wall 9 41 sign_hazard 0 0
+prop 15 43 server_rack 0 0 crate
+prop 16 43 server_rack 0 0 crate
+prop 17 43 console_science 0 0 crate
+prop 19 43 server_rack 0 0 crate
+prop 20 43 server_rack 0 0 crate
+prop 21 43 server_rack 0 0 crate
+decal 17 46 cable_floor 0 0
+wall 15 41 sign_deck_3 0 0
+prop 4 53 reactor_core 0 15 crate
+prop 18 53 reactor_core 0 15 crate
+prop 15 55 water_tank 0 9 crate
+prop 12 57 valve_wheel 0 12 crate
+prop 17 57 pipe_leak 0 13 crate
+decal 12 52 warning_strip 0 12
+decal 16 55 oil_stain 0 0
+decal 6 56 cable_floor 0 5
+wall 10 50 sign_hazard 0 0
+wall 14 50 fuse_box 0 0

@@ -18,7 +18,8 @@ typedef enum {
     BARTER_CLOSE,   // walked away
     BARTER_DEAL,    // a deal went through: save
     BARTER_FIT,     // open the fitting view, then come back here
-    BARTER_STORY    // the story's thing on the shelf: talk to its keeper
+    BARTER_STORY,   // the story's thing on the shelf: talk to its keeper
+    BARTER_DEAL_CLOSE   // a deal went through on the way out: save, and away
 } BarterAct;
 
 void      barter_open(StationDest dest, int building);

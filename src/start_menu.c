@@ -48,14 +48,16 @@ enum { ROW_NEW = -1, ROW_QUIT = -2, ROW_VERSUS = -3, ROW_ONLINE = -4 };
 
 /* ---- online: host or join ----
 
-   Hosting: a port (forwarded on the router), then the character to play.
-   Joining: the host's address and code, then the character to bring. The
-   last ones used are kept in online.txt beside the saves. */
+   Hosting: a port (forwarded on the router), a password if you want one
+   (none: anyone with your address may join), then the character to play.
+   Joining: the host's address and password, then the character to bring.
+   The last ones used are kept in online.txt beside the saves. */
 static int  online_cursor = 0;
 static int  host_port = 27960;
 static char port_text[8] = "27960";
 static char join_address[128] = "";
-static char join_code[16] = "";
+static char join_code[16] = "";         // the host's password, as typed to join
+static char host_password[16] = "";     // yours, hosting ("" none)
 static int  picking_for = 0;            // START_HOST or START_JOIN
 static int  pick_rows[SAVE_SLOTS], pick_count = 0;
 static char* edit_buf = NULL;           // the field being typed into (VIEW_EDIT)
@@ -84,6 +86,7 @@ static void online_load(void) {
         if (!strncmp(line, "port ", 5)) snprintf(port_text, sizeof(port_text), "%.*s", (int)sizeof(port_text) - 1, line + 5);
         else if (!strncmp(line, "address ", 8)) snprintf(join_address, sizeof(join_address), "%.*s", (int)sizeof(join_address) - 1, line + 8);
         else if (!strncmp(line, "code ", 5)) snprintf(join_code, sizeof(join_code), "%.*s", (int)sizeof(join_code) - 1, line + 5);
+        else if (!strncmp(line, "password ", 9)) snprintf(host_password, sizeof(host_password), "%.*s", (int)sizeof(host_password) - 1, line + 9);
     }
     fclose(f);
 }
@@ -91,7 +94,7 @@ static void online_load(void) {
 static void online_save(void) {
     FILE* f = fopen(online_file(), "w");
     if (!f) return;
-    fprintf(f, "port %s\naddress %s\ncode %s\n", port_text, join_address, join_code);
+    fprintf(f, "port %s\naddress %s\ncode %s\npassword %s\n", port_text, join_address, join_code, host_password);
     fclose(f);
 }
 
@@ -117,6 +120,7 @@ static void begin_pick(int purpose) {
 int         start_menu_host_port(void) { return host_port; }
 const char* start_menu_join_address(void) { return join_address; }
 const char* start_menu_join_code(void) { return join_code; }
+const char* start_menu_host_password(void) { return host_password; }
 
 static void refresh(void) {
     save_list(saves);
@@ -277,14 +281,15 @@ StartChoice start_menu_update(const InputState* input) {
             return START_NOTHING;
         }
         case VIEW_HOST: {
-            int n = 3;   // port, start, back
+            int n = 4;   // port, password, start, back
             if (input->menu_up)   online_cursor = (online_cursor - 1 + n) % n;
             if (input->menu_down) online_cursor = (online_cursor + 1) % n;
             if (input->menu_cancel || escape) { view = VIEW_ONLINE; online_cursor = 0; return START_NOTHING; }
             if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
             if (online_cursor == 0) begin_edit(port_text, sizeof(port_text), 1, "Port", VIEW_HOST);
-            else if (online_cursor == 1 && port_ok()) begin_pick(START_HOST);
-            else if (online_cursor == 2) { view = VIEW_ONLINE; online_cursor = 0; }
+            else if (online_cursor == 1) begin_edit(host_password, sizeof(host_password), 0, "Password", VIEW_HOST);
+            else if (online_cursor == 2 && port_ok()) begin_pick(START_HOST);
+            else if (online_cursor == 3) { view = VIEW_ONLINE; online_cursor = 0; }
             return START_NOTHING;
         }
         case VIEW_JOIN: {
@@ -294,7 +299,7 @@ StartChoice start_menu_update(const InputState* input) {
             if (input->menu_cancel || escape) { view = VIEW_ONLINE; online_cursor = 1; return START_NOTHING; }
             if (!input->menu_confirm && !input->interact && !enter) return START_NOTHING;
             if (online_cursor == 0) begin_edit(join_address, sizeof(join_address), 0, "Host's address", VIEW_JOIN);
-            else if (online_cursor == 1) begin_edit(join_code, sizeof(join_code), 0, "Join code", VIEW_JOIN);
+            else if (online_cursor == 1) begin_edit(join_code, sizeof(join_code), 0, "Password", VIEW_JOIN);
             else if (online_cursor == 2 && join_address[0]) begin_pick(START_JOIN);
             else if (online_cursor == 3) { view = VIEW_ONLINE; online_cursor = 1; }
             return START_NOTHING;
@@ -316,7 +321,6 @@ StartChoice start_menu_update(const InputState* input) {
             if (online_cursor >= pick_count) { view = back; online_cursor = 0; return START_NOTHING; }
             chosen_slot = pick_rows[online_cursor];
             host_port = atoi(port_text);
-            for (char* c = join_code; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 'a' + 'A');
             online_save();
             view = VIEW_LIST;
             return (StartChoice)picking_for;
@@ -589,29 +593,27 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
     }
 
     if (view == VIEW_ONLINE) {
-        const char* intro[2] = { "Play with friends over the internet, or on your own network.", "" };
+        const char* intro[1] = { "" };
         const char* row[3] = { "Host a game", "Join a game", "Back" };
-        draw_list_screen(r, font, "PLAY ONLINE", intro, 2, row, 3, online_cursor, "Enter: choose   Esc: back");
+        draw_list_screen(r, font, "PLAY ONLINE", intro, 1, row, 3, online_cursor, "Enter: choose   Esc: back");
         return;
     }
     if (view == VIEW_HOST) {
-        static char port_row[48];
+        static char port_row[48], pw_row[48];
         snprintf(port_row, sizeof(port_row), "Port      %s%s", port_text, port_ok() ? "" : "  (1024 to 65535)");
-        const char* intro[4] = { "Your friends join at your address on this port. Over the internet,",
-                                 "forward it on your router (TCP) to this computer first.",
-                                 "A join code to give them is shown once you are in.", "" };
-        const char* row[3] = { port_row, "Choose a character and open the game", "Back" };
-        draw_list_screen(r, font, "HOST A GAME", intro, 4, row, 3, online_cursor, "Enter: choose or change   Esc: back");
+        snprintf(pw_row, sizeof(pw_row), "Password  %s", host_password[0] ? host_password : "none");
+        const char* intro[1] = { "" };
+        const char* row[4] = { port_row, pw_row, "Choose a character and open the game", "Back" };
+        draw_list_screen(r, font, "HOST A GAME", intro, 1, row, 4, online_cursor, "Enter: choose or change   Esc: back");
         return;
     }
     if (view == VIEW_JOIN) {
         static char a_row[160], c_row[48];
-        snprintf(a_row, sizeof(a_row), "Address   %s", join_address[0] ? join_address : "(type the host's address)");
-        snprintf(c_row, sizeof(c_row), "Code      %s", join_code[0] ? join_code : "(the host's join code)");
-        const char* intro[3] = { "The host's address: an IP, or a name, with :port if it isn't 27960.",
-                                 "The code is shown in the corner of the host's screen.", "" };
+        snprintf(a_row, sizeof(a_row), "Address   %s", join_address[0] ? join_address : "-");
+        snprintf(c_row, sizeof(c_row), "Password  %s", join_code[0] ? join_code : "none");
+        const char* intro[1] = { "" };
         const char* row[4] = { a_row, c_row, "Choose a character and join", "Back" };
-        draw_list_screen(r, font, "JOIN A GAME", intro, 3, row, 4, online_cursor, "Enter: choose or change   Esc: back");
+        draw_list_screen(r, font, "JOIN A GAME", intro, 1, row, 4, online_cursor, "Enter: choose or change   Esc: back");
         return;
     }
     if (view == VIEW_EDIT) {
@@ -621,7 +623,7 @@ void start_menu_draw(SDL_Renderer* r, TTF_Font* font) {
         const char* intro[2] = { edit_label, "" };
         const char* row[1] = { field };
         draw_list_screen(r, font, picking_for == START_HOST || edit_back == VIEW_HOST ? "HOST A GAME" : "JOIN A GAME",
-                         intro, 2, row, 1, -1, "Type it.  Ctrl+V: paste   Backspace: delete   Enter: done");
+                         intro, 2, row, 1, -1, "Ctrl+V: paste   Enter: done");
         return;
     }
     if (view == VIEW_PICK) {

@@ -12,6 +12,7 @@
 #include "technique.h"
 #include "food.h"
 #include "station_draw.h"
+#include "deck_art.h"
 #include "station_map.h"
 #include "station.h"
 #include "people.h"
@@ -308,7 +309,6 @@ static int dev_desk = 0;           // the shop screen is Port Development's liai
 static int dev_desk_person = -1;   // who: people_development_contact
 static int hangar_selected = 0;
 static int shipyard_selected = 0;
-static int bar_selected = 0;
 static int launch_requested = 0;
 
 
@@ -599,7 +599,6 @@ static void open_shop(StationDest dest, int building) {
     if (office_faction(dest) >= 0) board_tab = (MissionFaction)office_faction(dest);
     refresh_panel();
     board_selected = contracts_first_selectable();
-    bar_selected = 0;
     if (dest == DEST_SHIPYARD) shipyard_selected = hangar_first_selectable();
     else                            hangar_selected = hangar_default_row();
 }
@@ -633,7 +632,7 @@ static void open_business(StationDest dest, int building) {
         screen = SCREEN_ORDER;
         return;
     }
-    if (dest == DEST_ARMORY || dest == DEST_OUTFITTER) {
+    if (dest == DEST_ARMORY || dest == DEST_OUTFITTER || dest == DEST_LOUNGE) {
         // Trading, both sides of the counter at once.
         const Building* b = building >= 0 ? station_map_building(building) : NULL;
         stock_at(b ? b->district : geo_port_district(world.player.station));
@@ -1046,52 +1045,6 @@ static void update_hangar_panel(const InputState* input) {
         if (!row || !row->selectable)
             hangar_selected = hangar_next_selectable(hangar_selected, +1);
     }
-}
-
-// A bar: its own menu, a few credits a go, for your pockets.
-static void update_lounge_panel(const InputState* input) {
-    Food menu[FOOD_COUNT];
-    int n = food_menu(stock_district(), menu, FOOD_COUNT);
-    if (n == 0) return;
-    if (bar_selected < 0 || bar_selected >= n) bar_selected = 0;
-    if (input->menu_up)   bar_selected = (bar_selected - 1 + n) % n;
-    if (input->menu_down) bar_selected = (bar_selected + 1) % n;
-    if (!input->menu_confirm) return;
-
-    Food f = menu[bar_selected];
-    if (food_carried(f) >= FOOD_CARRY_MAX)
-        show_notice("You can't carry any more %s.", food_def(f)->name);
-    else if (!food_buy(f))
-        show_notice("Not enough credits.");
-    else
-        show_notice("Bought %s. You have %d.", food_def(f)->name, food_carried(f));
-}
-
-static void draw_bar(SDL_Renderer* r, TTF_Font* font) {
-    Food menu[FOOD_COUNT];
-    int n = food_menu(stock_district(), menu, FOOD_COUNT);
-    static char lines[FOOD_COUNT][112];
-    const char* rows[FOOD_COUNT];
-    Icon icons[FOOD_COUNT];
-    for (int i = 0; i < n; i++) {
-        const FoodDef* d = food_def(menu[i]);
-        char effect[48], have[16] = "";
-        food_effect_text(menu[i], effect, sizeof(effect));
-        if (food_carried(menu[i])) snprintf(have, sizeof(have), "have %d", food_carried(menu[i]));
-        if (ui_narrow())   // a narrow view: tighter columns, so the price stays on
-            snprintf(lines[i], sizeof(lines[i]), "%-16s %-14s %-7s %3d cr", d->name, effect, have, d->price);
-        else
-            snprintf(lines[i], sizeof(lines[i]), "%-19s %-30s %-7s %3d cr", d->name, effect, have, d->price);
-        rows[i] = lines[i];
-        icons[i] = d->drink ? ICON_POTION : ICON_DISH;
-    }
-    int sel = bar_selected >= 0 && bar_selected < n ? bar_selected : 0;
-    char title[96], footer[96];
-    snprintf(title, sizeof(title), "%s - %s%s", food_bar_name(stock_district()), geo_district(stock_district())->name,
-             food_bar_all_night(stock_district()) ? "  (open all night)" : "");
-    snprintf(footer, sizeof(footer), "You have %d cr. Eat or drink it in a fight: Items.", credits_get());
-    const char* intro[1] = { n ? food_def(menu[sel])->blurb : "" };
-    draw_list_screen_icons(r, font, title, intro, 1, rows, icons, n, sel, footer);
 }
 
 /* What they say comes out typed, quickly, a soft click every other letter.
@@ -2281,13 +2234,33 @@ void station_mode_make_ship(void) {
     int hit = ship_class_def(sh ? sh->ship_class : SHIP_CLASS_SCOUT)->hit_size;   // the class's own art size
     int map = STATION_MAP_SHIP + session_current();
     station_map_generate_ship(map, hit, seed);
-    // Furnished as you left her, if she is the hull it was done in.
+    // As every new one of the hull starts, if decorate mode has furnished it (its helm too)...
+    station_map_ship_layout_load(map, ship_class_def(sh ? sh->ship_class : SHIP_CLASS_SCOUT)->name);
+    // ...then as you left her, if she is the hull it was done in.
     int slot = world.ships.active;
     if (sh && slot >= 0 && slot < FLEET_MAX) {
         const ShipDecor* d = &world.ship_decor.ship[slot];
         if (d->hull == sh->ship_class + 1 && d->style == sh->style && d->count > 0)
             station_map_ship_write(map, d->pieces, d->count > SHIP_DECOR_PIECES ? SHIP_DECOR_PIECES : d->count);
     }
+}
+
+void station_mode_dev_ship(int ship_class) {
+    static int from_map = -1;
+    static Walker was;
+    if (ship_class < 0) {
+        if (from_map >= 0) { station_map_set_current(from_map); player = was; }
+        from_map = -1;
+        return;
+    }
+    if (from_map < 0) { from_map = station_map_current(); was = player; }
+    const ShipClassDef* def = ship_class_def((ShipClass)ship_class);
+    station_map_generate_ship(STATION_MAP_DEV_SHIP, def->hit_size, (unsigned)ship_class * 7919u + 1u);
+    station_map_ship_layout_load(STATION_MAP_DEV_SHIP, def->name);
+    station_map_set_current(STATION_MAP_DEV_SHIP);
+    // Stood at the airlock, out of the way.
+    const StationPortal* p = station_map_find_portal(STATION_MAP_DEV_SHIP, PORTAL_AIRLOCK, -1, -1);
+    walker_place(&player, p ? p->front_x : 2, p ? p->front_y : 2, FACE_RIGHT);
 }
 
 void station_mode_board_ship(int map, int in_flight) {
@@ -3689,6 +3662,7 @@ void update_station_mode(const InputState* input) {
             const char* said = barter_message();
             if (said) show_notice("%s", said);
             if (act == BARTER_DEAL) save_write();
+            else if (act == BARTER_DEAL_CLOSE) { save_write(); close_screens(); }
             else if (act == BARTER_CLOSE) close_screens();
             else if (act == BARTER_FIT) { fitting_open(); fitting_return = SCREEN_BARTER; screen = SCREEN_FITTING; }
             else if (act == BARTER_STORY) shelf_story(open_building);
@@ -3809,7 +3783,6 @@ void update_station_mode(const InputState* input) {
     switch (open_dest) {
         case DEST_SHIPYARD:  update_shipyard_panel(input);  break;
         case DEST_HANGAR:    update_hangar_panel(input);    break;
-        case DEST_LOUNGE:    update_lounge_panel(input);    break;
 
         default:
             if (open_dest == DEST_TRADER || office_faction(open_dest) >= 0) update_mission_panel(input);
@@ -4097,9 +4070,6 @@ static void draw_shop(SDL_Renderer* r, TTF_Font* font) {
             preview = 1; preview_row = hangar_selected;
             own_hull = 1;
             break;
-        case DEST_LOUNGE:
-            draw_bar(r, font);
-            break;
         default:
             if (open_dest == DEST_TRADER) {
                 draw_mission_board(r, font, "ORE EXCHANGE", "Refined ore, bought by the unit.", board_selected);
@@ -4217,6 +4187,7 @@ void draw_station_mode_ui(SDL_Renderer* renderer, TTF_Font* font) {
 }
 
 void draw_station_mode(SDL_Renderer* renderer, TTF_Font* font) {
+    deck_art_set_in_flight(station_map_is_ship() ? (aboard == 2 ? 2 : 1) : 0);
     SDL_SetRenderDrawColor(renderer, 8, 8, 12, 255);
     SDL_RenderClear(renderer);
 
@@ -4342,7 +4313,10 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
             case SCREEN_ABILITIES: abilities_menu_draw(renderer, font); break;
             case SCREEN_BARTER: {
                 char title[96];
-                snprintf(title, sizeof(title), "%s", here_name(open_dest));
+                if (open_dest == DEST_LOUNGE)   // the bar by its own name
+                    snprintf(title, sizeof(title), "%s%s", food_bar_name(stock_district()),
+                             food_bar_all_night(stock_district()) ? "  (open all night)" : "");
+                else snprintf(title, sizeof(title), "%s", here_name(open_dest));
                 for (char* c = title; *c; c++) *c = (char)toupper((unsigned char)*c);
                 barter_draw(renderer, font, title);
                 break;
@@ -4450,7 +4424,6 @@ SESSION_STATE(station_mode,
     SESSION_VAR(dev_desk_person)
     SESSION_VAR(hangar_selected)
     SESSION_VAR(shipyard_selected)
-    SESSION_VAR(bar_selected)
     SESSION_VAR(launch_requested)
     SESSION_VAR(aboard) SESSION_VAR(repair_spot) SESSION_VAR(repair_progress)
     SESSION_VAR(helm_requested)

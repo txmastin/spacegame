@@ -272,7 +272,9 @@ void station_map_cave_room(int i, int* x0, int* y0, int* x1, int* y1);
    of its own after the underways' (that player's seat, 0..3). */
 #define STATION_MAP_SHIP  (STATION_MAP_DEEP + DEEP_FLOORS)
 #define STATION_MAP_SHIPS 4
-#define STATION_MAP_COUNT (STATION_MAP_SHIP + STATION_MAP_SHIPS)
+// Decorate mode's (F2) own ship, for a hull's default furniture: nobody's.
+#define STATION_MAP_DEV_SHIP (STATION_MAP_SHIP + STATION_MAP_SHIPS)
+#define STATION_MAP_COUNT (STATION_MAP_DEV_SHIP + 1)
 
 typedef enum {
     PORTAL_GATE,       // a station's closed door into the underway between two districts
@@ -333,6 +335,12 @@ int  station_map_ship_made(int map);   // that slot has been made
 int  station_map_ship_read(int map, HomePiece* out, int max);
 // ...and laid back over it, in place of whatever stands there now. How many went in.
 int  station_map_ship_write(int map, const HomePiece* in, int n);
+/* A hull's default furniture (decorate mode, F2): assets/layouts/ship_<class>.txt,
+   the class's name in lower case, spaces as underscores. Save writes what is
+   on `map` now; load lays the file over it: 1 if there was one that fits. */
+void station_map_ship_layout_path(const char* class_name, char* out, size_t size);
+int  station_map_ship_layout_save(int map, const char* class_name);
+int  station_map_ship_layout_load(int map, const char* class_name);
 // On the current ship's map: a piece standing at (x, y), `tw` wide, would block the helm or the airlock.
 // Where the ship on map `map` can break: up to `max` wall panels (x, y), bow first. How many.
 int  station_map_ship_spots(int map, int* xs, int* ys, int max);

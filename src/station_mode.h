@@ -44,6 +44,10 @@ void station_mode_board_other(void);   // aboard the other's ship, launching
    helm (main.c: back to flying, or for a passenger back to their seat);
    docked, the helm is a launch (station_take_launch_request). */
 void station_mode_make_ship(void);
+/* Decorate mode (F2): a hull's inside to furnish as every new one starts,
+   on STATION_MAP_DEV_SHIP, `ship_class` a ShipClass; -1 back to the station
+   it was opened on, where you were. */
+void station_mode_dev_ship(int ship_class);
 void station_mode_board_ship(int map, int in_flight);
 int  station_mode_aboard(void);
 int  station_take_helm_request(void);

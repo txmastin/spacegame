@@ -1,0 +1,55 @@
+# A Torpedo Ship's furniture, from decorate mode (F2, Page Up/Down to the ship). Every new one starts with it.
+size 21 38
+prop 9 6 console_wide_on 0 12 crate
+prop 6 7 console_comms_on 0 1 crate
+prop 10 7 chair_pilot_up 0 0 crate
+prop 13 7 console_weapons_on 0 3 crate
+prop 16 7 console_small 0 0 crate
+prop 7 8 chair_crew_up 0 7 crate
+prop 13 8 chair_crew_up 0 1 crate
+prop 4 14 nightstand 0 0 crate
+prop 6 14 nightstand 0 0 crate
+prop 13 14 fridge 0 0 crate
+prop 14 14 stove_cooking 0 0 crate
+prop 15 14 kitchen_counter 0 0 crate
+prop 17 14 coffee_brew 0 0 crate
+prop 3 15 bed_blue 0 4 crate
+prop 7 15 bed_amber 0 4 crate
+prop 15 17 table_mess 0 10 crate
+prop 3 18 locker_grey 0 0 crate
+prop 17 18 trash_bin 0 0 crate
+prop 16 22 med_cabinet 0 0 crate
+prop 3 23 crate_long 0 8 crate
+prop 6 23 crate_large 0 8 crate
+prop 13 23 med_bed 0 4 crate
+prop 14 23 iv_stand 0 8 crate
+prop 15 23 med_bed 0 4 crate
+prop 16 26 surgery_table 0 10 crate
+prop 4 31 reactor_core 0 15 crate
+prop 13 32 water_tank 0 9 crate
+prop 9 34 valve_wheel 0 12 crate
+prop 14 34 pipe_leak 0 13 crate
+wall 5 3 viewport 0 0
+wall 6 3 viewport 0 0
+wall 7 3 viewport 0 0
+wall 8 3 viewport 0 0
+wall 9 3 viewport 0 0
+wall 10 3 viewport 0 0
+wall 11 3 viewport 0 0
+wall 12 3 viewport 0 0
+wall 13 3 viewport 0 0
+wall 14 3 viewport 0 0
+wall 15 3 viewport 0 0
+wall 3 7 alarm_beacon 0 0
+wall 17 7 alarm_beacon 0 0
+wall 7 12 poster_planet 0 0
+wall 17 12 poster_safety 0 0
+wall 6 20 sign_deck_3 0 0
+wall 7 20 sign_hazard 0 0
+wall 8 28 sign_hazard 0 0
+decal 5 15 rug_round 0 4
+decal 3 26 oil_stain 0 0
+decal 10 30 warning_strip 0 12
+decal 15 32 oil_stain 0 0
+decal 6 33 cable_floor 0 5
+top 15 14 mug 0 0

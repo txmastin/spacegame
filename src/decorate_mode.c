@@ -11,6 +11,8 @@
 #include "world.h"
 #include "input.h"
 #include "pad_mouse.h"
+#include "ship.h"
+#include "station_mode.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -66,7 +68,11 @@ typedef struct { short day_x, day_y, night_x, night_y; } Spots;
 static Spots undo_people[UNDO_MAX][PEOPLE_MAX];
 static int undo_count = 0;
 
-static int dirty[GEO_STATION_COUNT];
+static int dirty[STATION_MAP_COUNT];
+
+// The hull being furnished as every new one starts (a ShipClass), or -1: the station.
+static int dev_class = -1;
+static int drop_asked = 0;   // Page Up/Down once with changes unsaved: again drops them
 static int changes = 0;   // counts every change to the map, for knowing what is stale
 
 static char message[168];
@@ -496,6 +502,17 @@ static void put_down(void) {
 static void save(void) {
     int st = station_map_current();
     char path[96];
+    if (dev_class >= 0) {
+        const char* name = ship_class_def((ShipClass)dev_class)->name;
+        station_map_ship_layout_path(name, path, sizeof(path));
+        char line[160];
+        if (station_map_ship_layout_save(st, name)) {
+            dirty[st] = 0;
+            snprintf(line, sizeof(line), "Saved %s: every new %s starts with it", path, name);
+        } else snprintf(line, sizeof(line), "Could not write %s", path);
+        say(line);
+        return;
+    }
     station_map_layout_path(st, path, sizeof(path));
     char line[160];
     if (station_map_layout_save(st)) {
@@ -542,6 +559,56 @@ static void set_panel(int on) {
     else SDL_StopTextInput();
 }
 
+/* ---- the ships ---- */
+
+static void forget_undo(void) {
+    for (int i = 0; i < undo_count; i++) free(undo_maps[i]);
+    undo_count = 0;
+}
+
+static void centre_camera(void) {
+    cam_x = (float)(station_map_width() * TILE_SCREEN - VIEW_WIDTH) / 2.0f;
+    cam_y = (float)(station_map_height() * TILE_SCREEN - VIEW_HEIGHT) / 2.0f;
+}
+
+/* Page Up/Down: on through the hulls, each one's inside as every new one
+   starts, and round to the station again. */
+static void cycle_ships(int step) {
+    if (hold == HOLD_MOVE) take_back();
+    hold = HOLD_NONE;
+    int st = station_map_current();
+    if (dirty[st] && !drop_asked) {
+        drop_asked = 1;
+        say("Unsaved changes here: Ctrl+S to keep them, or Page Up/Down again to drop them");
+        return;
+    }
+    drop_asked = 0;
+    dirty[st] = 0;
+    sel = 0;
+    sel_person = -1;
+    forget_undo();
+    static float station_cam_x, station_cam_y;
+    if (dev_class < 0) { station_cam_x = cam_x; station_cam_y = cam_y; }
+    dev_class += step;
+    if (dev_class >= SHIP_CLASS_COUNT) dev_class = -1;
+    else if (dev_class < -1) dev_class = SHIP_CLASS_COUNT - 1;
+    station_mode_dev_ship(dev_class);
+    char line[160];
+    if (dev_class < 0) {
+        cam_x = station_cam_x; cam_y = station_cam_y;
+        snprintf(line, sizeof(line), "Back on %s", geo_station(station_map_current())->name);
+    } else {
+        centre_camera();
+        char path[96];
+        station_map_ship_layout_path(ship_class_def((ShipClass)dev_class)->name, path, sizeof(path));
+        FILE* f = fopen(path, "r");
+        snprintf(line, sizeof(line), "%s: %s", ship_class_def((ShipClass)dev_class)->name,
+                 f ? "as it is saved" : "made by the dice, nothing saved yet");
+        if (f) fclose(f);
+    }
+    say(line);
+}
+
 /* ---- open and shut ---- */
 
 int decorate_mode_take_toggle(void) {
@@ -570,6 +637,14 @@ void decorate_mode_open(void) {
 
 void decorate_mode_close(void) {
     if (hold == HOLD_MOVE) take_back();
+    if (dev_class >= 0) {   // back on the station, where you were
+        if (dirty[station_map_current()]) fprintf(stderr, "decorate: the %s's unsaved changes dropped\n", ship_class_def((ShipClass)dev_class)->name);
+        dirty[station_map_current()] = 0;
+        forget_undo();
+        dev_class = -1;
+        station_mode_dev_ship(-1);
+    }
+    drop_asked = 0;
     hold = HOLD_NONE;
     sel_person = -1;
     if (panel_open) set_panel(0);
@@ -716,6 +791,7 @@ void decorate_mode_handle_event(const SDL_Event* e) {
                 break;
             }
             if (ctrl && k == SDLK_s) { save(); break; }
+            if (k == SDLK_PAGEDOWN || k == SDLK_PAGEUP) { if (!e->key.repeat) cycle_ships(k == SDLK_PAGEDOWN ? 1 : -1); break; }
             if (ctrl && k == SDLK_d) { copy_selected(); break; }
             if (e->key.repeat && k != SDLK_BACKSPACE) break;
             if (k == SDLK_TAB) { set_panel(!panel_open); break; }
@@ -901,8 +977,11 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
     fill(r, (SDL_Rect){ 0, 24, VIEW_WIDTH, 72 }, 0, 0, 0, 190);
     int st = station_map_current();
     char line[200];
-    snprintf(line, sizeof(line), "DECORATE   %s - %s", geo_station(st)->name,
-             on_map ? station_map_area_name(tx, ty) : "");
+    if (dev_class >= 0)
+        snprintf(line, sizeof(line), "DECORATE   %s (every new one's inside)   PgUp/PgDn other ships", ship_class_def((ShipClass)dev_class)->name);
+    else
+        snprintf(line, sizeof(line), "DECORATE   %s - %s   PgUp/PgDn ships", geo_station(st)->name,
+                 on_map ? station_map_area_name(tx, ty) : "");
     draw_text(r, font, line, 40, 32, accent, 0);
     if (dirty[st]) draw_text(r, font, "unsaved changes", VIEW_WIDTH - 300, 32, warn, 0);
     if (sel_person >= 0) {
@@ -935,12 +1014,12 @@ void decorate_mode_draw(SDL_Renderer* r, TTF_Font* font) {
     if (input_controller_connected()) {
         draw_text(r, font, "Left stick cursor   A pick / hold to drag   Y mirror   LB turn   RB copy   X remove   "
                            "D-pad < > swap, up/down scroll   Back pieces", 40, VIEW_HEIGHT - 80, dim, 0);
-        draw_text(r, font, "Right stick pan   B cancel   Ctrl+Z undo   Ctrl+S save as this station's default   "
+        draw_text(r, font, "Right stick pan   B cancel   Ctrl+Z undo   Ctrl+S save as the default   "
                            "Start back to the game", 40, VIEW_HEIGHT - 48, dim, 0);
     } else {
         draw_text(r, font, "Click pick   Drag move (people too; Alt: whole tiles)   M mirror   R turn   [ ] swap   "
                            "C copy   Del remove   Tab pieces", 40, VIEW_HEIGHT - 80, dim, 0);
-        draw_text(r, font, "Right-drag / WASD pan   Ctrl+Z undo   Ctrl+S save as this station's default   "
+        draw_text(r, font, "Right-drag / WASD pan   Ctrl+Z undo   Ctrl+S save as the default   "
                            "F2 back to the game", 40, VIEW_HEIGHT - 48, dim, 0);
     }
 

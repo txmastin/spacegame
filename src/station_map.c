@@ -12,6 +12,7 @@
 #endif
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 /* How the stations are generated.
 
@@ -3862,7 +3863,7 @@ static void ship_room_pieces(StationMap* m, const ShipRoom* room, int cx, int ax
             ship_put(m, "console_small", r->x0, top, ax, ay);
             ship_put(m, "bed_blue", r->x1, r->y1, ax, ay);
             ship_put(m, "nightstand", r->x1 - 1, r->y1, ax, ay);
-            ship_put(m, "suit_locker", r->x1, top, ax, ay);
+            ship_put(m, "suit_locker", r->x0, top + 6, ax, ay);   // by the wall, not in front of the windows
             // Along the walls amidships: something to eat and drink, somewhere to keep things.
             ship_put(m, "coffee_machine", r->x0, top + 4, ax, ay);
             ship_put(m, "food_dispenser", r->x1, top + 4, ax, ay);
@@ -3947,6 +3948,36 @@ static void ship_room_pieces(StationMap* m, const ShipRoom* room, int cx, int ax
         default:
             break;
     }
+}
+
+/* Windows on the stars all along the wall ahead of the helm, wherever it is
+   bare (the stars go by in flight: deck_art.c); not on the nose's cut
+   corners, lower down. The red alarm goes on a corner: put there (`alarm`),
+   or moved there off the windows' wall. `y0` is the top of the nose room,
+   its wall's front included. */
+static void nose_windows(StationMap* m, int x0, int x1, int y0, int alarm) {
+    enum { MOST = 64 };
+    int front[MOST], top = 1 << 20;
+    if (x1 - x0 + 1 > MOST) x1 = x0 + MOST - 1;
+    for (int x = x0; x <= x1; x++) {   // each column's wall front
+        front[x - x0] = -1;
+        for (int y = y0; y <= y0 + 8 && in_map(m, x, y + 1); y++) {
+            const Tile* t = &m->tiles[y][x];
+            if (t->kind == TILE_FACE && t->face == 1) { front[x - x0] = y; break; }
+            if (t->kind == TILE_FLOOR) break;
+        }
+        if (front[x - x0] >= 0 && front[x - x0] < top) top = front[x - x0];
+    }
+    int corner = -1;   // the right-hand one, else the left
+    for (int x = x0; x <= x1; x++) if (front[x - x0] > top) corner = x;
+    int window = decor_find("viewport"), beacon = decor_find("alarm_beacon");
+    for (int x = x0; x <= x1; x++) {
+        if (front[x - x0] != top) continue;
+        Tile* t = &m->tiles[top][x];
+        if (corner >= 0 && beacon > 0 && t->wall == beacon) { t->wall = 0; alarm = 1; }
+        hang(m, window, x, top);
+    }
+    if (alarm && corner >= 0 && beacon > 0) hang(m, beacon, corner, front[corner - x0]);
 }
 
 void station_map_generate_ship(int map, int hit, unsigned seed) {
@@ -4066,7 +4097,10 @@ void station_map_generate_ship(int map, int hit, unsigned seed) {
         for (int k = 0; k < 2; k++)
             for (int dx = -1; dx <= 1; dx++) reserve(m, gaps_x[i] + dx, gaps_y[i] - k);
     int ax = hx, ay = hy + 1;
-    ship_put(m, "console_nav_on", hx - 1, top, ax, ay);
+    // Where the deck is judged from (reachable from here, for furniture put down by hand).
+    m->layout[0].ax = ax;
+    m->layout[0].ay = ay;
+    int beside = 0;   // the side of the helm a passenger's chair is on, in the same row (+1, -1, or 0 for none or both)
     // Never anything but the chair here: nothing is tried there first.
     reserved[hy][hx] = 0;
     place_prop(m, decor_find("chair_pilot_up"), hx, hy, NULL, ax, ay, -2);
@@ -4088,13 +4122,18 @@ void station_map_generate_ship(int map, int hit, unsigned seed) {
             if (!ok) continue;
             reserve(m, sx, sy + 1);
             add_portal(m, PORTAL_SEAT, sx, sy, 1, 1, -1, -1, sx, sy + 1, FACE_UP);
+            if (k < 2) beside = got ? 0 : DX[k];
             got++;
         }
     }
+    // The console across the front of the helm and the chair beside it.
+    ship_put(m, "console_nav_on", beside > 0 ? hx : hx - 1, top, ax, ay);
     // The airlock, in the west wall.
     set_kind(m, lx - 1, lock_y, TILE_WALL);
     set_kind(m, lx - 1, lock_y + 1, TILE_WALL);
     add_portal(m, PORTAL_AIRLOCK, lx - 1, lock_y, 1, 2, -1, -1, lx, lock_y, FACE_LEFT);
+
+    nose_windows(m, fore->x0, fore->x1, fore->y0, 1);
 
     // Each room's own furniture, then odds and ends of its kind along the walls.
     for (int i = 0; i < n; i++) {
@@ -4113,9 +4152,6 @@ void station_map_generate_ship(int map, int hit, unsigned seed) {
         int cap = (a.x1 - a.x0 + a.y1 - a.y0) / 4;
         furnish_theme(m, theme, room->kind == SHIP_ROOM_BRIDGE ? NULL : &a, k < cap ? k : cap, ax, ay, -2);
     }
-    // A window on the stars, over the helm.
-    hang(m, decor_find("viewport_stars"), cx + 1, fore->y0);
-    hang(m, decor_find("viewport_stars"), cx - 2, fore->y0);
     name_crates(m);
 
     for (int i = 0; i < n && i < MAX_STORES; i++) {
@@ -4136,6 +4172,7 @@ static int is_helm_tile(const StationMap* m, int x, int y) {
     return 0;
 }
 
+static int reading_all = 0;   // a hull's default furniture going out: the helm's and the seats' chairs too
 int station_map_ship_read(int map, HomePiece* out, int max) {
     if (!station_map_ship_made(map)) return 0;
     StationMap* m = &maps[map];
@@ -4146,7 +4183,7 @@ int station_map_ship_read(int map, HomePiece* out, int max) {
                 Tile* t = &m->tiles[y][x];
                 const PropDef* p;
                 if (layer == DECOR_PROP) {
-                    if (!standing_kind(t->kind) || t->prop == PROP_COVERED || is_helm_tile(m, x, y)) continue;
+                    if (!standing_kind(t->kind) || t->prop == PROP_COVERED || (is_helm_tile(m, x, y) && !reading_all)) continue;
                     p = decor_prop(t->prop);
                 } else {
                     p = decor_prop(*layer_field(t, layer));
@@ -4165,14 +4202,59 @@ int station_map_ship_read(int map, HomePiece* out, int max) {
     return n;
 }
 
+static int writing_default = 0;   // a hull's default furniture going in: just as it is, windows or none
+
+/* A hull's default furniture puts the pilot's chair where it likes: the helm
+   goes with it, and the passengers' seats are the crew chairs facing ahead in
+   the nose room. */
+static void reseat_helm(StationMap* m) {
+    int k = 0;
+    for (int i = 0; i < m->portal_count; i++)
+        if (m->portals[i].kind != PORTAL_HELM && m->portals[i].kind != PORTAL_SEAT) m->portals[k++] = m->portals[i];
+    m->portal_count = k;
+    int hx = -1, hy = -1;
+    for (int y = 0; y < m->h && hx < 0; y++)
+        for (int x = 0; x < m->w && hx < 0; x++) {
+            const PropDef* p = decor_prop(m->tiles[y][x].prop);
+            if (standing_kind(m->tiles[y][x].kind) && p && !strncmp(p->name, "chair_pilot", 11)) { hx = x; hy = y; }
+        }
+    if (hx < 0) return;
+    add_portal(m, PORTAL_HELM, hx, hy, 1, 1, -1, -1, hx, hy + 1, FACE_UP);
+    m->layout[0].ax = hx;
+    m->layout[0].ay = hy + 1;
+    if (m->store_count <= 0) return;
+    const Rect* fore = &m->stores[0].r;
+    for (int y = fore->y0 - FACE_ROWS; y <= fore->y1; y++)
+        for (int x = fore->x0; x <= fore->x1; x++) {
+            const PropDef* p = decor_prop(m->tiles[y][x].prop);
+            if (standing_kind(m->tiles[y][x].kind) && p && !strcmp(p->name, "chair_crew_up") && in_map(m, x, y + 1))
+                add_portal(m, PORTAL_SEAT, x, y, 1, 1, -1, -1, x, y + 1, FACE_UP);
+        }
+}
+
 int station_map_ship_write(int map, const HomePiece* in, int n) {
     edit_serial++;
     if (!station_map_ship_made(map)) return 0;
     StationMap* m = &maps[map];
+    /* A hull's default: its chairs are the file's, the passengers' wherever it
+       has them (none on their old tiles). Its pilot's chair too, if it has
+       one; if not (saved before the chairs were), the helm's stays. */
+    int moving_helm = writing_default, file_pilot = 0, old_hx = -1, old_hy = -1, old_chair = 0, old_orient = 0, old_kind = 0;
+    if (writing_default) {
+        for (int i = 0; i < n; i++) if (in[i].layer == DECOR_PROP && !strncmp(in[i].name, "chair_pilot", 11)) file_pilot = 1;
+        for (int i = 0; i < m->portal_count; i++)
+            if (m->portals[i].kind == PORTAL_HELM) { old_hx = m->portals[i].x; old_hy = m->portals[i].y; }
+        if (old_hx >= 0) {
+            old_chair = m->tiles[old_hy][old_hx].prop;
+            old_orient = get_orient(&m->tiles[old_hy][old_hx], DECOR_PROP);
+            old_kind = m->tiles[old_hy][old_hx].kind;
+        }
+    }
+#define KEPT(x, y) (!moving_helm && is_helm_tile(m, x, y))
     for (int y = 0; y < m->h; y++)
         for (int x = 0; x < m->w; x++) {
             Tile* t = &m->tiles[y][x];
-            if (is_helm_tile(m, x, y)) continue;
+            if (KEPT(x, y)) continue;
             if (standing_kind(t->kind)) t->kind = t->under ? t->under : TILE_FLOOR;
             t->under = 0;
             t->prop = t->wall = t->decal = t->top = 0;
@@ -4184,15 +4266,103 @@ int station_map_ship_write(int map, const HomePiece* in, int n) {
     for (int layer = 0; layer < DECOR_LAYERS; layer++)   // standing things first: the tops sit on them
         for (int i = 0; i < n; i++) {
             const HomePiece* h = &in[i];
-            if (h->layer != layer || !in_map(m, h->x, h->y) || is_helm_tile(m, h->x, h->y)) continue;
+            if (h->layer != layer || !in_map(m, h->x, h->y) || KEPT(h->x, h->y)) continue;
             int id = strcmp(h->name, "-") ? decor_find(h->name) : 0;
             if (layer != DECOR_PROP && !id) continue;
             if (layer == DECOR_PROP && !id && strcmp(h->name, "-")) continue;   // art gone from the game
             if (editor_place(m, layer, id, h->orient, h->nudge, h->kind, h->x, h->y, 0)) placed++;
         }
+#undef KEPT
+    if (moving_helm && !file_pilot && old_hx >= 0 && decor_prop(old_chair))
+        editor_place(m, DECOR_PROP, old_chair, old_orient, 0, old_kind, old_hx, old_hy, 0);
     recount_shoves(m);
     rebuild_beds(m);
+    if (moving_helm) reseat_helm(m);
+    /* Kept from before every ship had its row of windows: given them now,
+       where the wall ahead of the helm is bare. */
+    int windows = 0;
+    for (int i = 0; i < n; i++) if (in[i].layer == DECOR_WALL && !strcmp(in[i].name, "viewport")) windows = 1;
+    if (!windows && m->store_count > 0 && !writing_default)
+        nose_windows(m, m->stores[0].r.x0, m->stores[0].r.x1, m->stores[0].r.y0 - FACE_ROWS, 0);
     return placed;
+}
+
+void station_map_ship_layout_path(const char* class_name, char* out, size_t size) {
+    char name[48];
+    size_t k = 0;
+    for (const char* c = class_name; *c && k + 1 < sizeof(name); c++)
+        name[k++] = *c == ' ' ? '_' : (char)tolower((unsigned char)*c);
+    name[k] = '\0';
+    snprintf(out, size, "assets/layouts/ship_%s.txt", name);
+}
+
+int station_map_ship_layout_save(int map, const char* class_name) {
+    if (!station_map_ship_made(map)) return 0;
+    static HomePiece pieces[1024];
+    reading_all = 1;
+    int n = station_map_ship_read(map, pieces, 1024);
+    reading_all = 0;
+    char path[96];
+    station_map_ship_layout_path(class_name, path, sizeof(path));
+#ifdef _WIN32
+    _mkdir("assets/layouts");
+#else
+    mkdir("assets/layouts", 0755);   // already there is fine
+#endif
+    FILE* f = fopen(path, "w");
+    if (!f) return 0;
+    const StationMap* m = &maps[map];
+    fprintf(f, "# A %s's furniture, from decorate mode (F2, Page Up/Down to the ship). Every new one starts with it.\n", class_name);
+    fprintf(f, "size %d %d\n", m->w, m->h);
+    for (int i = 0; i < n; i++) {
+        const HomePiece* h = &pieces[i];
+        if (h->layer == DECOR_PROP)
+            fprintf(f, "prop %d %d %s %d %d %s\n", h->x, h->y, h->name, h->orient, h->nudge, kind_word(h->kind));
+        else
+            fprintf(f, "%s %d %d %s %d %d\n", LAYER_WORDS[h->layer], h->x, h->y, h->name, h->orient, h->nudge);
+    }
+    int ok = !ferror(f);
+    fclose(f);
+    return ok;
+}
+
+int station_map_ship_layout_load(int map, const char* class_name) {
+    if (!station_map_ship_made(map)) return 0;
+    char path[96];
+    station_map_ship_layout_path(class_name, path, sizeof(path));
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    static HomePiece pieces[1024];
+    char line[160];
+    int w = -1, h = -1, n = 0;
+    while (fgets(line, sizeof(line), f) && n < 1024) {
+        if (w < 0 && sscanf(line, "size %d %d", &w, &h) == 2) continue;
+        char word[16], name[64], kind[16] = "crate";
+        int x, y, flip = 0, nudge = 0;
+        if (sscanf(line, "%15s %d %d %63s %d %d %15s", word, &x, &y, name, &flip, &nudge, kind) < 4) continue;
+        int layer = -1;
+        for (int l = 0; l < DECOR_LAYERS; l++) if (!strcmp(word, LAYER_WORDS[l])) layer = l;
+        if (layer < 0) continue;
+        HomePiece* p = &pieces[n++];
+        memset(p, 0, sizeof(*p));
+        snprintf(p->name, sizeof(p->name), "%.23s", name);
+        p->layer = (unsigned char)layer;
+        p->kind = (unsigned char)(layer == DECOR_PROP ? word_kind(kind) : 0);
+        p->orient = (unsigned char)flip;
+        p->nudge = (unsigned char)nudge;
+        p->x = (signed char)x;
+        p->y = (signed char)y;
+    }
+    fclose(f);
+    const StationMap* m = &maps[map];
+    if (w != m->w || h != m->h) {
+        fprintf(stderr, "%s: made for a %dx%d ship, this one is %dx%d; not used\n", path, w, h, m->w, m->h);
+        return 0;
+    }
+    writing_default = 1;
+    station_map_ship_write(map, pieces, n);
+    writing_default = 0;
+    return 1;
 }
 
 // Whether a piece standing at (x, y), `tw` tiles wide, would be in the helm's or the airlock's way.

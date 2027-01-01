@@ -176,6 +176,22 @@ static void lock_others_for(const PlayerShip* player) {
 void space_mode_drop_field(void) { field_live = 0; }
 int  space_mode_field_live(void) { return field_live; }
 
+/* Which way a port sends you out: each its own heading, a tilt out of the
+   plane the ports lie in, and a roll, so no two launches look alike. */
+static void launch_facing(int station, Vec3* fwd, Vec3* up, float* heading) {
+    static const float HEADING[GEO_STATION_COUNT] = { 1.5707963f, -0.35f, 3.6f };
+    static const float PITCH[GEO_STATION_COUNT]   = { 0.30f, -0.45f, 0.62f };
+    static const float ROLL[GEO_STATION_COUNT]    = { -0.25f, 0.50f, 0.15f };
+    int i = station >= 0 && station < GEO_STATION_COUNT ? station : 0;
+    float a = HEADING[i], p = PITCH[i], r = ROLL[i];
+    Vec3 f = v3(cosf(p) * cosf(a), cosf(p) * sinf(a), sinf(p));
+    Vec3 u0 = v3(-sinf(p) * cosf(a), -sinf(p) * sinf(a), cosf(p));   // straight up from it, unrolled
+    Vec3 side = v3cross(f, u0);
+    *fwd = f;
+    *up = v3norm(v3add(v3scale(u0, cosf(r)), v3scale(side, sinf(r))));
+    *heading = a;
+}
+
 void init_space_mode(PlayerShip* player) {
     arms_reset();      // cooldowns and anything still running end with the last flight
     int fresh = !field_live;   // the first out: a new field round them
@@ -187,7 +203,11 @@ void init_space_mode(PlayerShip* player) {
     // Out of whichever port you are docked at, or off the rock you were in.
     float port_x = station_x(world.player.station);
     float port_y = station_y(world.player.station);
+    Vec3 fwd, up;
+    float heading;
+    launch_facing(world.player.station, &fwd, &up, &heading);
     if (cave_is_inside()) {
+        fwd = v3(0.0f, 1.0f, 0.0f); up = v3(0.0f, 0.0f, 1.0f); heading = 1.5707963f;   // straight up out of the rock
         port_x = world.cave.x;
         port_y = world.cave.y - STATION_LAUNCH_OFFSET + CAVE_RADIUS + 120.0f;
         cave_leave();
@@ -196,15 +216,15 @@ void init_space_mode(PlayerShip* player) {
     *player = (PlayerShip){
         .width = hit, .height = hit,
         // Undocked and clear of the ring, with the port still in view behind.
-        .x = port_x - hit / 2.0f,
-        .y = port_y + STATION_LAUNCH_OFFSET - hit / 2.0f,
+        .x = port_x + fwd.x * STATION_LAUNCH_OFFSET - hit / 2.0f,
+        .y = port_y + fwd.y * STATION_LAUNCH_OFFSET - hit / 2.0f,
+        .z = fwd.z * STATION_LAUNCH_OFFSET,
         .vx = 0, .vy = 0, .ax = 0, .ay = 0,
         .thrust = 0.1f,
         .damping = 0.95f,
-        // Nose pointed straight out of the dock (+Y), level with the port,
-        // which is behind you.
-        .fwd = { 0.0f, 1.0f, 0.0f }, .up = { 0.0f, 0.0f, 1.0f },
-        .angle = 1.5707963f,
+        // Nose pointed straight out of the dock, the port behind you.
+        .fwd = fwd, .up = up,
+        .angle = heading,
         .spin = 0.0f,
         .pirates_eliminated = 0,
         .destroyed = 0,
@@ -213,7 +233,8 @@ void init_space_mode(PlayerShip* player) {
         .mining_range = ship_mining_range()
     };
 
-    camera_reset(port_x, port_y + STATION_LAUNCH_OFFSET);
+    float out_x = port_x + fwd.x * STATION_LAUNCH_OFFSET, out_y = port_y + fwd.y * STATION_LAUNCH_OFFSET;
+    camera_reset(out_x, out_y);
 
     fabricator_reset();
     rovers_reset(rovers, ROVER_MAX_DRONES);
@@ -250,7 +271,7 @@ void init_space_mode(PlayerShip* player) {
                         difficulty_asteroid_density_at(
                             difficulty_level_at(STATION_LAUNCH_OFFSET)) + 0.5f);
     if (opening > ASTEROID_COUNT) opening = ASTEROID_COUNT;
-    spawn_asteroids(asteroids, opening, port_x, port_y + STATION_LAUNCH_OFFSET, 0.0f);
+    spawn_asteroids(asteroids, opening, out_x, out_y, player->z);
 }
 
 /* The world from the cockpit, and the cockpit round it. */
