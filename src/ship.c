@@ -416,14 +416,14 @@ const char* ship_fleet_name(int index) {
 }
 
 static const int HOLD_BY_CLASS[SHIP_CLASS_COUNT] = {
-    [SHIP_CLASS_SCOUT] = 40,  [SHIP_CLASS_FIGHTER] = 30,  [SHIP_CLASS_BOMBER] = 70,
-    [SHIP_CLASS_TORPEDO] = 90, [SHIP_CLASS_FRIGATE] = 140, [SHIP_CLASS_SUPPORT] = 240,
-    [SHIP_CLASS_BATTLECRUISER] = 200, [SHIP_CLASS_DREADNOUGHT] = 280,
+    [SHIP_CLASS_SCOUT] = 160,  [SHIP_CLASS_FIGHTER] = 120,  [SHIP_CLASS_BOMBER] = 280,
+    [SHIP_CLASS_TORPEDO] = 360, [SHIP_CLASS_FRIGATE] = 560, [SHIP_CLASS_SUPPORT] = 960,
+    [SHIP_CLASS_BATTLECRUISER] = 800, [SHIP_CLASS_DREADNOUGHT] = 1120,
 };
 int ship_hold_capacity(void) {
     if (!ship_is_owned()) return HOLD_BY_CLASS[SHIP_CLASS_SCOUT];
     int c = ship_get()->ship_class;
-    return c >= 0 && c < SHIP_CLASS_COUNT ? HOLD_BY_CLASS[c] : 40;
+    return c >= 0 && c < SHIP_CLASS_COUNT ? HOLD_BY_CLASS[c] : HOLD_BY_CLASS[SHIP_CLASS_SCOUT];
 }
 
 const char* ship_class_name(void) {

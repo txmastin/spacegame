@@ -2316,6 +2316,14 @@ void combat_mirror_take(int k, const void* blob, const int* session_of, int mine
         }
     }
     if (mine && in.serial == finished_serial) mine = 0;   // over for you here already
+    /* Yours here, but not on the host's any more: you got away (or were let
+       go) while the others fight on. The word that said so came in this same
+       blob, where you are already out of it: take it, or you'd stand in a
+       fight that no longer has you, unable to move. */
+    if (!mine && my_fight == k && g->active && my_result == COMBAT_NONE) {
+        CombatResult r = (CombatResult)result;
+        my_result = r != COMBAT_NONE && r != COMBAT_ONGOING ? r : COMBAT_FLED;
+    }
     if (mine) {
         int me = -1;
         for (int i = 0; i < in.fighter_count; i++) if (in.fighters[i].foe == -1) me = i;

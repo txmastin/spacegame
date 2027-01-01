@@ -262,7 +262,7 @@ static int  counter_building = -1;
 /* The same pause menu as in flight, so the settings can be changed from
    either half of the game. */
 enum { PAUSE_RESUME, PAUSE_INVENTORY, PAUSE_ABILITIES, PAUSE_JOBS, PAUSE_CHARACTER, PAUSE_FLIGHT, PAUSE_CONTROLS,
-       PAUSE_COOP, PAUSE_EXIT, PAUSE_OPTION_COUNT };
+       PAUSE_COOP, PAUSE_SAVE, PAUSE_EXIT, PAUSE_OPTION_COUNT };
 
 /* Split screen. Player 1, alone and docked, asks a second player in from a
    save slot of theirs (SCREEN_JOIN); main does the joining. With two playing
@@ -1225,6 +1225,13 @@ static void update_pause(const InputState* input) {
             open_join();
             if (join_count == 0) { show_notice("No other saves to bring in."); break; }
             screen = SCREEN_JOIN;
+            break;
+        case PAUSE_SAVE:
+            /* Saved now, by hand: the world (and anyone playing here), or
+               online as a guest your own character to your own slot. */
+            if (pause_from == SCREEN_FIGHT || combat_active()) { show_notice("Not in the middle of a fight."); break; }
+            if (save_write()) show_notice(online_guest() ? "Your character is saved." : "Game saved.");
+            else show_notice("Can't save right now.");
             break;
         case PAUSE_EXIT:
             if (session_current() > 0) leave_requested = 1;   // home, to their own world
@@ -4522,10 +4529,10 @@ static void draw_station_ui(SDL_Renderer* renderer, TTF_Font* font) {
         const char* coop = session_current() == 0 && !session_present(1) ? "Player 2: join"
                          : pause_both_by >= 0 ? "Pause both: on" : "Pause both: off";
         const char* options[PAUSE_OPTION_COUNT] = { "Resume", "Inventory", "Abilities", "Journal", "Character", flight,
-                                                    "Settings", coop,
+                                                    "Settings", coop, "Save",
                                                     session_current() > 0 ? "Leave" : "Exit Game" };
         static const Icon icons[PAUSE_OPTION_COUNT] = { ICON_RESUME, ICON_BAG, ICON_MAGIC, ICON_NOTEPAD, ICON_HELMET,
-                                                        ICON_ROCKET, ICON_SETTINGS, ICON_HELMET, ICON_EXIT };
+                                                        ICON_ROCKET, ICON_SETTINGS, ICON_HELMET, ICON_CHECK, ICON_EXIT };
         draw_pause_menu(renderer, font, options, icons, PAUSE_OPTION_COUNT, pause_selected);
         settings_menu_draw(renderer, font);
     } else if (screen == SCREEN_NONE) {
