@@ -157,10 +157,8 @@ One world clock, so time skips need both players. Proposal:
   in their half ("Kestrel wants to sleep till morning"), and time jumps only
   when both say yes. Until then you lie there and the clock runs normally.
 - **Between stations you fly** (decided), in co-op as in single player:
-  the hangar's off-screen "set course" trip has already been taken out of
-  the game. Some of its code is still there but unreachable (`row_course`
-  and `course_minutes` in `hangar.c`, `ARRIVE_COURSE` in `station_mode.c`);
-  step 4 can drop it instead of moving it into the session.
+  the hangar's off-screen "set course" trip has been taken out of the
+  game, and its code removed.
 - **Trams** run between districts of one station (Kestrel Port's two,
   Meridian's three), 20 minutes and a fare, and also jump the clock. In
   co-op the ride arrives at once and the clock doesn't jump; the fare stays.

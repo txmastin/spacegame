@@ -335,7 +335,7 @@ static StationDest travel_via = DEST_NONE;
 #define FADE_IN_MS  600
 
 typedef enum { FADE_NONE, FADE_OUT, FADE_IN } FadePhase;
-typedef enum { ARRIVE_TRAVEL, ARRIVE_COURSE, ARRIVE_KNOCKED_OUT, ARRIVE_WAIT } ArrivalKind;
+typedef enum { ARRIVE_TRAVEL, ARRIVE_KNOCKED_OUT, ARRIVE_WAIT } ArrivalKind;
 static int wait_minutes = 0;   // ARRIVE_WAIT
 static int wait_selected = 0;
 
@@ -343,7 +343,6 @@ static FadePhase   fade = FADE_NONE;
 static Uint32      fade_started = 0;
 static ArrivalKind arrival_kind;
 static TravelOption arrival_travel;           // ARRIVE_TRAVEL
-static int         arrival_station, arrival_minutes;   // ARRIVE_COURSE
 static char        fade_caption[96];
 
 static void start_fade(const char* caption);
@@ -1011,7 +1010,7 @@ static void update_hangar_panel(const InputState* input) {
         HangarAction action = hangar_activate(hangar_selected);
         if (action == HANGAR_ACTION_FIT) { fitting_open(); fitting_return = SCREEN_SHOP; screen = SCREEN_FITTING; return; }
         // A hull with no thrusters running goes nowhere, under its own power.
-        if ((action == HANGAR_ACTION_LAUNCH || action == HANGAR_ACTION_COURSE) && ship_flight_problem()) {
+        if (action == HANGAR_ACTION_LAUNCH && ship_flight_problem()) {
             show_notice("%s", ship_flight_problem());
             return;
         }
@@ -1027,17 +1026,6 @@ static void update_hangar_panel(const InputState* input) {
             station_mode_board_ship(STATION_MAP_SHIP + session_current(), 0);
             people_set_editing(1);
             home_deco_open_ship(player.x, player.y);
-            return;
-        }
-
-        if (action == HANGAR_ACTION_COURSE) {
-            // The trip happens off screen, behind a fade.
-            hangar_last_course(&arrival_station, &arrival_minutes);
-            arrival_kind = ARRIVE_COURSE;
-            char caption[96];
-            snprintf(caption, sizeof(caption), "Flying to %s",
-                     geo_station(arrival_station)->name);
-            start_fade(caption);
             return;
         }
 
@@ -1276,11 +1264,6 @@ static void arrive(void) {
         regen_from = world.time.minutes;
         if (lost > 0) show_notice("You come to %s, %d cr lighter.", where, lost);
         else          show_notice("You come to %s.", where);
-    } else {
-        // Your own ship: time passes and you step off at the far hangar.
-        clock_advance(arrival_minutes);
-        world.player.station = arrival_station;
-        station_mode_reset();
     }
     save_write();
 }
@@ -4441,8 +4424,6 @@ SESSION_STATE(station_mode,
     SESSION_VAR(fade_started)
     SESSION_VAR(arrival_kind)
     SESSION_VAR(arrival_travel)
-    SESSION_VAR(arrival_station)
-    SESSION_VAR(arrival_minutes)
     SESSION_VAR(fade_caption)
     SESSION_VAR(notice)
     SESSION_VAR(notice_until)

@@ -2,8 +2,6 @@
 #include "stock.h"
 #include "hangar.h"
 #include "world.h"
-#include "station.h"
-#include <math.h>
 #include "ship.h"
 #include "credits.h"
 #include "cargo.h"
@@ -21,8 +19,6 @@ static int row_is_repair[HANGAR_MAX_ROWS];
 static int row_is_launch[HANGAR_MAX_ROWS];
 static int row_is_board[HANGAR_MAX_ROWS];
 static int row_is_custom[HANGAR_MAX_ROWS];
-static int row_course[HANGAR_MAX_ROWS];       // destination station, or -1
-static int last_course = -1;
 static int row_hull_index[HANGAR_MAX_ROWS];
 static int last_purchase = -1;
 static int row_aux_index[HANGAR_MAX_ROWS];    // aux slot index, or -1
@@ -112,18 +108,9 @@ static HangarRow* push_row(HangarRowKind kind, int selectable) {
     row_is_board[row_count]    = 0;
     row_is_custom[row_count]   = 0;
     row_is_fit[row_count]      = 0;
-    row_course[row_count]      = -1;
     row_hull_index[row_count]  = -1;
     row_count++;
     return row;
-}
-
-// Your own ship is quicker than the shuttle: an hour per 7500 units (the
-// ports moved apart and kept their old trip times).
-static int course_minutes(int to) {
-    float dx = station_x(to) - station_x(world.player.station);
-    float dy = station_y(to) - station_y(world.player.station);
-    return (int)(sqrtf(dx * dx + dy * dy) / 125.0f);
 }
 
 void hangar_build_loadout(void) {
@@ -213,14 +200,6 @@ void hangar_build_loadout(void) {
     snprintf(launch->label, sizeof(launch->label), "LAUNCH");
     launch->icon = ICON_ROCKET;
     row_is_launch[row_count - 1] = 1;
-
-    // No skipping the trip: between stations, you fly it yourself.
-
-}
-
-void hangar_last_course(int* station, int* minutes) {
-    *station = last_course;
-    *minutes = (last_course >= 0) ? course_minutes(last_course) : 0;
 }
 
 void hangar_build_store(void) {
@@ -354,10 +333,6 @@ HangarAction hangar_activate(int index) {
     HangarAction action = HANGAR_ACTION_NONE;
     int store_view = 0;
 
-    if (row_course[index] >= 0) {
-        last_course = row_course[index];
-        return HANGAR_ACTION_COURSE;
-    }
     if (row_is_launch[index]) {
         return ship_is_owned() ? HANGAR_ACTION_LAUNCH : HANGAR_ACTION_NONE;
     }
@@ -426,6 +401,6 @@ int hangar_default_row(void) {
 /* Split screen: one player's hangar rows, as last built (session.h). */
 SESSION_STATE(hangar,
     SESSION_VAR(rows) SESSION_VAR(row_count) SESSION_VAR(row_slot_index) SESSION_VAR(row_is_repair)
-    SESSION_VAR(row_is_launch) SESSION_VAR(row_course) SESSION_VAR(last_course)
+    SESSION_VAR(row_is_launch)
     SESSION_VAR(row_hull_index) SESSION_VAR(last_purchase) SESSION_VAR(row_aux_index)
     SESSION_VAR(row_store_index) SESSION_VAR(row_is_fit) SESSION_VAR(row_is_board) SESSION_VAR(row_is_custom))
