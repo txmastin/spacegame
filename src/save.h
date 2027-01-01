@@ -43,6 +43,11 @@ int save_load(void);
 // Writes `world` to the chosen slot. Returns 1 on success.
 // Off: save_write and save_write_guest write nothing (versus).
 void save_set_writing(int on);
+/* Whether player 1's save can be written now: not mid-match (versus), not
+   while out flying (walking about inside a ship in flight: a run in flight
+   is not banked). */
+enum { SAVE_OK_NOW, SAVE_BLOCKED_MATCH, SAVE_BLOCKED_FLYING };
+int save_blocked(void);
 int save_write(void);
 /* Player `who` is out flying but walking about inside their ship (main.c):
    nothing of a flight is banked, so saves leave them be till they are back

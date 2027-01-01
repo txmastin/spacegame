@@ -81,6 +81,19 @@ int save_delete(int s) {
 
 /* Writes a whole world to slot `s`, beside the real file and swapped in, so
    a crash mid-write cannot leave a half-written save behind. */
+/* The finished file over the old one. Windows' rename() will not replace a
+   file that is there already, so every save after a slot's first failed
+   there: MoveFileEx, told to replace it. (Declared here, not from
+   windows.h, whose macros clash with names of ours.) */
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall MoveFileExA(const char* from, const char* to, unsigned long flags);
+static int replace_file(const char* from, const char* to) {
+    return MoveFileExA(from, to, 0x1 /* MOVEFILE_REPLACE_EXISTING */ | 0x8 /* MOVEFILE_WRITE_THROUGH */) ? 0 : -1;
+}
+#else
+static int replace_file(const char* from, const char* to) { return rename(from, to); }
+#endif
+
 static int write_slot(int s, const SaveHeader* header, const World* w) {
     char path[1024], tmp[1100];
     snprintf(path, sizeof(path), "%s", slot_path(s));
@@ -95,7 +108,7 @@ static int write_slot(int s, const SaveHeader* header, const World* w) {
              fwrite(w, sizeof(*w), 1, f) == 1;
     ok = (fclose(f) == 0) && ok;
 
-    if (!ok || rename(tmp, path) != 0) {
+    if (!ok || replace_file(tmp, path) != 0) {
         SDL_Log("save: failed writing %s", path);
         remove(tmp);
         return 0;
@@ -118,6 +131,8 @@ void save_set_online_guest(int s) { online_slot = s; }
 
 static int held[SESSION_PLAYERS];
 void save_hold(int who, int on) { if (who >= 0 && who < SESSION_PLAYERS) held[who] = on; }
+
+int save_blocked(void) { return !writing ? SAVE_BLOCKED_MATCH : held[0] ? SAVE_BLOCKED_FLYING : SAVE_OK_NOW; }
 
 int save_write(void) {
     if (!writing || held[0]) return 0;

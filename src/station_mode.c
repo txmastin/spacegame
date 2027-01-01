@@ -1230,8 +1230,10 @@ static void update_pause(const InputState* input) {
             /* Saved now, by hand: the world (and anyone playing here), or
                online as a guest your own character to your own slot. */
             if (pause_from == SCREEN_FIGHT || combat_active()) { show_notice("Not in the middle of a fight."); break; }
+            if (save_blocked() == SAVE_BLOCKED_FLYING) { show_notice("Can't save while out flying. Dock first."); break; }
+            if (save_blocked() == SAVE_BLOCKED_MATCH)  { show_notice("Can't save during a match."); break; }
             if (save_write()) show_notice(online_guest() ? "Your character is saved." : "Game saved.");
-            else show_notice("Can't save right now.");
+            else show_notice("The save couldn't be written.");
             break;
         case PAUSE_EXIT:
             if (session_current() > 0) leave_requested = 1;   // home, to their own world
